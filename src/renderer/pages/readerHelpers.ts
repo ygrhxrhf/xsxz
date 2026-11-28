@@ -15,7 +15,26 @@ export function progressAnchorBodyMatches(bodyHash: string | undefined, body: st
 
 export function chapterIndexOf(chapters: Array<Pick<ChapterMeta, 'id'>>, chapterId?: string | null): number {
   if (!chapterId) return -1
-  return chapters.findIndex((c) => c.id === chapterId)
+  return chapterIndexMap(chapters).get(chapterId) ?? -1
+}
+
+/**
+ * 章 id → 序号。目录角标每行都要问一次「当前章 / 进度章排第几」，
+ * 直接 findIndex 是 O(n)，几千章的目录就变成 O(n²)（6928 章约 5.8 亿次比较，点开目录要等好几秒）。
+ * 索引按数组身份缓存：目录里同一批章节反复问，只会建一次表。
+ */
+const chapterIndexMaps = new WeakMap<object, Map<string, number>>()
+
+function chapterIndexMap(chapters: Array<Pick<ChapterMeta, 'id'>>): Map<string, number> {
+  let map = chapterIndexMaps.get(chapters)
+  if (!map) {
+    map = new Map()
+    chapters.forEach((chapter, index) => {
+      if (chapter?.id && !map!.has(chapter.id)) map!.set(chapter.id, index)
+    })
+    chapterIndexMaps.set(chapters, map)
+  }
+  return map
 }
 
 export function clampRatio(value: number): number {
@@ -176,6 +195,28 @@ export function filterCatalogChapters<T extends Pick<ChapterMeta, 'title'>>(chap
   const needle = q.trim().toLowerCase()
   if (!needle) return chapters
   return chapters.filter((c) => c.title.toLowerCase().includes(needle))
+}
+
+/**
+ * 虚拟滚动窗口：目录里只挂视口内的行。
+ *
+ * 几千章的目录（本机最大 6928 章）如果把行全渲染出来，点开抽屉要等好几秒；
+ * 行高固定，所以窗口起点能直接由 scrollTop 除出来，不必逐行测量。
+ * 上下各留 `overscan` 行，滚动时不会露出空白。
+ */
+export function catalogWindowRange(
+  total: number,
+  scrollTop: number,
+  viewportHeight: number,
+  rowHeight: number,
+  overscan = 6,
+): { start: number; end: number } {
+  if (total <= 0 || rowHeight <= 0) return { start: 0, end: 0 }
+  const first = Math.floor(Math.max(0, scrollTop) / rowHeight)
+  const visible = Math.ceil(Math.max(0, viewportHeight) / rowHeight) + 1
+  const start = Math.max(0, Math.min(first - overscan, Math.max(0, total - 1)))
+  const end = Math.min(total, first + visible + overscan)
+  return { start, end: Math.max(start, end) }
 }
 
 export function failAdvice(code?: FailCode): string {

@@ -38,6 +38,7 @@ import type {
 } from '@shared/types'
 import {
   approximateBookRatio,
+  catalogWindowRange,
   chapterScrollRatio,
   clampRatio,
   failAdvice,
@@ -205,6 +206,36 @@ const showMap = ref(false)
 /** 章节抽屉的两个视图：目录（章节列表）与导图（本章结构）。 */
 const drawerTab = ref<'catalog' | 'mindmap'>('catalog')
 const catalogItemRefs = new Map<string, HTMLElement>()
+/**
+ * 目录行的固定高度与滚动状态：目录动辄几千章（本机最大的一本 6928 章），
+ * 一次性渲染几千个 n-list-item 时点开抽屉要卡好几秒。这里只渲染视口内的行。
+ * 行高写死成常量，索引与像素一一对应，不必逐行测量。
+ */
+const CATALOG_ROW_HEIGHT = 40
+const catalogScrollRef = ref<HTMLElement | null>(null)
+const catalogScrollTop = ref(0)
+const catalogViewportHeight = ref(600)
+const catalogRange = computed(() =>
+  catalogWindowRange(
+    filteredCatalog.value.length,
+    catalogScrollTop.value,
+    catalogViewportHeight.value,
+    CATALOG_ROW_HEIGHT,
+  ),
+)
+const catalogWindowStart = computed(() => catalogRange.value.start)
+const catalogWindow = computed(() => filteredCatalog.value.slice(catalogRange.value.start, catalogRange.value.end))
+
+function syncCatalogViewport() {
+  const el = catalogScrollRef.value
+  if (el) catalogViewportHeight.value = el.clientHeight || catalogViewportHeight.value
+}
+
+function onCatalogScroll(event: Event) {
+  const el = event.target as HTMLElement
+  catalogScrollTop.value = el.scrollTop
+  if (el.clientHeight) catalogViewportHeight.value = el.clientHeight
+}
 
 // Reader prefs (from settings)
 const fontSize = ref(DEFAULT_READER_PREFS.fontSize)
@@ -2566,6 +2597,20 @@ const progressSummary = computed(() =>
   readerProgressLabel(chapters.value, currentChapter.value?.id, positionRatio.value),
 )
 const chapterFailHint = computed(() => failAdvice(currentChapter.value?.failCode))
+/**
+ * 全书字数的后台取数。openChapter 会自增 navEpoch，所以这里用自己的序号判断「这次结果还算不算数」，
+ * 不能拿 navEpoch 比——那样开完章立刻就被判成过期，统计永远填不上。
+ */
+let charStatsSeq = 0
+
+async function loadChapterCharStats(bookId: string) {
+  const seq = ++charStatsSeq
+  const stats = await window.api.library.readBookStats?.(bookId).catch(() => null)
+  if (seq !== charStatsSeq || book.value?.id !== bookId) return
+  // 读到结果时当前章已经就地填过字数，二者同源，覆盖不会跳变。
+  bookChapterChars.value = Object.fromEntries((stats?.stats ?? []).map((item) => [item.chapterId, Math.max(0, item.chars)]))
+}
+
 async function loadBook(bookId: string) {
   assistantBudgets.value = {}
   // 换书也是一次「进入阅读页」：新书不能沿用上一本展开着的工具层。
@@ -2612,9 +2657,10 @@ async function loadBook(bookId: string) {
     // 追剧状态是主进程的真源：开书就拉一次，界面才知道该显示哪种模式、排了几章。
     void loadAssistantMaterial()
     chapters.value = res.book.chapters
-    const stats = await window.api.library.readBookStats?.(bookId).catch(() => null)
-    if (epoch !== navEpoch) return
-    bookChapterChars.value = Object.fromEntries((stats?.stats ?? []).map((item) => [item.chapterId, Math.max(0, item.chars)]))
+    // 全书字数只喂加权阅读进度，换了本书也不能把旧书的数带过来。
+    bookChapterChars.value = {}
+    // 6928 章的书要读十几秒盘：绝不挡在开章之前，开完章再后台补。
+    void loadChapterCharStats(bookId)
     currentChapter.value = null
     lostHighlightIds.value = new Set()
     await reloadAnnotations()
@@ -2684,6 +2730,9 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
     if (res.chapter) {
       currentChapter.value = { ...ch, status: res.chapter.status, failCode: res.chapter.failCode }
       chapterBody.value = res.chapter.body || ''
+      // 当前章的字数就地填上（正文就在手里）：全书统计还在后台读盘时，
+      // 进度条的分子也不该是 0。
+      if (currentChapter.value.id) bookChapterChars.value[currentChapter.value.id] = chapterBody.value.length
       hasBodyRaw.value = Boolean(res.chapter.bodyRaw) && res.chapter.bodyRaw !== res.chapter.body
       
       // Trigger fade-in animation by toggling class
@@ -3335,6 +3384,16 @@ function setCatalogItemRef(chapterId: string, element: unknown) {
 
 async function scrollCatalogToCurrent() {
   await nextTick()
+  const rows = filteredCatalog.value
+  const index = currentChapter.value ? rows.findIndex((chapter) => chapter.id === currentChapter.value!.id) : -1
+  const scroller = catalogScrollRef.value
+  // 虚拟滚动下当前章那一行可能还没渲染，scrollIntoView 找不到元素：直接按行高定位。
+  if (index >= 0 && scroller) {
+    syncCatalogViewport()
+    scroller.scrollTop = Math.max(0, index * CATALOG_ROW_HEIGHT - scroller.clientHeight / 2 + CATALOG_ROW_HEIGHT / 2)
+    catalogScrollTop.value = scroller.scrollTop
+    await nextTick()
+  }
   const id = currentChapter.value?.id
   if (id) catalogItemRefs.get(id)?.scrollIntoView({ block: 'center' })
 }
@@ -4174,8 +4233,22 @@ watch(renderedCount, (count) => {
     scrollRatioView.value = currentChapterRatio(contentRef.value)
   }
 })
-watch(showDrawer, (open) => { if (open && drawerTab.value === 'catalog') void scrollCatalogToCurrent() })
-watch(drawerTab, (tab) => { if (tab === 'catalog' && showDrawer.value) void scrollCatalogToCurrent() })
+watch(showDrawer, (open) => {
+  if (!open) return
+  // 抽屉每次打开都要重新量视口高度：窗口大小、抽屉宽度都可能和上次不同。
+  void nextTick(syncCatalogViewport)
+  if (drawerTab.value === 'catalog') void scrollCatalogToCurrent()
+})
+watch(drawerTab, (tab) => {
+  if (tab !== 'catalog' || !showDrawer.value) return
+  void nextTick(syncCatalogViewport)
+  void scrollCatalogToCurrent()
+})
+// 过滤把列表换了一套：滚动位置必须回到顶部，否则窗口起点会落在不存在的行上。
+watch(catalogQuery, () => {
+  catalogScrollTop.value = 0
+  if (catalogScrollRef.value) catalogScrollRef.value.scrollTop = 0
+})
 watch(showAiAssistant, (open) => { if (open) void loadResumeCard() })
 watch(
   [showDrawer, showMap, showAiAssistant, showSearch, showMarks, showSelPopup, inlineNoteEditor, activeToolPanel, activeBottomPanel],
@@ -4977,23 +5050,29 @@ onUnmounted(() => {
           </div>
           <template v-if="drawerTab === 'catalog'">
             <n-input v-model:value="catalogQuery" clearable placeholder="过滤目录" style="margin-bottom:12px" />
-            <n-list hoverable clickable>
-              <n-list-item
-                v-for="ch in filteredCatalog"
-                :key="ch.id"
-                @click="goToChapterId(ch.id)"
-              >
-                <div :ref="(element) => setCatalogItemRef(ch.id, element)" :class="['ch-item', { active: ch.id === currentChapter?.id }]">
-                  <span>{{ ch.title }}</span>
-                  <n-tag v-if="catalogBadge(ch) === 'failed'" size="tiny" type="error">{{ ch.failCode ? FAIL_CODE_ZH[ch.failCode] : '失败' }}</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'pending'" size="tiny">未下</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'empty'" size="tiny" type="warning">空</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'unlocked'" size="tiny" type="success">恢复</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'current'" size="tiny" type="info">当前</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'read'" size="tiny">已读</n-tag>
+            <!-- 只渲染视口内的章节行：几千章的书一次性挂满 DOM 会让点开目录卡好几秒 -->
+            <div ref="catalogScrollRef" class="catalog-scroll" data-catalog-scroll @scroll.passive="onCatalogScroll">
+              <div class="catalog-spacer" :style="{ height: `${filteredCatalog.length * CATALOG_ROW_HEIGHT}px` }">
+                <div class="catalog-rows" :style="{ transform: `translateY(${catalogWindowStart * CATALOG_ROW_HEIGHT}px)` }">
+                  <div
+                    v-for="ch in catalogWindow"
+                    :key="ch.id"
+                    class="catalog-row"
+                    @click="goToChapterId(ch.id)"
+                  >
+                    <div :ref="(element) => setCatalogItemRef(ch.id, element)" :class="['ch-item', { active: ch.id === currentChapter?.id }]">
+                      <span class="catalog-title">{{ ch.title }}</span>
+                      <n-tag v-if="catalogBadge(ch) === 'failed'" size="tiny" type="error">{{ ch.failCode ? FAIL_CODE_ZH[ch.failCode] : '失败' }}</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'pending'" size="tiny">未下</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'empty'" size="tiny" type="warning">空</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'unlocked'" size="tiny" type="success">恢复</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'current'" size="tiny" type="info">当前</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'read'" size="tiny">已读</n-tag>
+                    </div>
+                  </div>
                 </div>
-              </n-list-item>
-            </n-list>
+              </div>
+            </div>
           </template>
           <ReaderMindmap
             v-else
@@ -7386,6 +7465,38 @@ onUnmounted(() => {
 .ch-item.active {
   color: var(--active-chapter);
   font-weight: 600;
+}
+
+/* 目录虚拟滚动：外层只负责滚动，内层按「行数 × 行高」撑出整本目录的高度，
+   渲染窗口用 translateY 定位到当前视口起点。 */
+.catalog-scroll {
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.catalog-spacer {
+  position: relative;
+}
+
+.catalog-row {
+  height: 40px;
+  overflow: hidden;
+}
+
+.catalog-row .ch-item {
+  height: 40px;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+.catalog-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 8px;
 }
 
 .drawer-tabs {
