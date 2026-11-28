@@ -810,37 +810,77 @@ export interface ChapterCharStat {
   chars: number
 }
 
-/**
- * 每本书的字数统计缓存，键是「book.json 的 mtime」。
- *
- * 阅读进度会把 book.json 写得很频繁，所以 mtime 一变就重算；同一本书重开时直接命中，
- * 不必把 6928 个章节文件再读一遍。
- */
-const chapterStatsCache = new Map<string, { mtime: number; stats: ChapterCharStat[] }>()
+const CHAPTER_STATS_FILE = 'read-stats.json'
+const CHAPTER_STATS_VERSION = 1
+
+/** 磁盘上的字数缓存：每章记「字数 + 文件 mtime」，只有 mtime 变过的章才需要重新读。 */
+interface ChapterStatsCacheFile {
+  version: number
+  chapters: Record<string, { chars: number; mtimeMs: number }>
+}
+
+function chapterStatsPath(bookId: string): string {
+  return join(bookDir(bookId), 'ai', CHAPTER_STATS_FILE)
+}
+
+async function readChapterStatsCache(bookId: string): Promise<ChapterStatsCacheFile> {
+  try {
+    const parsed = JSON.parse(await readFile(chapterStatsPath(bookId), 'utf-8')) as ChapterStatsCacheFile
+    if (parsed?.version === CHAPTER_STATS_VERSION && parsed.chapters && typeof parsed.chapters === 'object') return parsed
+  } catch {
+    /* 缓存缺失或损坏：按全量重算 */
+  }
+  return { version: CHAPTER_STATS_VERSION, chapters: {} }
+}
 
 /**
  * 全书各章字数。旧实现在 IPC 里逐章调 `readChapter`：每章都要重新 `loadBook`
  * （解析一次整本 book.json，6928 章的书是 1MB 级 JSON），实测 21ms/章 → 单本 147s。
- * 这里整本只解析一次 book.json，按有界并发读章节文件的 `body.length`。
+ *
+ * 这里整本只解析一次 book.json，再按章文件的 mtime 复用缓存：正文没变的章连读都不读，
+ * 只 stat 一次（2000 章约 60ms）。首次（或正文刚改过）才会真的读章节文件。
  */
 export async function readChapterCharStats(bookId: string): Promise<ChapterCharStat[]> {
-  const mtime = await bookJsonMtime(bookId)
-  const cached = chapterStatsCache.get(bookId)
-  if (mtime !== null && cached && cached.mtime === mtime) return cached.stats
   const book = await loadBookUnlocked(bookId)
+  const cache = await readChapterStatsCache(bookId)
   const chars = new Map<string, number>()
-  await runLimited(book.chapters, 8, async (meta) => {
+  const next: Record<string, { chars: number; mtimeMs: number }> = {}
+  const stale: ChapterMeta[] = []
+  // stat 并发高一些：每个只是一次元数据查询，和正文读取的量级不同。
+  await runLimited(book.chapters, LIBRARY_IO_CONCURRENCY, async (meta) => {
+    let mtimeMs: number
+    try {
+      mtimeMs = (await stat(chapterPath(bookId, meta.file))).mtimeMs
+    } catch {
+      // 章文件不存在（还没下载 / 已被清理）：按 0 字算，也不写缓存，等它出现再算。
+      chars.set(meta.id, 0)
+      return
+    }
+    const hit = cache.chapters[meta.id]
+    if (hit && hit.mtimeMs === mtimeMs) {
+      chars.set(meta.id, hit.chars)
+      next[meta.id] = hit
+      return
+    }
+    stale.push(meta)
+  })
+  await runLimited(stale, 8, async (meta) => {
     try {
       const raw = await readFile(chapterPath(bookId, meta.file), 'utf-8')
-      chars.set(meta.id, (JSON.parse(raw) as ChapterFile).body?.length ?? 0)
+      const body = (JSON.parse(raw) as ChapterFile).body ?? ''
+      chars.set(meta.id, body.length)
+      const mtimeMs = (await stat(chapterPath(bookId, meta.file))).mtimeMs
+      next[meta.id] = { chars: body.length, mtimeMs }
     } catch {
-      // 缺文件 / 坏 JSON 按 0 字算：一张统计表不该把整本书拖成失败。
+      // 坏 JSON：按 0 字算，别把整张表拖成失败
       chars.set(meta.id, 0)
     }
   })
-  const stats = book.chapters.map((meta) => ({ chapterId: meta.id, chars: chars.get(meta.id) ?? 0 }))
-  if (mtime !== null) chapterStatsCache.set(bookId, { mtime, stats })
-  return stats
+  if (stale.length > 0 || Object.keys(cache.chapters).length !== Object.keys(next).length) {
+    await mkdir(join(bookDir(bookId), 'ai'), { recursive: true }).catch(() => {})
+    await atomicWriteText(chapterStatsPath(bookId), JSON.stringify({ version: CHAPTER_STATS_VERSION, chapters: next }, null, 2)).catch(() => {})
+  }
+  return book.chapters.map((meta) => ({ chapterId: meta.id, chars: chars.get(meta.id) ?? 0 }))
 }
 
 export async function readChapter(bookId: string, chapterId: string): Promise<ChapterFile> {
