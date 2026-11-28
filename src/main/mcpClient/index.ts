@@ -5,8 +5,9 @@
  * - 未配置 / 未连接时 buildAgentToolsForTurn 返回空数组，不影响内置工具。
  */
 import type { AgentTool } from '@mariozechner/pi-agent-core'
-import type { ExternalSource } from '../../shared/types'
+import type { CraftDocSummary, ExternalSource } from '../../shared/types'
 import { craftMcpUrl, createCraftStore } from '../craftPush'
+import { parseCraftDocList } from '../craftPull'
 import { createCraftSession, type CraftSession } from './craftSession'
 import { mcpToolToAgentTool } from './agentTools'
 import { isCraftyMcpUrl, McpClientError } from './types'
@@ -154,4 +155,20 @@ export async function buildAgentToolsForTurn(options: {
     })
     return { tools: [] }
   }
+}
+
+/**
+ * Crafty 里最近改过的文档，给「拉到书库」挑一篇。
+ *
+ * 走只读 MCP 的 `documents_list`：已经有会话与令牌，不必再加一个 HTTP 出口。
+ * 结果是 `JSON.stringify` 的数组，解析交给 `parseCraftDocList`（不猜）。
+ */
+export async function listCraftDocuments(limit = 30): Promise<CraftDocSummary[]> {
+  const target = await resolveCraftTarget()
+  if (!target) throw new McpClientError('not_configured', '还没连接 Crafty：先到设置里填地址与写入令牌。')
+  const session = await ensureCraftSession()
+  const result = await session.callTool('craft__documents_list', { limit })
+  const text = result.content.map((block) => block.text ?? '').join('\n')
+  if (result.isError) throw new McpClientError('tool_call_failed', text.trim() || '拉取 Crafty 文档列表失败')
+  return parseCraftDocList(text)
 }

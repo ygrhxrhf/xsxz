@@ -69,7 +69,7 @@ import { previewDownload, confirmDownload, previewCurrentSiteRule, redownloadCha
 import { atomicWriteText } from './atomicFile'
 import { cancelMirror, getMirrorState, setMirrorDeps, setMirrorLastState, startMirror } from './mirror'
 import { applyProxyToSession, judgeProxyProbe } from './proxy'
-import { testCraftConnection, listCraftTools, disconnectCraft, buildAgentToolsForTurn } from './mcpClient'
+import { testCraftConnection, listCraftTools, listCraftDocuments, disconnectCraft, buildAgentToolsForTurn } from './mcpClient'
 import { testImaConnection, listImaKnowledgeBases, buildImaToolsForTurn } from './imaClient'
 import { installKernel, kernelInstalled } from './proxyKernel'
 import { describeScanResult, findOpenProxyPorts } from './proxyScan'
@@ -92,7 +92,9 @@ import { registerProxyIpc } from './proxyIpc'
 import { createProxyAutoUpdate, type ProxyAutoUpdateRuntime } from './proxyAutoUpdate'
 import { registerRuleMarketIpc, createAccountStore, createSafeStorageCredentialStore } from './ruleMarketIpc'
 import { registerCraftIpc, createCraftFetch } from './craftIpc'
+import { registerCraftPullIpc } from './craftPullIpc'
 import { createCraftStore } from './craftPush'
+import { pullCraftFromConfigured } from './craftPull'
 import { loadCraftMaterials } from './craftMaterials'
 import { readMarketSubscriptions, removeMarketSubscription, saveMarketSubscription } from './ruleMarketStore'
 import { addManualPlace } from './mapManualPlace'
@@ -1147,6 +1149,12 @@ function registerIpc(): void {
     loadMaterials: loadCraftMaterials,
     fetchJson: createCraftFetch(),
     onConfigured: disconnectCraft,
+  })
+  // 反方向：把 Crafty 的一篇文档拉成书库里的一本书（「写 → 读」那半程）。
+  // 凭据仍是同一份，文档列表走只读 MCP 的 documents_list，不多开一个 HTTP 出口。
+  registerCraftPullIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    listDocs: () => listCraftDocuments(),
+    pullDoc: (docId) => pullCraftFromConfigured(createCraftStore(), docId),
   })
 
   /** 手工标注一个地名坐标：不消耗腾讯地图配额，坐标由本人给定。 */

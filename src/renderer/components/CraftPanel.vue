@@ -6,9 +6,9 @@
  * 令牌由本人从 Crafty 的「连接」页复制，只存本机（主进程 safeStorage 加密），
  * 这一屏永远拿不到明文，也永远不回显。
  */
-import { onMounted, ref } from 'vue'
-import { NAlert, NButton, NInput, NSpace, NTag, useMessage } from 'naive-ui'
-import type { CraftState } from '@shared/types'
+import { computed, onMounted, ref } from 'vue'
+import { NAlert, NButton, NDivider, NInput, NSelect, NSpace, NTag, useMessage } from 'naive-ui'
+import type { CraftDocSummary, CraftState } from '@shared/types'
 import { userFacingError, errorDetail } from '../userFacingError'
 
 const message = useMessage()
@@ -27,10 +27,64 @@ async function load() {
     if (res.ok) {
       state.value = res.state
       if (!endpoint.value) endpoint.value = res.state.endpoint
+      if (res.state.configured) void loadDocs()
     }
   } catch (e) {
     error.value = userFacingError(e, '读取 Crafty 连接状态失败，请稍后重试')
     errorTitle.value = errorDetail(e)
+  }
+}
+
+/** 反方向记录：Crafty 里最近改过的文档，挑一篇拉进书库。 */
+const docs = ref<CraftDocSummary[]>([])
+const docId = ref<string | null>(null)
+const loadingDocs = ref(false)
+const pulling = ref(false)
+
+const docOptions = computed(() =>
+  docs.value.map((doc) => ({
+    label: doc.updatedAt ? `${doc.title} · ${doc.updatedAt.slice(0, 10)}` : doc.title,
+    value: doc.id,
+  })),
+)
+
+async function loadDocs() {
+  if (!state.value.configured || loadingDocs.value) return
+  loadingDocs.value = true
+  try {
+    const res = await window.api.craft.listDocs()
+    if (!res.ok) {
+      message.error(res.message || '读取 Crafty 文档列表失败')
+      return
+    }
+    docs.value = res.docs
+    if (!docId.value && res.docs.length) docId.value = res.docs[0].id
+  } catch (e) {
+    message.error(userFacingError(e, '读取 Crafty 文档列表失败'))
+  } finally {
+    loadingDocs.value = false
+  }
+}
+
+async function pull() {
+  if (!docId.value) {
+    message.warning('先选一篇 Crafty 文档')
+    return
+  }
+  pulling.value = true
+  try {
+    const res = await window.api.craft.pullDoc(docId.value)
+    if (!res.ok) {
+      message.error(res.message || '拉取失败')
+      return
+    }
+    message.success(
+      `已${res.result.created ? '建成' : '更新'}《${res.result.title}》：${res.result.chapters} 章，书库里可以打开读了`,
+    )
+  } catch (e) {
+    message.error(userFacingError(e, '拉取失败'))
+  } finally {
+    pulling.value = false
   }
 }
 
@@ -104,6 +158,31 @@ onMounted(load)
     <div class="craft-hint">
       在书库里点书卡的「⋯ → 推送到 Crafty」即可推送；再推同一本书会更新上次那篇，不会重复建。
     </div>
+
+    <n-divider style="margin: 4px 0" />
+
+    <div class="craft-hint">
+      反方向：把 Crafty 的一篇稿子按标题切成章节拉进书库，用阅读模式翻页、听书、划线。
+      同一篇反复拉取更新同一本书，稿子改了就地替换章节。
+    </div>
+
+    <div class="craft-pull">
+      <n-select
+        v-model:value="docId"
+        size="small"
+        filterable
+        clearable
+        :options="docOptions"
+        :loading="loadingDocs"
+        :disabled="!state.configured"
+        placeholder="选一篇 Crafty 文档"
+        style="width: 260px"
+      />
+      <n-button size="small" type="primary" :loading="pulling" :disabled="!state.configured || !docId" @click="pull">
+        拉到书库
+      </n-button>
+      <n-button size="small" :disabled="!state.configured || loadingDocs" @click="loadDocs">刷新列表</n-button>
+    </div>
   </n-space>
 </template>
 
@@ -124,5 +203,12 @@ onMounted(load)
   font-size: 12px;
   line-height: 1.8;
   color: var(--text-muted);
+}
+
+.craft-pull {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 </style>

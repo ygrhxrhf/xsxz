@@ -468,6 +468,8 @@
 | `craft.status` | invoke | 无 | `{ ok: true; state: CraftState }` |
 | `craft.configure` | invoke | `{ endpoint?: string; token?: string }` | `{ ok: true; state: CraftState } \| { ok: false; message: string }` |
 | `craft.push` | invoke | `{ bookId: string }` | `{ ok: true; result: CraftPushResult } \| { ok: false; message: string }` |
+| `craft.listDocs` | invoke | 无 | `{ ok: true; docs: CraftDocSummary[] } \| { ok: false; message: string }` |
+| `craft.pullDoc` | invoke | `{ docId: string }` | `{ ok: true; result: CraftPullResult } \| { ok: false; message: string }` |
 
 - `CraftState` 只有 `{ configured, endpoint, tokenConfigured, tokenUnreadable? }`：**令牌永不返回渲染层**。
 - 令牌与地址落 `%APPDATA%/spbf/craft-push.json`，令牌走 `safeStorage`（与 `apiKeyEnc` 同规格）；`token: ''` 等于清除。
@@ -476,6 +478,10 @@
 - 推送走 `POST <endpoint>/api/v1/import/markdown`，头 `Authorization: Bearer <写入令牌>`；对端只读令牌回 403、`documentId` 不存在回 404。
 - 幂等：每本书的 `ai/craft-link.json` 记 `{ docId, endpoint, contentHash, pushedAt }`；第二次推同一本带 `documentId` 更新上次那篇，对端 404 时自动退回新建一次。
 - 单篇上限 450000 字符（对端上限 500000）；超限直接拒绝，不发请求。
+- 反方向 `craft.pullDoc`：`GET <endpoint>/api/v1/documents/<docId>/markdown`（同一枚令牌，该路由只读）拿到 Markdown，
+  按 `#`~`###` 标题切成章节建成一本书。书 id 由「站点 + 文档 id」派生，所以同一篇反复拉取更新同一本；
+  稿子改过时替换章节表、删掉多出来的章节文件，读到的位置落在还在的章上就保留。单篇上限 5000000 字符。
+- `craft.listDocs` 走只读 MCP 的 `documents_list`，返回 `{ id, title, updatedAt }` 三项。
 
 ## Crafty 只读检索（MCP）与 ima 客户端
 
@@ -677,7 +683,7 @@ window.api = {
   proxy: { test, scan, subscribe, parseSubscription, selectNode, kernelState, installKernel, stopKernel, autoUpdateState, setAutoUpdate, refreshSubscription, speedTest },
   ruleMarket: { list, apply, subscribe, unsubscribe },
   sync: { status, signIn, signOut, run },
-  craft: { status, configure, push },
+  craft: { status, configure, push, listDocs, pullDoc },
   mcp: { testConnection, listTools, disconnect },
   ima: { testConnection, listKnowledgeBases },
   backup: { create, restore, runAuto },

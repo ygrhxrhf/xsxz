@@ -816,6 +816,27 @@ export interface CraftPushResult {
   endpoint: string
 }
 
+/** Crafty 里的一篇文档（拉取时给读者挑的那一列）。 */
+export interface CraftDocSummary {
+  id: string
+  title: string
+  /** ISO 8601；Crafty 没给就是空串。 */
+  updatedAt: string
+}
+
+/** 一次「拉到书库」的结果。 */
+export interface CraftPullResult {
+  /** 书库里的书 id；同一篇 Crafty 文档反复拉取始终是这一本。 */
+  bookId: string
+  docId: string
+  title: string
+  chapters: number
+  chars: number
+  /** true = 新建了一本；false = 更新了上次拉的那本。 */
+  created: boolean
+  pulledAt: string
+}
+
 /**
  * 站点规则市场里的一条共享规则。
  *

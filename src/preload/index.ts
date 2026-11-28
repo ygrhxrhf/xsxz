@@ -43,6 +43,8 @@ import type {
   BrowseReadingChapter,
   BrowseReadingPage,
   ChapterFile,
+  CraftDocSummary,
+  CraftPullResult,
   CraftPushResult,
   CraftState,
   DownloadBlocked,
@@ -485,6 +487,16 @@ const api = {
     push: (bookId: string) =>
       ipcRenderer.invoke('craft.push', { bookId }) as Promise<
         { ok: true; result: CraftPushResult } | { ok: false; message: string }
+      >,
+    /** Crafty 里最近改过的文档，给「拉到书库」挑一篇。 */
+    listDocs: () =>
+      ipcRenderer.invoke('craft.listDocs') as Promise<
+        { ok: true; docs: CraftDocSummary[] } | { ok: false; message: string }
+      >,
+    /** 把一篇 Crafty 文档拉成书库里的一本书；同一篇反复拉取更新同一本。 */
+    pullDoc: (docId: string) =>
+      ipcRenderer.invoke('craft.pullDoc', { docId }) as Promise<
+        { ok: true; result: CraftPullResult } | { ok: false; message: string }
       >,
   },
   siteRules: {

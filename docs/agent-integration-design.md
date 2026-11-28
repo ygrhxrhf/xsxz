@@ -45,7 +45,7 @@
 
 | 事实 | 证据 |
 |---|---|
-| 主进程注册 **172** 个 `ipcMain.handle` 频道 | 在 137 条清单基础上新增 `ai.extractPlaces`、`ai.getMindmap`/`ai.generateMindmap`、8 个 `map.*`、`map.addManualPlace`、`map.getRecognition`/`map.recognize`、4 个 `proxy.*`、8 个 `ruleMarket.*`/`sync.*`、3 个 `craft.*`（Crafty 联动），以及多会话与三档问答的 `ai.listThreads`/`ai.createThread`/`ai.deleteThread`/`ai.replaceChat`/`ai.generalChat` 频道（能力清单同步 172 条）。数量与两端一致性由 `agentCapabilities.contract.test.ts` 与 `ipcChannels.contract.test.ts` 递归扫描 `src/main` 校验，不再依赖手写行号 |
+| 主进程注册 **174** 个 `ipcMain.handle` 频道 | 在 137 条清单基础上新增 `ai.extractPlaces`、`ai.getMindmap`/`ai.generateMindmap`、8 个 `map.*`、`map.addManualPlace`、`map.getRecognition`/`map.recognize`、4 个 `proxy.*`、8 个 `ruleMarket.*`/`sync.*`、3 个 `craft.*`（Crafty 联动），`craft.listDocs`/`craft.pullDoc`（Crafty 拉取），以及多会话与三档问答的 `ai.listThreads`/`ai.createThread`/`ai.deleteThread`/`ai.replaceChat`/`ai.generalChat` 频道（能力清单同步 174 条）。数量与两端一致性由 `agentCapabilities.contract.test.ts` 与 `ipcChannels.contract.test.ts` 递归扫描 `src/main` 校验，不再依赖手写行号 |
 | 契约文档已覆盖全部 171 个 invoke 频道，另记录 16 条主→渲染推送事件（表内共 187 行） | `docs/ipc-contract.md`；可复现的比对脚本与输出见 §7.1 |
 | 应用**有单实例锁**（P5 已落地） | `app.requestSingleInstanceLock()` 在 `src/main/index.ts`，第二个实例直接退出，`second-instance` 聚焦已有窗口 |
 | 书库写锁只在**进程内**有效 | `src/main/library.ts:199` 的 `bookLocks` 是模块级 `Map`；`withBookLock` 在 `src/main/library.ts:213-230` |
@@ -472,13 +472,15 @@ export interface AgentCapability {
 | `map.getRecognition` | `map_get_recognition` | 读 | — | disk | 只读上次保存的原图识别结论，不调用模型 |
 | `map.recognize` | `map_recognize` | 写 | dry | key | 视觉模型读原图 + 城市库匹配坐标；缓存命中不花钱 |
 
-### 4.12.2 Crafty 联动（3）
+### 4.12.2 Crafty 联动（5）
 
 | 频道 | MCP tool | 类 | 确认 | 依赖 | 说明 |
 |---|---|---|---|---|---|
 | `craft.status` | `craft_status` | 读 | — | key | 只读连接状态：给 `configured`/`endpoint`/`tokenConfigured`，令牌本身永不出主进程 |
 | `craft.configure` | `craft_configure` | 破 | tok | key | 保存地址与写入令牌（safeStorage 加密）；改地址＝改读书笔记的出境去向，故事实上属破坏性 |
 | `craft.push` | `craft_push` | 写 | — | key | 推全书概览/人物与伏笔/章节笔记/划线成一篇文档，不含书库正文；第二次推同一本更新上次那篇（记在 `ai/craft-link.json`） |
+| `craft.listDocs` | `craft_list_docs` | 读 | — | key | 列出 Crafty 最近改过的文档（id/标题/更新时间），给「拉到书库」挑一篇；走只读 MCP 的 `documents_list` |
+| `craft.pullDoc` | `craft_pull_doc` | 写 | — | key,disk | 把一篇 Crafty 文档按 Markdown 标题切成章节建成书；同一篇反复拉取更新同一本（书 id 由站点 + 文档 id 派生），稿子改了就替换章节 |
 
 ### 4.12.3 MCP 客户端与 ima（5）
 
