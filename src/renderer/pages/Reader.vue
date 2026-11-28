@@ -1666,7 +1666,7 @@ const memoryGraphCounts = computed(() => {
 /**
  * 关系图的展开状态与「看谁」。
  *
- * 入口有三个（人物卡、关系行、正文划词），最后都要落到同一个人身上，
+ * 入口有三个（人物条目、关系行、正文划词），最后都要落到同一个人身上，
  * 所以只留一份 focus：谁最近点了谁，图就以谁为中心。
  */
 const memoryGraphOpen = ref(false)

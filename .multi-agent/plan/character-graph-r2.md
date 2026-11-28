@@ -10,17 +10,17 @@
 
 ## 步骤
 
-- [ ] 1. 图模型：别名归一、关系无向归并、首/末次出处、按 BFS 距离的聚焦布局
+- [x] 1. 图模型：别名归一、关系无向归并、首/末次出处、按 BFS 距离的聚焦布局
       - 验：`npx vitest run src/renderer/pages/memoryGraph.test.ts` → 全绿
-- [ ] 2. 组件：聚焦星图（点谁谁中心）、全屏、缩放/拖动、带箭头的关系、按最近活跃度上色
+- [x] 2. 组件：聚焦星图（点谁谁中心）、全屏、缩放/拖动、带箭头的关系、按最近活跃度上色
       - 验：`npx vitest run src/renderer/components/MemoryGraph.ui.test.ts` → 全绿
-- [ ] 3. Reader 接线：人物卡/关系行的「在图中查看」、正文划词「看人物关系」
+- [x] 3. Reader 接线：人物卡/关系行的「在图中查看」、正文划词「看人物关系」
       - 验：`npx vitest run src/renderer/pages/Reader.memoryGraph.ui.test.ts` → 全绿
-- [ ] 4. 抽取质量：记忆提示词重写 + 已知人物名进提示 + 缺摘要不再静默丢条 + 丢弃数上报
+- [x] 4. 抽取质量：记忆提示词重写 + 已知人物名进提示 + 缺摘要不再静默丢条 + 丢弃数上报
       - 验：`npx vitest run src/main/aiMemory.test.ts src/main/aiMemoryOrchestrator.test.ts` → 全绿
-- [ ] 5. 补齐已读区间：memory.json 记录已覆盖章节，更新记忆时补跳读漏掉的章
+- [x] 5. 补齐已读区间：memory.json 记录已覆盖章节，更新记忆时补跳读漏掉的章
       - 验：`npx vitest run src/main/aiMemoryOrchestrator.test.ts src/main/library.test.ts` → 全绿
-- [ ] 6. 全量门禁：类型检查 + 构建 + 相关测试
+- [x] 6. 全量门禁：类型检查 + 构建 + 相关测试
       - 验：`npm run typecheck` → 0；`npm run build` → 0
 - [ ] 7. 提交与 HANDOFF
       - 验：`npm run plan:status` → 退出码 0
@@ -40,6 +40,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：进行中
-- 下一步第一条命令：`npx vitest run src/renderer/pages/memoryGraph.test.ts`
-- 未验证项：真实书籍（2081 章）上的全屏缩放手感只走 jsdom。
+- 状态：待全量测试与交付
+- 下一步第一条命令：`npx vitest run --maxWorkers=4`（全量门禁）
+- 未验证项：真机上的全屏/缩放手感只走 jsdom 与几何自检；Electron 打包版未重装冒烟。

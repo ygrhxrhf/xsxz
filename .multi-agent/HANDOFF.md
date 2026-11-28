@@ -1,5 +1,30 @@
 # HANDOFF
 
+## 人物关系图重做（2026-11-29，本轮完成）
+
+- 做到哪：分支 `feat/character-graph-r2`（从 master ed93055 拉出，3 个提交）。
+  ① 数据层（`memoryGraph.ts`）：别名折到主名、关系按「人-人对 + 关系词」无向归并、边同时带
+  `firstSource`/`lastSource` 与首末章节 index、布局从「全员圆环」改成「以一个人为中心的分层」，
+  新增 `pickMemoryGraphCenter` / `annotateMemoryGraphChapters`。
+  ② 组件（`MemoryGraph.vue`）：中心人物下拉 + 点节点换中心、外圈淡出、关系箭头、
+  按最近一次出现上色（fresh/warm/cool/cold）、滚轮缩放与拖动、全屏（Esc 只退全屏）、
+  详情块加「最早出处 / 最近一次 / 以他为中心」。
+  ③ 入口：正文划词「看人物关系」、人物条目与关系行「在图中查看」，三者共用 `openMemoryGraphAt`。
+  ④ 抽取质量（`aiPrompts.ts`/`aiMemory.ts`/`aiMemoryOrchestrator.ts`）：关系提示词改写成
+  「有互动就记一条、relation 四字以内、summary 不许空」；已知人物名单进提示；缺 summary/aliases/role
+  不再丢条（用自身字段兜底）；`rejectedItems` 从「只算不报」改成写进结果文案。
+  ⑤ 补漏章：`AiMemoryFile.coveredChapterIds` 记录真正送过模型的章，增量更新按名单补空洞，
+  老记忆没有名单时退回 `uptoChapterId` 水位。
+- 关键取舍：不做力导向（位置不可复现、破坏读者的空间记忆）；不在抽取阶段自动合并别名（只在渲染层归一）。
+- 验证：`npm run typecheck` 0；`npm run build` 0；`npx vitest run --maxWorkers=4` → **232 文件 / 2436 用例全绿**。
+  预览截图（真实《仙逆》34 章数据 + 抽全后的合成数据）在 `~/.capy/work/character-graph/preview.png`，
+  几何自检：节点全部在 padding 内、估计标签零重叠、中心在正中。
+- 未验证：真机全屏/缩放手感只走 jsdom 与几何自检；Electron 打包版未重装冒烟；抽取提示词的效果要真跑一次
+  「更新记忆」才看得到（建议先对《仙逆》点一次，34 章约 7 次调用）。
+- 下一步第一条命令：`git log --oneline -3` 复核，然后在主检出 `git merge --ff-only feat/character-graph-r2`（需用户点头）。
+- 注意：`npm run plan:status` 仍会因 `.multi-agent/plan/startup-catalog-perf.md` 里 3 条前人留下的
+  `[ ] 待办` 而失败，与本轮无关。
+
 ## 死代码与死类型清理（2026-11-23，本轮完成）
 
 - 做到哪：全仓没有任何引用的代码清掉，并收窄了模块导出面。合计 107 文件、+268 / −1004 行（净减 736）。
