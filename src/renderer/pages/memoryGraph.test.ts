@@ -140,6 +140,33 @@ describe('buildMemoryGraph', () => {
     expect(backward.nodes.map((node) => node.name)).toEqual(['甲', '丙', '乙'])
   })
 
+  it('别名折到主名：同一个人换个写法不会画成两个点', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('王林', { aliases: ['小林子'] }), character('王浩')],
+      relations: [relation('小林子', '王浩', '同门'), relation('王林', '王浩', '同门')],
+    }))
+    expect(graph.nodes.map((node) => node.name).sort()).toEqual(['王浩', '王林'].sort())
+    expect(graph.nodes.find((node) => node.name === '王林')?.degree).toBe(1)
+    // 两条原始关系（一条用别名写的）合成了一条边。
+    expect(graph.edges).toHaveLength(1)
+  })
+
+  it('同一对人物的同一类关系：正反写法合成一条边，来源并在一起', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙')],
+      relations: [
+        relation('甲', '乙', '师徒', { sources: [citation('第1章')] }),
+        relation('乙', '甲', '师徒', { sources: [citation('第9章')] }),
+        relation('甲', '乙', ' 师徒 ', { sources: [citation('第3章')] }),
+      ],
+    }))
+    expect(graph.edges).toHaveLength(1)
+    expect(graph.nodes.every((node) => node.degree === 1)).toBe(true)
+    // 最早 / 最近各取一条：读者要能分清「什么时候开始」和「现在还成不成立」。
+    expect(graph.edges[0]?.firstSource?.chapterTitle).toBe('第1章')
+    expect(graph.edges[0]?.lastSource?.chapterTitle).toBe('第9章')
+  })
+
   it('边带 firstSource：取章节最靠前的一条，没有来源就省略', () => {
     const graph = buildMemoryGraph(memoryFile({
       relations: [
@@ -405,12 +432,30 @@ describe('layoutMemoryGraph', () => {
     }
   })
 
-  it('按 degree 降序、同 degree 按名字落在圆环上：度数最高的人在最上面', () => {
+  it('以度数最高的人为中心分层：中心在正中，邻居落在内圈', () => {
     const layout = layoutMemoryGraph(sampleGraph(), LAYOUT)
-    // 三个人的 degree 都是 2，按名字码点排：丙、乙、甲；第一个落在 12 点方向。
+    // 三个人的 degree 都是 2，按名字码点排：丙、乙、甲；第一个就是默认中心。
     expect(layout.nodes.map((node) => node.name)).toEqual(['丙', '乙', '甲'])
-    expect(layout.nodes[0]?.x).toBe(LAYOUT.width / 2)
-    expect(layout.nodes[0]?.y).toBe(LAYOUT.padding)
+    const center = layout.nodes[0]!
+    expect(center.distance).toBe(0)
+    expect([center.x, center.y]).toEqual([LAYOUT.width / 2, LAYOUT.height / 2])
+    // 其余两人与中心直接相连 → 距离 1，落在内圈而不是正中。
+    for (const node of layout.nodes.slice(1)) {
+      expect(node.distance).toBe(1)
+      expect(node.x === center.x && node.y === center.y).toBe(false)
+    }
+  })
+
+  it('传了中心就换人当中心，认别名也认', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲', { aliases: ['小甲'] }), character('乙'), character('丙')],
+      relations: [relation('甲', '乙', '同门'), relation('乙', '丙', '师徒')],
+    }))
+    const byAlias = layoutMemoryGraph(graph, { ...LAYOUT, center: '小甲' })
+    expect(byAlias.nodes.find((node) => node.distance === 0)?.id).toBe('甲')
+    // 甲—乙相连、甲不认识丙，所以丙只能落在更外一圈。
+    expect(byAlias.nodes.find((node) => node.id === '乙')?.distance).toBe(1)
+    expect(byAlias.nodes.find((node) => node.id === '丙')?.distance).toBe(2)
   })
 
   it('单节点放中心，空图返回空数组', () => {
