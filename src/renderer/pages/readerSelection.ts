@@ -35,7 +35,7 @@ export interface ReaderSelectionDeps {
 export type SelectionActionId =
   | 'ask' | 'copy' | 'highlight' | 'note' | 'read'
   | 'explainWord' | 'explain-text' | 'translate'
-  | 'who' | 'backstory' | 'chat'
+  | 'who' | 'backstory' | 'chat' | 'relations'
 
 export interface SelectionAction {
   id: SelectionActionId
@@ -59,6 +59,7 @@ export const SELECTION_ACTIONS: readonly SelectionAction[] = [
   { id: 'translate', label: '翻译成简体中文', aria: '翻译' },
   { id: 'who', label: '这个人物是谁', aria: '这个人是谁' },
   { id: 'backstory', label: '这件事之前发生了什么', aria: '之前发生了什么' },
+  { id: 'relations', label: '看人物关系', aria: '看人物关系' },
   { id: 'chat', label: '继续追问', aria: '继续追问' },
 ]
 
