@@ -40,7 +40,7 @@
       - 验：`npx vitest run src/main/zz-catalog-bench.test.ts` → 6928 章角标计算由数秒降到 <20ms
 - [x] 5. 启动按需加载页面（`src/renderer/App.vue`）
       - 验：`npx electron-vite build` → 首包 `index-*.js` 明显小于 5077 kB，Reader/地图拆成独立 chunk
-- [ ] 6. 全量验证与交付
+- [x] 6. 全量验证与交付（PR ygrhxrhf/xsxz#8）
       - 验：`npm run typecheck` → exit 0
       - 验：`npx vitest run` → 全绿
       - 验：`npm run plan:status` → exit 0
