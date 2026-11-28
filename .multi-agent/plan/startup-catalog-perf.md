@@ -111,3 +111,7 @@
 - [ ] 待办：`@ghostery/adblocker`（冷载 1725ms）、`@modelcontextprotocol/sdk`（3120ms）、`@mariozechner/pi-agent-core`（1039ms）同样懒加载
 - [x] `@ghostery/adblocker` 同样懒加载（`src/main/adfilter` 用 `lazyRequire`），真机 spawn → 界面可点 **1673ms → 1364ms**
 - [ ] 待办：`@modelcontextprotocol/sdk`（3120ms）与 `@mariozechner/pi-*`（1039ms）在模块顶层就用 `Type` 构 schema，需要改造成工厂函数才能懒加载
+- [x] `@modelcontextprotocol/sdk`（3120ms）与 `@mariozechner/pi-agent-core`（1039ms）也懒加载（`craftSession.ts` / `aiAgent.ts`）
+      - 验：`npx tsc --noEmit -p tsconfig.node.json` → exit 0；`npx vitest run` → 2429 用例全绿
+      - 说明：真机启动落在 1.37~2.21s（三次采样，中位约 1.6s），与机器空载状态/杀软扫描强相关
+- [ ] 未做：`@mariozechner/pi-ai` 的 `Type` 在工具 schema 里按模块级使用，要改工厂函数才能懒加载

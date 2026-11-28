@@ -2,8 +2,19 @@
  * 单 provider 的 MCP 会话：懒连接、tools/list 缓存、tools/call、断开。
  * 探针实测：/links/<id>/mcp 裸连成功（免 OAuth），所以不实现 token 存储与授权流程。
  */
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import type { StreamableHTTPClientTransport as StreamableHTTPClientTransportType } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { lazyRequire } from '../lazyRequire'
+
+/**
+ * MCP SDK 首次 require 实测 3120ms，只在真的连 Craft / ima 时才需要：
+ * 开机、看书、书库都用不到，所以推迟到第一次建立连接时再加载。
+ */
+const mcpSdk = () => ({
+  Client: lazyRequire<typeof import('@modelcontextprotocol/sdk/client/index.js')>('@modelcontextprotocol/sdk/client/index.js').Client,
+  StreamableHTTPClientTransport:
+    lazyRequire<typeof import('@modelcontextprotocol/sdk/client/streamableHttp.js')>('@modelcontextprotocol/sdk/client/streamableHttp.js').StreamableHTTPClientTransport,
+})
 import {
   McpClientError,
   type McpCallResult,
@@ -45,7 +56,7 @@ function toDescriptor(serverName: string, tool: { title?: string; description?: 
 
 export function createCraftSession(options: CraftSessionOptions): CraftSession {
   let client: Client | null = null
-  let transport: StreamableHTTPClientTransport | null = null
+  let transport: StreamableHTTPClientTransportType | null = null
   let toolCache: McpToolDescriptor[] | null = null
   let connecting: Promise<Client> | null = null
 
@@ -53,8 +64,9 @@ export function createCraftSession(options: CraftSessionOptions): CraftSession {
     if (client) return client
     if (!connecting) {
       connecting = (async (): Promise<Client> => {
-        const t = new StreamableHTTPClientTransport(new URL(options.serverUrl))
-        const c = new Client({ name: 'spbf-craft', version: '0.1.0' })
+        const sdk = mcpSdk()
+        const t = new sdk.StreamableHTTPClientTransport(new URL(options.serverUrl))
+        const c = new sdk.Client({ name: 'spbf-craft', version: '0.1.0' })
         try {
           await c.connect(t)
           transport = t
