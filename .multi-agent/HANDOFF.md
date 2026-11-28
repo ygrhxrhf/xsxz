@@ -624,3 +624,26 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
   （Crafty 文档页路由本轮没核实）。
 - 下一步第一条命令：`git log --oneline -3` 复核；分支 `feat/crafty-mcp-read` 已开 PR，
   等 CI 与评审后再合。建议二（Crafty 导出端点 → 阅读器）另开一轮。
+
+## Crafty 稿子拉回书库（2026-11-29，本轮完成）
+
+- 做到哪：补上「写 → 读」那半程。Crafty 侧新增只读导出端点，xsxz 侧新增拉取与入口。
+  1. `craft` 仓：`GET /api/v1/documents/<id>/markdown`，复用 `verifyMcpToken`（两档令牌都收）与
+     `serializeDocument(content, 'markdown')`；别人的/已删除的一律 404 不区分原因。
+  2. `src/main/craftPull.ts`：按 `#`~`###` 切章（`####` 及更深不切，免得目录被小标题切碎）；
+     bookId 由「站点 + 文档 id」派生；`withPullLock` 串行化同一本书的拉取。
+  3. 原地更新：替换章节表 → 删多余章节文件 → 进度落在还在的章上就保留，落在被删的章上才清空。
+  4. `craft.listDocs` 走只读 MCP 的 `documents_list`（解析在 `parseCraftDocList`），
+     `craft.pullDoc` 用同一份 craft-push 凭据；两个频道进能力清单与两份文档。
+  5. `CraftPanel.vue` 增加「拉到书库」：选一篇 → 拉取 → 提示章数与是否新建。
+- 验证：`npx vitest run src/main/craftPull.test.ts` 12/12、`craftPullIpc` 5/5、
+  `agentCapabilities` / `ipcChannels` / `preload/ipcContract` 契约全绿；
+  `npm run typecheck`（node + web）0；`npm run build` 0；全量 `npm test` 2449 通过
+  （`download` / `extract.pager` / `mirror` / `paywallUnlock` / `download.hydrate` 五条 jsdom 用例
+  在满并发下超时，单独重跑 40/40 绿，属本机负载假红）。
+  craft 侧：`npx vitest run src/app/api/v1/documents` 6/6、`npx tsc --noEmit` 0、
+  `eslint` 该目录仅 1 条测试 mock 的 `no-explicit-any` warning。
+- 未验证/边界：真实数据库的导出往返没跑（要造用户与文档）；Electron 界面没点开走查；
+  拉取会覆盖本地改过的章节正文（按设计，回写不做）。
+- 下一步第一条命令：`git log --oneline -3` 复核；两个 PR —— craft#5（导出端点）与
+  xsxz#12（拉取）。合并顺序无所谓，但 xsxz 的拉取要等 craft 的端点上线才真正可用。
