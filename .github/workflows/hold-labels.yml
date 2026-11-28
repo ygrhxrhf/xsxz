@@ -1,0 +1,28 @@
+name: hold-labels
+
+# 把「贴标签就暂停合并」做成真门：带 manual-review / do-not-merge 的 PR 让这个检查失败。
+# 它必须出现在分支保护的必需检查里才有意义（见 AGENTS.md 的「评审与合并」一节）。
+# 为什么不用 approvals 表达：必需批准数为 0，标签本身不会阻止合并，也不会撤销已挂的 auto-merge。
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  hold-labels:
+    name: hold-labels
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail while a hold label is present
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          echo "labels: [$LABELS]"
+          if printf ',%s,' "$LABELS" | grep -Eq ',(manual-review|do-not-merge),'; then
+            echo "::error::PR carries a hold label (manual-review / do-not-merge): merging is paused until it is removed."
+            exit 1
+          fi
+          echo "no hold label"
