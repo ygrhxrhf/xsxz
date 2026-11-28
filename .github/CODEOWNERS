@@ -1,0 +1,5 @@
+# 工作流目录归仓库所有者。`pull_request` 事件跑的是 PR 分支里的那份工作流，
+# 所以一个能改它的 PR 也有本事把 hold-labels 的判定拆掉、只留下同名 job 照样变绿。
+# 分支保护勾了 `Require review from Code Owners`，动这里的 PR 必须由所有者批准；
+# 其他路径不在本文件里，普通 PR 不需要任何人工批准。
+/.github/workflows/ @ygrhxrhf
