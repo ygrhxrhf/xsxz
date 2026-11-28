@@ -80,7 +80,6 @@ describe('shared visual shell contract', () => {
     const mounted = app.slice(app.indexOf('onMounted(async () => {'), app.indexOf('onUnmounted('))
     expect(mounted).not.toContain('currentBookId')
     expect(app).toContain("  currentBookId.value = bookId\n  tab.value = 'reader'\n")
-    expect(app.match(/v-show="tab ===/g)).toHaveLength(4)
     expect(app).toContain('unsubProgress = window.api.download.onProgress(onDownloadProgress)')
     expect(app).toContain('unsubProgress?.()')
     expect(app).toContain("const lightOverrides: GlobalThemeOverrides")
@@ -88,5 +87,19 @@ describe('shared visual shell contract', () => {
     expect(app).toContain("skin.value === 'dark' ? darkOverrides : lightOverrides")
     expect(app).toContain("normalizeCachedSkin(localStorage.getItem(SKIN_STORAGE_KEY))")
     expect(app).toContain("value === 'dark' || value === 'night' ? 'dark' : 'light'")
+  })
+
+  it('loads the four pages lazily but keeps their state alive', async () => {
+    const app = await readRendererSource('App.vue')
+    // 首屏只解析浏览页：阅读器带 three.js、书库带整张书架，静态 import 会拖慢每一次开机。
+    for (const page of ['Browse', 'Library', 'Reader', 'Settings']) {
+      expect(app).toContain(`defineAsyncComponent(() => import('./pages/${page}.vue'))`)
+    }
+    expect(app).not.toMatch(/^import \w+Page from '\.\/pages\//m)
+    // 按需加载换成 v-if 后，切页面的实例状态由 KeepAlive 保住（原来靠四个 v-show 常驻）。
+    expect(app).toContain('<KeepAlive>')
+    expect(app.match(/v-if="tab ===/g)).toHaveLength(1)
+    expect(app.match(/v-else-if="tab ===/g)).toHaveLength(2)
+    expect(app).toContain('<SettingsPage\n            v-else')
   })
 })

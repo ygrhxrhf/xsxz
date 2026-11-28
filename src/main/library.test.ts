@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -29,6 +29,7 @@ import {
   setCover,
   markChapterStatus,
   readChapter,
+  readChapterCharStats,
   readAiMemory,
   readAiUsage,
   recordAiUsage,
@@ -1403,6 +1404,86 @@ describe('recoverInterruptedStatus', () => {
     await saveBook(book({ id: 'd_run', status: 'downloading', chapters: [chapter('c0001', 1, 'ready'), chapter('c0002', 2, 'pending')] }))
     expect(await recoverInterruptedStatus([{ id: 'd_run', status: 'downloading' }])).toBe(1)
     expect((await loadBook('d_run')).status).toBe('partial')
+  })
+})
+
+describe('readChapterCharStats', () => {
+  it('首次按章正文算字数，复算走缓存，正文改过的章重新算', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'spbf-stats-'))
+    try {
+      await setLibraryPath(dir)
+      await createBookFromBootstrap({
+        bookId: 'd_stats', title: '统计', author: '', importType: 'txt',
+        chapterTitles: ['第一章', '第二章'],
+      })
+      await writeChaptersBatch('d_stats', [
+        { chapterId: 'c0001', file: { title: '第一章', body: '一二三', status: 'ready' } },
+        { chapterId: 'c0002', file: { title: '第二章', body: '四五六七', status: 'ready' } },
+      ])
+
+      const first = await readChapterCharStats('d_stats')
+      expect(first).toEqual([
+        { chapterId: 'c0001', chars: 3 },
+        { chapterId: 'c0002', chars: 4 },
+      ])
+
+      const cacheFile = JSON.parse(await readFile(join(dir, 'd_stats', 'ai', 'read-stats.json'), 'utf-8'))
+      expect(cacheFile.version).toBe(1)
+      expect(Object.keys(cacheFile.chapters).sort()).toEqual(['c0001', 'c0002'])
+
+      // 只有第二章的正文改了：缓存里第一章的 mtime 仍然有效
+      const before = cacheFile.chapters.c0001.mtimeMs
+      await writeChapterFile('d_stats', 'c0002', { title: '第二章', body: '四五六七八', status: 'ready' })
+      const second = await readChapterCharStats('d_stats')
+      expect(second).toEqual([
+        { chapterId: 'c0001', chars: 3 },
+        { chapterId: 'c0002', chars: 5 },
+      ])
+      const after = JSON.parse(await readFile(join(dir, 'd_stats', 'ai', 'read-stats.json'), 'utf-8'))
+      expect(after.chapters.c0001.mtimeMs).toBe(before)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('book.json 没变时直接用落盘的字数表，不再碰章节文件', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'spbf-stats-reuse-'))
+    try {
+      await setLibraryPath(dir)
+      await createBookFromBootstrap({
+        bookId: 'd_stats_reuse', title: '复用', author: '', importType: 'txt',
+        chapterTitles: ['第一章'],
+      })
+      await writeChaptersBatch('d_stats_reuse', [
+        { chapterId: 'c0001', file: { title: '第一章', body: '一二三', status: 'ready' } },
+      ])
+      // 手写一张「字数明显不对」的表：能被原样读出来，才证明没去读章节文件。
+      const bookMtimeMs = (await stat(join(dir, 'd_stats_reuse', 'book.json'))).mtimeMs
+      await mkdir(join(dir, 'd_stats_reuse', 'ai'), { recursive: true })
+      await writeFile(
+        join(dir, 'd_stats_reuse', 'ai', 'read-stats.json'),
+        JSON.stringify({ version: 1, bookMtimeMs, chapters: { c0001: { chars: 999, mtimeMs: 1 } } }),
+        'utf-8',
+      )
+      expect(await readChapterCharStats('d_stats_reuse')).toEqual([{ chapterId: 'c0001', chars: 999 }])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('章节文件缺失时按 0 字算，不把整张表拖成失败', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'spbf-stats-missing-'))
+    try {
+      await setLibraryPath(dir)
+      await createBookFromBootstrap({
+        bookId: 'd_stats_missing', title: '缺章', author: '', importType: 'txt',
+        chapterTitles: ['第一章'],
+      })
+      const stats = await readChapterCharStats('d_stats_missing')
+      expect(stats).toEqual([{ chapterId: 'c0001', chars: 0 }])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 

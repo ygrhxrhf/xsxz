@@ -8,6 +8,7 @@ import {
   approximateBookRatio,
   approximateBookRatioFromIndex,
   catalogChapterBadge,
+  catalogWindowRange,
   chapterScrollRatio,
   failAdvice,
   focusHalfWindow,
@@ -917,5 +918,32 @@ describe('progressAnchorBodyMatches 锚点正文指纹校验', () => {
     const oldBody = Array.from({ length: 200 }, (_, i) => `旧第${i + 1}段`).join('\n\n')
     const newBody = Array.from({ length: 200 }, (_, i) => `新第${i + 1}段`).join('\n\n')
     expect(progressAnchorBodyMatches(ttsBodyHash(oldBody), newBody)).toBe(false)
+  })
+})
+
+describe('catalogWindowRange', () => {
+  const row = 40
+  const viewport = 600
+
+  it('几千章的书只挂视口附近的行，而不是全部', () => {
+    const range = catalogWindowRange(6928, 0, viewport, row)
+    expect(range.start).toBe(0)
+    // 600 / 40 = 15 行可见 + 上下各 6 行缓冲，远小于 6928
+    expect(range.end - range.start).toBeLessThanOrEqual(40)
+  })
+
+  it('滚到中段时窗口跟着 scrollTop 走，且不越过末尾', () => {
+    const middle = catalogWindowRange(6928, 50 * row, viewport, row)
+    expect(middle.start).toBe(44)
+    expect(middle.end).toBe(72)
+
+    const tail = catalogWindowRange(6928, 6927 * row, viewport, row)
+    expect(tail.start).toBe(6921)
+    expect(tail.end).toBe(6928)
+  })
+
+  it('空目录与单章目录都不越界', () => {
+    expect(catalogWindowRange(0, 0, viewport, row)).toEqual({ start: 0, end: 0 })
+    expect(catalogWindowRange(1, 0, viewport, row)).toEqual({ start: 0, end: 1 })
   })
 })
