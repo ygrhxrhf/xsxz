@@ -639,6 +639,20 @@ export async function listBooks(): Promise<BookListItem[]> {
  * 书库目录本身能不能读。listBooks() 把“目录读不到”和“目录里没书”都返回成 []，
  * 界面就只能说“还没有书”——换了书库路径或盘符掉线时，用户会以为自己的书全没了。
  */
+/**
+ * 书库索引的版本签名（index.json 的 mtime）。
+ *
+ * 任何一本书的 book.json 变了，索引都会被增量重写，所以「索引 mtime 没变」就说明
+ * 整个书库的书目状态没变——上层可以据此整段复用上一轮的结果，不必再逐本读盘。
+ */
+export async function libraryIndexMtime(): Promise<number | null> {
+  try {
+    return (await stat(indexFile())).mtimeMs
+  } catch {
+    return null
+  }
+}
+
 export async function libraryDirState(): Promise<{ path: string; readable: boolean }> {
   const path = getLibraryPath()
   try {
@@ -813,10 +827,26 @@ export interface ChapterCharStat {
 const CHAPTER_STATS_FILE = 'read-stats.json'
 const CHAPTER_STATS_VERSION = 1
 
-/** 磁盘上的字数缓存：每章记「字数 + 文件 mtime」，只有 mtime 变过的章才需要重新读。 */
+/**
+ * 磁盘上的字数缓存：每章记「字数 + 文件 mtime」，只有 mtime 变过的章才需要重新读。
+ *
+ * `bookMtimeMs` 是算这张表时 book.json 的 mtime：字数只跟章正文有关，而正文改动
+ * （下载、解锁、AI 清理、修补）都会写 book.json，所以它对得上就整张表直接用，
+ * 一个章节文件都不用碰。
+ */
 interface ChapterStatsCacheFile {
   version: number
+  bookMtimeMs?: number
   chapters: Record<string, { chars: number; mtimeMs: number }>
+}
+
+/** 进程内记忆：同一本书同一次运行里只算一版，连 book.json 都不用再 stat。 */
+const chapterStatsMemo = new Map<string, { bookMtimeMs: number; stats: ChapterCharStat[] }>()
+
+/** 正文被改写后调用：下次取字数必须重算，不能拿旧表。 */
+function invalidateChapterStats(bookId: string): void {
+  chapterStatsMemo.delete(bookId)
+  void rm(chapterStatsPath(bookId), { force: true }).catch(() => {})
 }
 
 function chapterStatsPath(bookId: string): string {
@@ -841,8 +871,22 @@ async function readChapterStatsCache(bookId: string): Promise<ChapterStatsCacheF
  * 只 stat 一次（2000 章约 60ms）。首次（或正文刚改过）才会真的读章节文件。
  */
 export async function readChapterCharStats(bookId: string): Promise<ChapterCharStat[]> {
+  const bookMtimeMs = await bookJsonMtime(bookId)
+  const memo = chapterStatsMemo.get(bookId)
+  if (bookMtimeMs !== null && memo && memo.bookMtimeMs === bookMtimeMs) return memo.stats
   const book = await loadBookUnlocked(bookId)
   const cache = await readChapterStatsCache(bookId)
+  // 正文只在 book.json 被改写时才会变（字数是固定的，不跟着阅读变）：
+  // 表里的 bookMtimeMs 对得上、且每章都有记录，就直接用，无需逐个 stat 章节文件。
+  if (
+    bookMtimeMs !== null &&
+    cache.bookMtimeMs === bookMtimeMs &&
+    book.chapters.every((meta) => cache.chapters[meta.id])
+  ) {
+    const stats = book.chapters.map((meta) => ({ chapterId: meta.id, chars: cache.chapters[meta.id]!.chars }))
+    chapterStatsMemo.set(bookId, { bookMtimeMs, stats })
+    return stats
+  }
   const chars = new Map<string, number>()
   const next: Record<string, { chars: number; mtimeMs: number }> = {}
   const stale: ChapterMeta[] = []
@@ -876,11 +920,16 @@ export async function readChapterCharStats(bookId: string): Promise<ChapterCharS
       chars.set(meta.id, 0)
     }
   })
-  if (stale.length > 0 || Object.keys(cache.chapters).length !== Object.keys(next).length) {
+  const stats = book.chapters.map((meta) => ({ chapterId: meta.id, chars: chars.get(meta.id) ?? 0 }))
+  if (bookMtimeMs !== null) chapterStatsMemo.set(bookId, { bookMtimeMs, stats })
+  if (stale.length > 0 || cache.bookMtimeMs !== bookMtimeMs || Object.keys(cache.chapters).length !== Object.keys(next).length) {
     await mkdir(join(bookDir(bookId), 'ai'), { recursive: true }).catch(() => {})
-    await atomicWriteText(chapterStatsPath(bookId), JSON.stringify({ version: CHAPTER_STATS_VERSION, chapters: next }, null, 2)).catch(() => {})
+    await atomicWriteText(
+      chapterStatsPath(bookId),
+      JSON.stringify({ version: CHAPTER_STATS_VERSION, bookMtimeMs, chapters: next }, null, 2),
+    ).catch(() => {})
   }
-  return book.chapters.map((meta) => ({ chapterId: meta.id, chars: chars.get(meta.id) ?? 0 }))
+  return stats
 }
 
 export async function readChapter(bookId: string, chapterId: string): Promise<ChapterFile> {
@@ -929,6 +978,8 @@ export async function updateChapterBody(bookId: string, chapterId: string, body:
       file.body = body
     }
     await atomicWriteText(chapterPath(bookId, meta.file), JSON.stringify(file, null, 2))
+  // 正文改了：字数表作废（book.json 不一定跟着变，不能只靠它的 mtime）。
+  invalidateChapterStats(bookId)
     return before === file.body ? null : { oldBody: before, newBody: file.body }
   })
   if (changed) await bodyChangeHook?.(bookId, chapterId, changed.oldBody, changed.newBody).catch(() => {})
@@ -1989,6 +2040,8 @@ export async function writeChapterFile(bookId: string, chapterId: string, data: 
       delete toWrite.failCode
     }
     await persistChapterJson(bookId, meta.file, toWrite)
+    // 正文刚刚被改写：字数表作废（book.json 不一定跟着变，光靠它的 mtime 挡不住）。
+    invalidateChapterStats(bookId)
     const nextStatus = toWrite.status
     let dirty = false
     if (nextStatus && meta.status !== nextStatus) {

@@ -63,3 +63,14 @@
       - 验：按 SFC 的 `<n-*` 标签算应有组件名、与 import 求差集的脚本 → `would change 0 files`
       - 验：`npx electron-vite build` → 首包 **278 kB**（第三轮 1523 kB / 原始 5077 kB），Reader 802 kB 按需加载
       - 验：临时 Electron 冒烟（真实 Chromium 加载打包产物、四页签逐个点开）→ 四页挂载，`problems: []`
+
+## 第五轮（固定数据只算一次）
+
+- [x] 章节字数按 book.json 的 mtime 整表复用；正文直写时主动删表（`library.ts`、`docs/disk-schema.md`）
+      - 验：`npx vitest run src/main/library.test.ts` → 71 用例全绿（含「手写错表被原样采用」用例）
+      - 验：新进程首取 6928 章 **26ms**、同进程再取 **0ms**（原 13.5s）
+- [x] 书库列表概览整段复用（索引 mtime + 概览版本签名）+ 开机后台预热（`bookOverview.ts`、`library.ts`）
+      - 验：`npx vitest run src/main/bookOverview.test.ts` → 12 用例全绿
+      - 验：同一签名第二次 decorate **1ms**（原 2723ms）
+- [x] 全量验证
+      - 验：`npm run typecheck` → exit 0；`npx vitest run` → 232 文件 / 2429 用例全绿

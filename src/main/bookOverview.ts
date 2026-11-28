@@ -5,7 +5,7 @@ import type { Book, BookListItem, BookOverviewView, Settings } from '../shared/t
 import { DEFAULT_AI_PREFS } from '../shared/types'
 import { runAiTaskCompletion, type AiConfig } from './ai'
 import type { AiQueue } from './aiScheduler'
-import { atomicWriteText, bookDir, getBook, listBooks, readChapter, recordAiUsage } from './library'
+import { atomicWriteText, bookDir, getBook, libraryIndexMtime, listBooks, readChapter, recordAiUsage } from './library'
 import { getApiKey, getSettings, assertTrustedAiEndpoint, resolveEffectiveAiProvider } from './settings'
 import { isLibraryRestoring } from './libraryMaintenance'
 import { runLimited } from './concurrency'
@@ -97,6 +97,9 @@ function sanitizeReduceCache(value: unknown): Record<string, string> {
  */
 const overviewFileCache = new Map<string, { mtimeMs: number; file: OverviewFile }>()
 
+/** 概览文件的写入版本：每次 saveOverview 自增，用来让列表装饰的整段缓存失效。 */
+let overviewRevision = 0
+
 /** 缓存里的对象是共享的：调用方会就地改（生成流程改了再写盘），所以一律给副本。 */
 function cloneOverview(file: OverviewFile): OverviewFile {
   return {
@@ -137,6 +140,7 @@ async function readOverview(bookId: string): Promise<OverviewFile> {
 
 async function saveOverview(bookId: string, file: OverviewFile): Promise<void> {
   overviewFileCache.delete(bookId)
+  overviewRevision += 1
   await mkdir(join(bookDir(bookId), 'ai'), { recursive: true })
   file.updatedAt = new Date().toISOString()
   await atomicWriteText(overviewPath(bookId), JSON.stringify(file, null, 2))
@@ -271,6 +275,8 @@ export class BookOverviewService {
     this.stopped = false
     this.timer = setInterval(() => this.wake(), 15_000)
     void this.adoptInterrupted()
+    // 书库页第一次打开时不该现算 1047 本的概览视图（实测 1~3s）：开机后顺手预热一次。
+    void this.warmListCache()
   }
 
   stop(): void {
@@ -283,6 +289,19 @@ export class BookOverviewService {
   wake(): void {
     if (this.stopped || this.scanning) return
     void this.scan()
+  }
+
+  /**
+   * 预热列表装饰缓存。只是把「书目 + 概览视图」先算好放进缓存，
+   * 真正的 library.list 到时就是一次签名比较；失败也不影响真实请求。
+   */
+  private async warmListCache(): Promise<void> {
+    try {
+      const settings = await getSettings()
+      await this.decorate(await listBooks(), settings)
+    } catch (error) {
+      console.warn('书库列表预热失败：', error)
+    }
   }
 
   private notifyChanged(): void {
@@ -365,7 +384,20 @@ export class BookOverviewService {
     this.wake()
   }
 
+  /** 上一份列表装饰结果的签名；签名没变就整段复用（1047 本也只是一次 mtime 比较）。 */
+  private decorateCache: { key: string; items: BookListItem[] } | null = null
+
   async decorate(items: BookListItem[], settings: Settings): Promise<BookListItem[]> {
+    const key = [
+      await libraryIndexMtime(),
+      items.length,
+      items[0]?.id ?? '',
+      overviewRevision,
+      settings.ai?.autoBookOverview ? '1' : '0',
+      settings.apiKeyConfigured ? '1' : '0',
+    ].join('|')
+    // 只有「没有任何书在等着生成概览」时才能整段复用：有排队时视图会随额度与运行状态变化。
+    if (this.requested.size === 0 && this.decorateCache?.key === key) return this.decorateCache.items
     // 上千本书时不能一次并发读完：Windows 上 1047 个并发 readFile 要 3.6s，限成 16 路只要 0.9s，
     // 而且不会把主进程的 I/O 队列堵满（列表返回前，别的 IPC 也要读盘）。
     const decorated: BookListItem[] = new Array(items.length)
@@ -374,6 +406,7 @@ export class BookOverviewService {
       const item = items[index]!
       decorated[index] = { ...item, overview: await this.viewFor(targetOfListItem(item), settings) }
     })
+    if (this.requested.size === 0) this.decorateCache = { key, items: decorated }
     return decorated
   }
 

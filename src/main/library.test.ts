@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -1441,6 +1441,31 @@ describe('readChapterCharStats', () => {
       ])
       const after = JSON.parse(await readFile(join(dir, 'd_stats', 'ai', 'read-stats.json'), 'utf-8'))
       expect(after.chapters.c0001.mtimeMs).toBe(before)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('book.json 没变时直接用落盘的字数表，不再碰章节文件', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'spbf-stats-reuse-'))
+    try {
+      await setLibraryPath(dir)
+      await createBookFromBootstrap({
+        bookId: 'd_stats_reuse', title: '复用', author: '', importType: 'txt',
+        chapterTitles: ['第一章'],
+      })
+      await writeChaptersBatch('d_stats_reuse', [
+        { chapterId: 'c0001', file: { title: '第一章', body: '一二三', status: 'ready' } },
+      ])
+      // 手写一张「字数明显不对」的表：能被原样读出来，才证明没去读章节文件。
+      const bookMtimeMs = (await stat(join(dir, 'd_stats_reuse', 'book.json'))).mtimeMs
+      await mkdir(join(dir, 'd_stats_reuse', 'ai'), { recursive: true })
+      await writeFile(
+        join(dir, 'd_stats_reuse', 'ai', 'read-stats.json'),
+        JSON.stringify({ version: 1, bookMtimeMs, chapters: { c0001: { chars: 999, mtimeMs: 1 } } }),
+        'utf-8',
+      )
+      expect(await readChapterCharStats('d_stats_reuse')).toEqual([{ chapterId: 'c0001', chars: 999 }])
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
