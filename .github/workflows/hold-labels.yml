@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   hold-labels:
@@ -18,10 +19,14 @@ jobs:
     steps:
       - name: Fail while a hold label is present
         env:
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.url }}
         run: |
-          echo "labels: [$LABELS]"
-          if printf ',%s,' "$LABELS" | grep -Eq ',(manual-review|do-not-merge),'; then
+          # 现读 PR 的标签，不用事件里那份快照：重跑一次早于打标签的 run 时，
+          # 快照里没有 hold 标签，就会给这个提交发一次「通过」，把正在生效的 hold 清掉。
+          labels=$(gh api "$PR_URL" --jq '[.labels[].name] | join(",")')
+          echo "labels: [$labels]"
+          if printf ',%s,' "$labels" | grep -Eq ',(manual-review|do-not-merge),'; then
             echo "::error::PR carries a hold label (manual-review / do-not-merge): merging is paused until it is removed."
             exit 1
           fi
