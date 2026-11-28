@@ -1750,11 +1750,13 @@ export function isAiMemoryFile(value: unknown): value is AiMemoryFile {
     (!Array.isArray(value.coveredChapterIds) || !value.coveredChapterIds.every((id) => typeof id === 'string'))) return false
   const isReveal = (reveal: unknown): boolean => reveal === undefined
     || (isRecord(reveal) && typeof reveal.alias === 'string' && isAiCitation(reveal.source))
+  const isFaction = (faction: unknown): boolean => faction === undefined
+    || (isRecord(faction) && typeof faction.name === 'string' && isAiCitation(faction.source))
   if (!Array.isArray(value.characters) || !value.characters.every((item) =>
     isAiMemoryBase(item) && typeof item.name === 'string' && Array.isArray(item.aliases) &&
     (item.userEditedAliases === undefined || typeof item.userEditedAliases === 'boolean') &&
     item.aliases.every((alias) => typeof alias === 'string') && typeof item.role === 'string' &&
-    typeof item.status === 'string' && isReveal(item.reveal))) return false
+    typeof item.status === 'string' && isReveal(item.reveal) && isFaction(item.faction))) return false
   const isStages = (stages: unknown): boolean => stages === undefined
     || (Array.isArray(stages) && stages.every((stage) =>
       isRecord(stage) && typeof stage.type === 'string' && isAiCitation(stage)))

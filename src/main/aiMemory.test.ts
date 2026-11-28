@@ -156,6 +156,19 @@ describe('strict memory extraction whitelist and merge', () => {
     expect(isAiMemoryFile(result.memory)).toBe(true)
   })
 
+  it('所属势力带章节出处，后续轮次没提时保留旧的', () => {
+    const round1 = applyAiMemoryExtraction(null, raw({
+      characters: [{ name: '王林', aliases: [], role: '修士', status: '外门弟子', faction: { name: '恒岳派', citationId: first.id }, citationIds: [first.id] }],
+    }), candidates, { updatedAt: '2026-01-01T00:00:00.000Z' })
+    expect(round1.memory.characters[0]?.faction).toMatchObject({ name: '恒岳派', source: { chapterId: 'c0001' } })
+    const round2 = applyAiMemoryExtraction(round1.memory, raw({
+      characters: [{ name: '王林', aliases: [], role: '修士', status: '内门弟子', summary: '升入内门。', citationIds: [second.id] }],
+    }), candidates, { updatedAt: '2026-01-02T00:00:00.000Z' })
+    expect(round2.memory.characters[0]?.faction?.name).toBe('恒岳派')
+    expect(round2.memory.characters[0]?.status).toBe('内门弟子')
+    expect(isAiMemoryFile(round2.memory)).toBe(true)
+  })
+
   it('两轮抽取的阶段取并集去重，已确定的揭晓门不被空轮次抹掉', () => {
     const firstRound = applyAiMemoryExtraction(null, raw({
       characters: [{ name: '顾清', aliases: [], role: '主角', status: '调查', reveal: { alias: '黑衣人', citationId: first.id }, citationIds: [first.id] }],

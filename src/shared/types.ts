@@ -1283,6 +1283,17 @@ export interface AiMemoryCharacter extends AiMemoryBase {
   status: string
   /** 真名揭晓门；缺省表示一开始就叫这个名字。 */
   reveal?: AiMemoryReveal
+  /**
+   * 所属势力（宗门 / 家族 / 国家 …），带它成立的章节。
+   *
+   * 人物会换门派，所以它和 reveal 一样带坐标：画到第 N 章时看到的必须是当时的势力。
+   */
+  faction?: AiMemoryFactionRef
+}
+
+export interface AiMemoryFactionRef {
+  name: string
+  source: AiCitation
 }
 
 /** 关系演化的一个阶段：第 N 章时这层关系变成了什么（陌生 → 相识 → 敌对）。 */

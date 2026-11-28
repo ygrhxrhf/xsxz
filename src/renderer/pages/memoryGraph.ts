@@ -44,6 +44,10 @@ export interface MemoryGraphNode {
   revealSource?: AiCitation
   /** 揭晓章的序号（annotateMemoryGraphChapters 填）；认不出时省略 = 无法证明可以显示真名。 */
   revealChapterIndex?: number
+  /** 当前进度下所属势力（空串表示未写明或还没成立）；切片时按章重放。 */
+  faction: string
+  factionSource?: AiCitation
+  factionChapterIndex?: number
 }
 
 export interface MemoryGraphEdge {
@@ -129,9 +133,25 @@ export interface MemoryLayoutEdge extends MemoryGraphEdge {
   y2: number
 }
 
+/**
+ * 同一势力的人在外圈上连成一段弧：人多的时候，靠调布局解决毛线不如靠分组。
+ * 角度用弧度，`startAngle` 到 `endAngle` 顺时针增大。
+ */
+export interface MemoryLayoutSector {
+  faction: string
+  ring: number
+  startAngle: number
+  endAngle: number
+  radiusX: number
+  radiusY: number
+  labelX: number
+  labelY: number
+}
+
 export interface MemoryGraphLayout {
   nodes: MemoryLayoutNode[]
   edges: MemoryLayoutEdge[]
+  sectors: MemoryLayoutSector[]
 }
 
 /**
@@ -332,6 +352,8 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
         ...(character?.reveal
           ? { revealAlias: character.reveal.alias, revealSource: character.reveal.source }
           : {}),
+        faction: character?.faction?.name ?? '',
+        ...(character?.faction ? { factionSource: character.faction.source } : {}),
       }
     })
     .sort(byDegreeThenName)
@@ -502,10 +524,14 @@ export function annotateMemoryGraphChapters(
     }
   })
   const nodes = graph.nodes.map((node) => {
-    const { revealChapterIndex: _old, ...rest } = node
-    if (!node.revealSource) return rest
-    const at = chapterIndexOfSource(node.revealSource, byId, byTitle, list)
-    return { ...rest, ...(Number.isFinite(at) ? { revealChapterIndex: at } : {}) }
+    const { revealChapterIndex: _old, factionChapterIndex: _faction, ...rest } = node
+    const revealAt = node.revealSource ? chapterIndexOfSource(node.revealSource, byId, byTitle, list) : Infinity
+    const factionAt = node.factionSource ? chapterIndexOfSource(node.factionSource, byId, byTitle, list) : Infinity
+    return {
+      ...rest,
+      ...(Number.isFinite(revealAt) ? { revealChapterIndex: revealAt } : {}),
+      ...(Number.isFinite(factionAt) ? { factionChapterIndex: factionAt } : {}),
+    }
   })
   return { nodes, edges }
 }
@@ -580,6 +606,8 @@ export function sliceMemoryGraph(
       ...node,
       name: shownNames.get(node.id) ?? node.name,
       degree: degree.get(node.id) ?? 0,
+      // 加入势力的那一章还没读到，就不该出现在「门派」分组里。
+      faction: (node.factionChapterIndex ?? Infinity) <= uptoIndex ? node.faction : '',
     }))
     // 还原「degree 降序」不变量：切完度数会变，圆环布局与标签取舍都靠这个顺序。
     .sort(byDegreeThenName)
@@ -631,7 +659,7 @@ export function pickMemoryGraphCenter(graph: MemoryGraph, preferred?: string | n
  */
 export function layoutMemoryGraph(graph: MemoryGraph, options: MemoryLayoutOptions): MemoryGraphLayout {
   const ordered = [...graph.nodes].sort(byDegreeThenName)
-  if (!ordered.length) return { nodes: [], edges: [] }
+  if (!ordered.length) return { nodes: [], edges: [], sectors: [] }
 
   const centerId = pickMemoryGraphCenter({ nodes: ordered, edges: graph.edges }, options.center)
   const neighbors = new Map<string, Set<string>>()
@@ -691,7 +719,7 @@ export function layoutMemoryGraph(graph: MemoryGraph, options: MemoryLayoutOptio
       nodes.push({ ...node, x: round1(centerX), y: round1(centerY), radius: round1(nodeRadius(node.degree) + 2), distance: 0 })
       return
     }
-    const scale = step === 1 ? 0.62 : 1
+    const scale = step === 1 ? INNER_RING_SCALE : 1
     const x = centerX + Math.cos(angle) * radiusX * scale
     const y = centerY + Math.sin(angle) * radiusY * scale
     nodes.push({
@@ -703,6 +731,7 @@ export function layoutMemoryGraph(graph: MemoryGraph, options: MemoryLayoutOptio
     })
   }
 
+  const sectors: MemoryLayoutSector[] = []
   for (const [step, ring] of [...rings.entries()].sort((left, right) => left[0] - right[0])) {
     if (step === 0) {
       place(ring[0]!, 0, 0)
@@ -710,9 +739,29 @@ export function layoutMemoryGraph(graph: MemoryGraph, options: MemoryLayoutOptio
     }
     // 从 12 点开始顺时针均分；起始角固定，不随机、不随插入顺序变。
     const start = -Math.PI / 2
-    ring.forEach((node, index) => {
-      place(node, step, start + (index * Math.PI * 2) / ring.length)
-    })
+    const stepAngle = (Math.PI * 2) / ring.length
+    const scale = step === 1 ? INNER_RING_SCALE : 1
+    let index = 0
+    for (const group of groupRingByFaction(ring)) {
+      const from = index
+      group.nodes.forEach((node) => {
+        place(node, step, start + index * stepAngle)
+        index += 1
+      })
+      // 只有同势力两人以上才画扇区：一个点连成一段弧反而像噪声。
+      if (!group.faction || group.nodes.length < 2) continue
+      const midAngle = start + ((from + index - 1) / 2) * stepAngle
+      sectors.push({
+        faction: group.faction,
+        ring: step,
+        startAngle: round3(start + (from - 0.5) * stepAngle),
+        endAngle: round3(start + (index - 0.5) * stepAngle),
+        radiusX: round1(radiusX * scale),
+        radiusY: round1(radiusY * scale),
+        labelX: round1(Math.min(highX, Math.max(lowX, centerX + Math.cos(midAngle) * radiusX * scale * 1.08))),
+        labelY: round1(Math.min(highY, Math.max(lowY, centerY + Math.sin(midAngle) * radiusY * scale * 1.08))),
+      })
+    }
   }
 
   const positions = new Map(nodes.map((node) => [node.id, node]))
@@ -724,7 +773,103 @@ export function layoutMemoryGraph(graph: MemoryGraph, options: MemoryLayoutOptio
     edges.push({ ...edge, x1: from.x, y1: from.y, x2: to.x, y2: to.y })
   }
 
-  return { nodes, edges }
+  return { nodes, edges, sectors }
+}
+
+/** 内圈半径系数：与中心留出标签与柔光的余量，又不至于和外圈挤在一起。 */
+const INNER_RING_SCALE = 0.62
+
+/** 弧坐标保留三位小数：两位在半径 200px 时会有肉眼可见的折角。 */
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000
+}
+
+/**
+ * 同一圈里把同势力的人排在一起。
+ *
+ * 排序依据是「组里最活跃的那个人」，因此大势力的扇区先出现、位置稳定；
+ * 没有势力的散人统一排在末尾，不会被夹在门派中间割裂扇区。
+ */
+function groupRingByFaction(ring: readonly MemoryGraphNode[]): Array<{ faction: string; nodes: MemoryGraphNode[] }> {
+  const groups = new Map<string, MemoryGraphNode[]>()
+  for (const node of ring) {
+    const key = node.faction
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(node)
+  }
+  return [...groups.entries()]
+    .sort((left, right) => {
+      if (!left[0] || !right[0]) {
+        if (!left[0] && !right[0]) return 0
+        return left[0] ? -1 : 1
+      }
+      const leftBest = Math.max(...left[1].map((node) => node.degree))
+      const rightBest = Math.max(...right[1].map((node) => node.degree))
+      if (leftBest !== rightBest) return rightBest - leftBest
+      return naturalCompare(left[0], right[0])
+    })
+    .map(([faction, nodes]) => ({ faction, nodes }))
+}
+
+export interface MemoryGraphPath {
+  /** 依次经过的人物 id。 */
+  nodes: string[]
+  /** 依次经过的边 id。 */
+  edges: number[]
+}
+
+/**
+ * 两个人是怎么扯上关系的：无权最短路（BFS），只走当前进度上已经成立的边。
+ *
+ * 图上「顺藤摸瓜」是读者最常问的问题（王林和王卓到底怎么认识的），
+ * 而关系图本身只能回答一跳；两跳以上的链条必须算出来。
+ * 邻居按边的顺序遍历，所以同样的图每次给出同一条路径，不会两次打开两个答案。
+ */
+export function relationPath(graph: MemoryGraph, from: string, to: string): MemoryGraphPath | null {
+  const known = new Set(graph.nodes.map((node) => node.id))
+  if (!known.has(from) || !known.has(to)) return null
+  if (from === to) return { nodes: [from], edges: [] }
+
+  const adjacency = new Map<string, Array<{ node: string; edge: number }>>()
+  const link = (fromId: string, toId: string, edge: number): void => {
+    if (!adjacency.has(fromId)) adjacency.set(fromId, [])
+    adjacency.get(fromId)!.push({ node: toId, edge })
+  }
+  for (const edge of graph.edges) {
+    // 自环不能帮人走到别人，只会在路径里插一段空转。
+    if (edge.from === edge.to) continue
+    link(edge.from, edge.to, edge.id)
+    link(edge.to, edge.from, edge.id)
+  }
+
+  const cameFrom = new Map<string, { node: string; edge: number }>()
+  const seen = new Set([from])
+  let frontier = [from]
+  while (frontier.length) {
+    const next: string[] = []
+    for (const id of frontier) {
+      for (const step of adjacency.get(id) ?? []) {
+        if (seen.has(step.node)) continue
+        seen.add(step.node)
+        cameFrom.set(step.node, { node: id, edge: step.edge })
+        if (step.node === to) {
+          const nodes = [to]
+          const edges: number[] = []
+          let cursor = to
+          while (cursor !== from) {
+            const back = cameFrom.get(cursor)!
+            edges.unshift(back.edge)
+            nodes.unshift(back.node)
+            cursor = back.node
+          }
+          return { nodes, edges }
+        }
+        next.push(step.node)
+      }
+    }
+    frontier = next
+  }
+  return null
 }
 
 /**

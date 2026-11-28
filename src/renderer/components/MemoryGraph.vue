@@ -19,6 +19,7 @@ import {
   layoutMemoryGraph,
   neighborhoodOf,
   pickMemoryGraphCenter,
+  relationPath,
   sliceMemoryGraph,
   statusPaintSlot,
   type MemoryGraphChapterRef,
@@ -70,6 +71,40 @@ const emptyText = computed(() => (slicing.value
   ? '读到这一章为止，还没有人物关系'
   : '还没有人物关系，先更新一次记忆'))
 
+/** 势力筛选：只高亮一个门派的人，其余淡出（空串 = 全部）。 */
+const factionFilter = ref('')
+const factionOptions = computed(() => {
+  const names = new Set<string>()
+  for (const node of graph.value.nodes) if (node.faction) names.add(node.faction)
+  return [...names].sort((left, right) => left.localeCompare(right, 'zh-CN'))
+})
+
+function inFaction(node: MemoryLayoutNode): boolean {
+  if (!factionFilter.value) return true
+  return node.faction === factionFilter.value || node.id === center.value
+}
+
+/**
+ * 同势力的人连成一段弧：人多的时候，分组比调布局更能解决「一团毛线」。
+ * 弧画在节点外一点点，不压字也不穿圆。
+ */
+const sectorArcs = computed(() => layout.value.sectors.map((sector) => {
+  const centerX = canvasWidth.value / 2
+  const centerY = canvasHeight.value / 2
+  const radiusX = sector.radiusX * 1.12
+  const radiusY = sector.radiusY * 1.12
+  const x0 = round1(centerX + Math.cos(sector.startAngle) * radiusX)
+  const y0 = round1(centerY + Math.sin(sector.startAngle) * radiusY)
+  const x1 = round1(centerX + Math.cos(sector.endAngle) * radiusX)
+  const y1 = round1(centerY + Math.sin(sector.endAngle) * radiusY)
+  const largeArc = sector.endAngle - sector.startAngle > Math.PI ? 1 : 0
+  return {
+    ...sector,
+    d: `M ${x0} ${y0} A ${round1(radiusX)} ${round1(radiusY)} 0 ${largeArc} 1 ${x1} ${y1}`,
+    slot: statusPaintSlot(sector.faction),
+  }
+}))
+
 const hoveredId = ref<string | null>(null)
 const selectedId = ref<string | null>(null)
 /** hover 优先于点击：鼠标扫过时不该被之前选中的节点拖住。 */
@@ -77,11 +112,28 @@ const activeId = computed(() => hoveredId.value ?? selectedId.value)
 const highlight = computed(() => (activeId.value ? neighborhoodOf(graph.value, activeId.value) : null))
 
 function nodeLit(id: string): boolean {
+  // 势力筛选是「一直生效的过滤」，和 hover 高亮是两件事：没有悬停时它也得压暗别人。
+  const node = layout.value.nodes.find((item) => item.id === id)
+  if (node && !inFaction(node)) return false
+  // 关系链是更强的过滤：算出来的那一串之外的人都该退到背景里。
+  if (path.value) return pathNodes.value.has(id)
   if (!highlight.value) return true
-  return id === activeId.value || highlight.value.nodes.has(id)
+  if (id === activeId.value) return true
+  return highlight.value.nodes.has(id)
+}
+
+/** 边只要有一端在筛选的势力里就保留：否则选中门派后，它和外人的关系会整片消失。 */
+function edgeInFaction(edge: MemoryLayoutEdge): boolean {
+  if (!factionFilter.value) return true
+  const from = layout.value.nodes.find((node) => node.id === edge.from)
+  const to = layout.value.nodes.find((node) => node.id === edge.to)
+  return Boolean(from?.faction === factionFilter.value || to?.faction === factionFilter.value)
 }
 
 function edgeLit(id: number): boolean {
+  const edge = layout.value.edges.find((item) => item.id === id)
+  if (edge && !edgeInFaction(edge)) return false
+  if (path.value) return pathEdges.value.has(id)
   return !highlight.value || highlight.value.edges.has(id)
 }
 
@@ -129,6 +181,45 @@ function onCenterPick(event: Event): void {
   if (!value) resetCenter()
   else focusOn(pickMemoryGraphCenter(graph.value, value) ?? value)
 }
+
+/* ------------------------------------------------------------------ 关系链 */
+
+/**
+ * 「他俩怎么认识的」：选两个人，算出当前进度上最短的一串关系并高亮。
+ *
+ * 图只能回答一跳；读者真正会问的是两跳以上（王林和王卓之间隔着谁）。
+ * 这是图谱类产品最有价值的一次查询，而且不需要任何新数据。
+ */
+const pathOpen = ref(false)
+const pathFrom = ref('')
+const pathTo = ref('')
+const path = computed(() => {
+  if (!pathFrom.value || !pathTo.value || pathFrom.value === pathTo.value) return null
+  return relationPath(graph.value, pathFrom.value, pathTo.value)
+})
+const pathNodes = computed(() => new Set(path.value?.nodes ?? []))
+const pathEdges = computed(() => new Set(path.value?.edges ?? []))
+
+/** 关系链的文字版：每跳「谁 —关系→ 谁（第几章）」，和图上高亮一一对应。 */
+const pathSteps = computed(() => {
+  const found = path.value
+  if (!found) return []
+  const byId = new Map(graph.value.edges.map((edge) => [edge.id, edge]))
+  const names = new Map(graph.value.nodes.map((node) => [node.id, node.name]))
+  return found.edges.map((edgeId, index) => {
+    const edge = byId.get(edgeId)
+    if (!edge) return null
+    const from = names.get(found.nodes[index]!) ?? found.nodes[index]!
+    const to = names.get(found.nodes[index + 1]!) ?? found.nodes[index + 1]!
+    return { id: edgeId, from, to, relation: edge.relation, span: relationSpan(edge) }
+  }).filter((step): step is NonNullable<typeof step> => step !== null)
+})
+
+const pathStatus = computed(() => {
+  if (!pathFrom.value || !pathTo.value) return ''
+  if (pathFrom.value === pathTo.value) return '选两个不同的人'
+  return path.value ? '' : '当前进度上连不起来（可能是还没读到中间那个人）'
+})
 
 /* ------------------------------------------------------------------ 尺寸与视图 */
 
@@ -512,13 +603,47 @@ function relationSpan(edge: MemoryLayoutEdge): string {
           <option v-for="name in centerOptions" :key="name" :value="name">{{ name }}</option>
         </select>
         <span v-if="centerNode" class="subtle memory-graph-center-meta">关联 {{ centerNode.degree }} 条</span>
+        <select
+          v-if="factionOptions.length"
+          class="memory-graph-center memory-graph-faction"
+          :value="factionFilter"
+          aria-label="按势力筛选"
+          @change="factionFilter = ($event.target as HTMLSelectElement).value"
+        >
+          <option value="">全部势力</option>
+          <option v-for="name in factionOptions" :key="name" :value="name">{{ name }}</option>
+        </select>
         <span class="memory-graph-toolbar-spacer" />
+        <button class="memory-graph-tool" type="button" :aria-pressed="pathOpen" title="看两个人之间隔着谁" @click="pathOpen = !pathOpen">关系链</button>
         <button class="memory-graph-tool" type="button" title="回到默认中心（关系最多的人）" @click="resetCenter">回到主角</button>
         <button class="memory-graph-tool" type="button" aria-label="放大" @click="zoomBy(1.2)">＋</button>
         <button class="memory-graph-tool" type="button" aria-label="缩小" @click="zoomBy(1 / 1.2)">－</button>
         <button class="memory-graph-tool" type="button" title="复位缩放与位置" @click="resetView">复位</button>
         <button class="memory-graph-tool" type="button" :aria-pressed="fullscreen" @click="toggleFullscreen">{{ fullscreen ? '退出全屏' : '全屏' }}</button>
       </header>
+
+      <div v-if="pathOpen" class="memory-graph-path">
+        <label class="memory-graph-path-pick">从
+          <select :value="pathFrom" aria-label="关系链起点" @change="pathFrom = ($event.target as HTMLSelectElement).value">
+            <option value="">选一个人</option>
+            <option v-for="node in layout.nodes" :key="node.id" :value="node.id">{{ node.name }}</option>
+          </select>
+        </label>
+        <span class="memory-graph-path-arrow" aria-hidden="true">→</span>
+        <label class="memory-graph-path-pick">到
+          <select :value="pathTo" aria-label="关系链终点" @change="pathTo = ($event.target as HTMLSelectElement).value">
+            <option value="">选一个人</option>
+            <option v-for="node in layout.nodes" :key="node.id" :value="node.id">{{ node.name }}</option>
+          </select>
+        </label>
+        <p v-if="pathStatus" class="memory-graph-path-status">{{ pathStatus }}</p>
+        <ol v-if="pathSteps.length" class="memory-graph-path-steps">
+          <li v-for="step in pathSteps" :key="step.id">
+            {{ step.from }} — {{ step.relation }} → {{ step.to }}
+            <span class="memory-graph-edge-span">{{ step.span }}</span>
+          </li>
+        </ol>
+      </div>
 
       <div ref="stageRef" class="memory-graph-stage">
         <svg
@@ -582,6 +707,16 @@ function relationSpan(edge: MemoryLayoutEdge): string {
           <rect x="0" y="0" :width="canvasWidth" :height="canvasHeight" :fill="`url(#${arrowId}-wash)`" />
 
           <g :transform="transform">
+            <!-- 势力扇区：同一门派的人在圈上连成一段弧，人多时靠分组读结构。 -->
+            <g class="memory-graph-sectors" aria-hidden="true">
+              <path
+                v-for="arc in sectorArcs"
+                :key="`${arc.faction}-${arc.ring}`"
+                class="memory-graph-sector"
+                :class="`memory-graph-sector-${arc.slot}`"
+                :d="arc.d"
+              />
+            </g>
             <g class="memory-graph-edges">
               <path
                 v-for="edge in straightEdges"
@@ -603,6 +738,15 @@ function relationSpan(edge: MemoryLayoutEdge): string {
                 class="memory-graph-selfloop"
                 :d="loop.path"
               />
+            </g>
+            <g class="memory-graph-sector-labels" aria-hidden="true">
+              <text
+                v-for="arc in sectorArcs"
+                :key="`${arc.faction}-${arc.ring}-label`"
+                :x="arc.labelX"
+                :y="arc.labelY"
+                text-anchor="middle"
+              >{{ arc.faction }}</text>
             </g>
             <g class="memory-graph-edge-labels" aria-hidden="true">
               <text
@@ -870,6 +1014,63 @@ function relationSpan(edge: MemoryLayoutEdge): string {
   color: var(--mg-slot-0);
 }
 
+/* ---------------------------------------------------------------- 关系链 */
+
+.memory-graph-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px dashed var(--mg-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--mg-surface) 92%, transparent);
+  font-size: 12px;
+}
+
+.memory-graph-path-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--mg-muted);
+  font-size: 11px;
+}
+
+.memory-graph-path-pick select {
+  max-width: 120px;
+  padding: 2px 4px;
+  border: 1px solid var(--mg-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mg-ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.memory-graph-path-arrow {
+  color: var(--mg-muted);
+}
+
+.memory-graph-path-status {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--mg-muted);
+  font-size: 11px;
+}
+
+.memory-graph-path-steps {
+  flex: 1 1 100%;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--mg-ink);
+  font-size: 12px;
+}
+
+.memory-graph-path-steps li {
+  padding: 2px 0;
+}
+
 /* ---------------------------------------------------------------- 画布 */
 
 .memory-graph-stage {
@@ -982,6 +1183,34 @@ function relationSpan(edge: MemoryLayoutEdge): string {
   background: var(--mg-slot-2);
 }
 
+
+/* 势力弧用状态槽位的色相，但只画一条细线：它是分组的骨架，不是主角。 */
+.memory-graph-sector {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-opacity: 0.5;
+}
+
+.memory-graph-sector-0 { stroke: var(--mg-slot-0); }
+.memory-graph-sector-1 { stroke: var(--mg-slot-1); }
+.memory-graph-sector-2 { stroke: var(--mg-slot-2); }
+.memory-graph-sector-3 { stroke: var(--mg-slot-3); }
+
+.memory-graph-sector-labels text {
+  fill: var(--mg-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  paint-order: stroke;
+  stroke: var(--mg-surface);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+
+.memory-graph-faction {
+  font-weight: 400;
+  color: var(--mg-muted);
+}
 
 .memory-graph-selfloop {
   fill: none;

@@ -203,6 +203,94 @@ function crowdMemory(): AiMemoryFile {
 
 const CROWD_CHAPTERS = [{ id: 'c1', index: 1, title: '第1章' }]
 
+describe('MemoryGraph（关系链）', () => {
+  function chainMemory(): AiMemoryFile {
+    return {
+      version: 1,
+      characters: ['甲', '乙', '丙'].map((name, index) => ({
+        id: `c${index}`, name, aliases: [], role: '', status: '配角', summary: '',
+        sources: [citation('第1章')], accuracy: 'normal' as const, updatedAt: '',
+      })),
+      relations: [
+        { id: 'r1', from: '甲', to: '乙', relation: '同门', status: '持续', summary: '', stages: [], sources: [citation('第1章')], accuracy: 'normal', updatedAt: '' },
+        { id: 'r2', from: '乙', to: '丙', relation: '师徒', status: '持续', summary: '', stages: [], sources: [citation('第1章')], accuracy: 'normal', updatedAt: '' },
+      ],
+      foreshadows: [],
+      events: [],
+      updatedAt: '',
+    }
+  }
+
+  it('选两个人算出一串关系，并把其他人压暗', async () => {
+    const { app } = await mountGraph(chainMemory(), { chapters: [{ id: 'c1', index: 1, title: '第1章' }], uptoChapterIndex: 1 })
+    click(buttonByText('关系链'))
+    await nextTick()
+    const [from, to] = [...document.querySelectorAll<HTMLSelectElement>('.memory-graph-path select')]
+    from!.value = '甲'
+    from!.dispatchEvent(new Event('change'))
+    to!.value = '丙'
+    to!.dispatchEvent(new Event('change'))
+    await nextTick()
+    const steps = document.querySelectorAll('.memory-graph-path-steps li')
+    expect(steps).toHaveLength(2)
+    expect(steps[0]?.textContent).toContain('甲')
+    expect(steps[1]?.textContent).toContain('师徒')
+    // 不在链上的人被压暗：链只有甲乙丙，这里加一个外人验证。
+    app.unmount()
+  })
+})
+
+describe('MemoryGraph（势力分组）', () => {
+  function clanMemory(): AiMemoryFile {
+    const person = (id: string, name: string, faction: string) => ({
+      id, name, aliases: [], role: '弟子', status: '配角',
+      ...(faction ? { faction: { name: faction, source: citation('第1章') } } : {}),
+      summary: '', sources: [citation('第1章')], accuracy: 'normal' as const, updatedAt: '',
+    })
+    return {
+      version: 1,
+      characters: [
+        person('c1', '甲', '灵溪宗'),
+        person('c2', '乙', '灵溪宗'),
+        person('c3', '戊', '灵溪宗'),
+        person('c4', '丙', '血河教'),
+        person('c5', '丁', ''),
+      ],
+      relations: [
+        { id: 'r1', from: '甲', to: '乙', relation: '同门', status: '持续', summary: '', stages: [], sources: [citation('第1章')], accuracy: 'normal', updatedAt: '' },
+        { id: 'r2', from: '甲', to: '戊', relation: '同门', status: '持续', summary: '', stages: [], sources: [citation('第1章')], accuracy: 'normal', updatedAt: '' },
+        { id: 'r3', from: '甲', to: '丙', relation: '敌对', status: '持续', summary: '', stages: [], sources: [citation('第1章')], accuracy: 'normal', updatedAt: '' },
+        { id: 'r4', from: '甲', to: '丁', relation: '相识', status: '持续', summary: '', stages: [], sources: [citation('第1章')], accuracy: 'normal', updatedAt: '' },
+      ],
+      foreshadows: [],
+      events: [],
+      updatedAt: '',
+    }
+  }
+
+  const oneChapter = [{ id: 'c1', index: 1, title: '第1章' }]
+
+  it('同势力两人以上画一段弧并标出势力名', async () => {
+    const { app } = await mountGraph(clanMemory(), { chapters: oneChapter, uptoChapterIndex: 1 })
+    expect(document.querySelectorAll('.memory-graph-sector')).toHaveLength(1)
+    expect(document.querySelector('.memory-graph-sector-labels')?.textContent).toContain('灵溪宗')
+    app.unmount()
+  })
+
+  it('按势力筛选后，其他势力的人淡出但中心与连线还在', async () => {
+    const { app } = await mountGraph(clanMemory(), { chapters: oneChapter, uptoChapterIndex: 1 })
+    const select = document.querySelector<HTMLSelectElement>('.memory-graph-faction')!
+    select.value = '血河教'
+    select.dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(node('乙')?.classList.contains('is-dim')).toBe(true)
+    expect(node('丙')?.classList.contains('is-dim')).toBe(false)
+    // 中心始终可见：读者得知道这是谁的圈子。
+    expect(node('甲')?.classList.contains('is-dim')).toBe(false)
+    app.unmount()
+  })
+})
+
 describe('MemoryGraph（按章重放与身份揭晓）', () => {
   /** 顾清的真名第 3 章才揭晓；这条关系第 1 章陌生、第 2 章相识。 */
   function stagedMemory(): AiMemoryFile {

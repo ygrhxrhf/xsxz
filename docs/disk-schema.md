@@ -193,6 +193,7 @@
 条目可以带章节坐标的可选字段，用来按阅读进度重放而不是只做全量展示：
 
 - `characters[].reveal = { alias, source }`：真名揭晓门。`source` 那一章之前，界面只显示 `alias`（代称）。
+- `characters[].faction = { name, source }`：所属势力（宗门/家族/国家）及其成立章节；图上按它把同一门派的人排在相邻的弧上。
 - `relations[].stages = [{ type, chapterId, chapterTitle, paragraphIndex, excerpt }]`：关系演化阶段，按章节升序；
   读到第 N 章时显示最后一段成立的 `type`，`relation` 字段只作为缺阶段时的兜底。
 

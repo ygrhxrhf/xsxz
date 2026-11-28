@@ -1,5 +1,6 @@
 import type {
   AiCitation,
+  AiMemoryFactionRef,
   AiMemoryBase,
   AiMemoryCharacter,
   AiMemoryEvent,
@@ -191,6 +192,16 @@ function parseReveal(value: unknown, candidates: ReadonlyMap<string, AiMemoryCan
   return { alias, source: sources[0]! }
 }
 
+
+/** 所属势力：名字 + 它成立的那一章；缺证据就当作没写，不要造一个无出处的门派。 */
+function parseFaction(value: unknown, candidates: ReadonlyMap<string, AiMemoryCandidate>): AiMemoryFactionRef | null {
+  if (!isRecord(value)) return null
+  const name = stringValue(value.name)
+  const sources = sourcesFromIds([value.citationId], candidates)
+  if (!name || !sources?.length) return null
+  return { name, source: sources[0]! }
+}
+
 function parseItem(
   collection: MemoryCollection,
   raw: unknown,
@@ -218,7 +229,10 @@ function parseItem(
     const role = stringValue(raw.role) ?? ''
     const status = stringValue(raw.status) ?? ''
     const reveal = parseReveal(raw.reveal, candidates)
-    return name ? { ...base, name, aliases, role, status, ...(reveal ? { reveal } : {}) } : null
+    const faction = parseFaction(raw.faction, candidates)
+    return name
+      ? { ...base, name, aliases, role, status, ...(reveal ? { reveal } : {}), ...(faction ? { faction } : {}) }
+      : null
   }
   if (collection === 'relations') {
     const from = stringValue(raw.from)
@@ -337,10 +351,12 @@ function mergeItem(
     if (stages) extra.stages = stages
   }
   // 模型这一轮没再提「真名揭晓」时，别把上一轮已经确定的揭晓门抹掉。
-  if (collection === 'characters'
-    && (existing as unknown as AiMemoryCharacter).reveal
-    && !(incoming as AiMemoryCharacter).reveal) {
-    extra.reveal = (existing as unknown as AiMemoryCharacter).reveal
+  if (collection === 'characters') {
+    // 模型这一轮没再提「真名揭晓 / 所属势力」时，别把上一轮已经确定的事实抹掉。
+    const previous = existing as unknown as AiMemoryCharacter
+    const next = incoming as AiMemoryCharacter
+    if (previous.reveal && !next.reveal) extra.reveal = previous.reveal
+    if (previous.faction && !next.faction) extra.faction = previous.faction
   }
   Object.assign(existing, incoming, extra, { id, sources, accuracy: conservativeAccuracy })
   const changed = itemSignature(existing) !== before
