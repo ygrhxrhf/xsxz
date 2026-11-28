@@ -83,10 +83,29 @@ const themeId = ref<MindmapThemeId>(loadMindmapThemeId())
 const theme = computed(() => findMindmapTheme(themeId.value))
 const themeStyle = computed(() => mindmapThemeStyle(theme.value))
 const themePanelOpen = ref(false)
+const themeRoot = ref<HTMLElement | null>(null)
+const themeTrigger = ref<HTMLButtonElement | null>(null)
 
 function chooseTheme(id: MindmapThemeId): void {
   themeId.value = id
   saveMindmapThemeId(id)
+}
+
+/**
+ * 主题面板的关闭方式与参考实现一致：点面板外或按 Esc 收起，焦点回到触发器。
+ * 监听挂在 document 捕获阶段，否则第一次点别处会被画布的 pointerdown 抢先消费。
+ */
+function onThemeOutsidePointer(event: PointerEvent): void {
+  if (!themePanelOpen.value) return
+  if (event.target instanceof Node && !themeRoot.value?.contains(event.target)) themePanelOpen.value = false
+}
+
+function onThemeEscape(event: KeyboardEvent): void {
+  if (!themePanelOpen.value || event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  themePanelOpen.value = false
+  themeTrigger.value?.focus()
 }
 
 interface PositionedNode {
@@ -237,12 +256,12 @@ const autoFit = ref(true)
 const zoomPercent = computed(() => `${Math.round(camera.value.scale * 100)}%`)
 const canvasTransform = computed(() => cameraTransform(camera.value))
 
-const DRAG_THRESHOLD = 4
+const DRAG_THRESHOLD = 5
 const pointers = new Map<number, Point>()
 let dragOrigin: Point | null = null
 let dragMoved = false
+/** 拖拽/捏合结束后的那一次 click 不能落到节点上；下一次 pointerdown 时才复位。 */
 let suppressClick = false
-let pinchStart: { distance: number; scale: number } | null = null
 
 function viewportCenter(): Point {
   const el = viewport.value
@@ -292,31 +311,45 @@ function onViewportDblClick(): void {
 
 function onPointerDown(event: PointerEvent): void {
   if (event.pointerType === 'mouse' && event.button !== 0) return
-  pointers.set(event.pointerId, localPoint(event))
-  if (pointers.size === 2) {
-    const [a, b] = [...pointers.values()] as [Point, Point]
-    pinchStart = { distance: pointDistance(a, b), scale: camera.value.scale }
-    dragOrigin = null
-    dragMoved = true
-    return
+  if (pointers.size >= 2) return
+  if (pointers.size === 0) {
+    suppressClick = false
+    dragMoved = false
+    dragOrigin = localPoint(event)
   }
-  dragOrigin = localPoint(event)
-  dragMoved = false
+  pointers.set(event.pointerId, localPoint(event))
+  // 两指落下即视为手势：之后抬起不能当作节点点击。
+  if (pointers.size === 2) {
+    dragMoved = true
+    suppressClick = true
+  }
 }
 
 function onPointerMove(event: PointerEvent): void {
   if (!pointers.has(event.pointerId)) return
+  const before = [...pointers.values()]
   const current = localPoint(event)
-  const previous = pointers.get(event.pointerId)!
   pointers.set(event.pointerId, current)
+  const after = [...pointers.values()]
 
-  if (pointers.size === 2 && pinchStart) {
-    const [a, b] = [...pointers.values()] as [Point, Point]
-    const distance = pointDistance(a, b)
-    if (pinchStart.distance > 0) {
-      autoFit.value = false
-      camera.value = zoomCameraAt(camera.value, pinchStart.scale * (distance / pinchStart.distance), pointMiddle(a, b))
+  if (pointers.size === 2) {
+    // 捏合：以两指中点为不动点同时缩放和平移，中点移动时画面跟着走。
+    const [a0, b0] = before as [Point, Point]
+    const [a1, b1] = after as [Point, Point]
+    const oldCenter = pointMiddle(a0, b0)
+    const newCenter = pointMiddle(a1, b1)
+    const previous = camera.value
+    const scale = Math.min(MAX_MAP_ZOOM, Math.max(MIN_MAP_ZOOM,
+      previous.scale * pointDistance(a1, b1) / Math.max(1, pointDistance(a0, b0))))
+    const ratio = scale / previous.scale
+    autoFit.value = false
+    camera.value = {
+      scale,
+      x: newCenter.x - (oldCenter.x - previous.x) * ratio,
+      y: newCenter.y - (oldCenter.y - previous.y) * ratio,
     }
+    panning.value = true
+    event.preventDefault()
     return
   }
 
@@ -324,24 +357,35 @@ function onPointerMove(event: PointerEvent): void {
   if (!dragMoved && pointDistance(current, dragOrigin) < DRAG_THRESHOLD) return
   if (!dragMoved) {
     dragMoved = true
+    suppressClick = true
     panning.value = true
     try { viewport.value?.setPointerCapture(event.pointerId) } catch { /* 合成事件没有可捕获的指针 */ }
   }
   autoFit.value = false
-  camera.value = panCamera(camera.value, current.x - previous.x, current.y - previous.y)
+  const previousPoint = before[0] ?? current
+  camera.value = panCamera(camera.value, current.x - previousPoint.x, current.y - previousPoint.y)
 }
 
 function endPointer(event: PointerEvent): void {
   pointers.delete(event.pointerId)
-  if (pointers.size < 2) pinchStart = null
+  try { if (viewport.value?.hasPointerCapture(event.pointerId)) viewport.value.releasePointerCapture(event.pointerId) } catch { /* 已释放 */ }
   if (pointers.size === 0) {
-    // 拖拽结束后紧跟的 click 不能当作节点点击，否则平移会误触展开/跳转。
-    suppressClick = dragMoved
     dragOrigin = null
+    dragMoved = false
     panning.value = false
-    try { viewport.value?.releasePointerCapture(event.pointerId) } catch { /* 已释放 */ }
-    if (suppressClick) setTimeout(() => { suppressClick = false }, 0)
   }
+}
+
+/**
+ * 拖拽 / 捏合之后浏览器仍会补发一次 click，它会落到节点上误触折叠或跳转。
+ * 在捕获阶段把它吃掉；键盘激活（detail === 0）保持可用。
+ */
+function onViewportClick(event: MouseEvent): void {
+  if (suppressClick && event.detail !== 0) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  // 与上游一致：只在新一次 pointerdown 时复位，拖拽后的 dblclick 也不会误触定位。
 }
 
 function onViewportKeydown(event: KeyboardEvent): void {
@@ -389,10 +433,14 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 onMounted(() => {
   window.addEventListener('keydown', onWindowKeydown, true)
+  document.addEventListener('pointerdown', onThemeOutsidePointer, true)
+  document.addEventListener('keydown', onThemeEscape, true)
   void nextTick(fitView)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onWindowKeydown, true)
+  document.removeEventListener('pointerdown', onThemeOutsidePointer, true)
+  document.removeEventListener('keydown', onThemeEscape, true)
   viewport.value?.removeEventListener('wheel', onWheel)
   resizeObserver?.disconnect()
   document.documentElement.style.overflow = ''
@@ -506,8 +554,9 @@ function nodeClass(item: PositionedNode): string {
         :aria-pressed="fullscreen"
         @click="toggleFullscreen"
       >{{ fullscreen ? '退出全屏' : '全屏' }}</button>
-      <div class="reader-mindmap-theme">
+      <div ref="themeRoot" class="reader-mindmap-theme">
         <button
+          ref="themeTrigger"
           type="button"
           class="reader-mindmap-control reader-mindmap-theme-trigger"
           :aria-expanded="themePanelOpen"
@@ -545,6 +594,7 @@ function nodeClass(item: PositionedNode): string {
       @pointermove="onPointerMove"
       @pointerup="endPointer"
       @pointercancel="endPointer"
+      @click.capture="onViewportClick"
       @dblclick="onViewportDblClick"
       @keydown="onViewportKeydown"
     >
@@ -594,6 +644,16 @@ function nodeClass(item: PositionedNode): string {
               <text v-if="item.node.children.length" x="14" :y="item.height - 6" class="reader-mindmap-toggle">
                 {{ item.node.collapsed ? '展开' : '折叠' }}<tspan v-if="mindmapAnchor(item.node)"> · 双击定位</tspan>
               </text>
+              <!-- 折叠后露出的子节点计数（移植自参考实现的 .mindmap-count）。 -->
+              <g
+                v-if="item.node.collapsed && item.node.children.length"
+                class="reader-mindmap-branch-count"
+                :transform="`translate(${nodeWidth}, ${item.height / 2})`"
+                aria-hidden="true"
+              >
+                <circle r="11.5" />
+                <text text-anchor="middle" y="4">{{ item.node.children.length }}</text>
+              </g>
             </g>
           </g>
         </svg>
@@ -735,6 +795,21 @@ function nodeClass(item: PositionedNode): string {
 .reader-mindmap-node { cursor: pointer; }
 .reader-mindmap-node rect { fill: var(--map-node); stroke: var(--map-border); stroke-width: 1.2; }
 .reader-mindmap-node:hover rect { stroke-width: 2; }
+
+/* 折叠分支的子节点计数：与参考实现的圆角气泡一致，压在节点右缘中点。 */
+.reader-mindmap-branch-count circle {
+  fill: var(--map-panel);
+  stroke: var(--map-border);
+  stroke-width: 1.5;
+}
+.reader-mindmap-branch-count text {
+  fill: var(--map-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.reader-mindmap-node-level-0 .reader-mindmap-branch-count circle { fill: var(--map-root); stroke: var(--map-rootInk); }
+.reader-mindmap-node-level-0 .reader-mindmap-branch-count text { fill: var(--map-rootInk); }
 .reader-mindmap-node-level-0 rect { fill: var(--map-root); stroke: var(--map-root); }
 .reader-mindmap-node-level-0 .reader-mindmap-label { fill: var(--map-rootInk); font-weight: 600; }
 .reader-mindmap-node-level-0 .reader-mindmap-toggle { fill: var(--map-rootInk); opacity: 0.75; }
@@ -744,11 +819,21 @@ function nodeClass(item: PositionedNode): string {
 .reader-mindmap-empty { padding: 28px 12px; color: var(--map-muted); text-align: center; }
 
 /* 各主题的个性化外观（移植自参考实现的 mindmap.css） */
-[data-map-theme='ink'] .reader-mindmap-node rect { rx: 3px; }
-[data-map-theme='ink'] .reader-mindmap-label { font-family: 'Songti SC', 'SimSun', serif; }
+[data-map-theme='ink'] .reader-mindmap-node rect { rx: 4px; }
+[data-map-theme='ink'] .reader-mindmap-label { font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; }
+[data-map-theme='ink'] .reader-mindmap-viewport { background-image: none; }
+[data-map-theme='ink'] .reader-mindmap-links path { opacity: 0.55; stroke-width: 1.2; }
 [data-map-theme='sand'] .reader-mindmap-node rect { rx: 18px; }
 [data-map-theme='sand'] .reader-mindmap-viewport { background-size: 28px 28px; }
+[data-map-theme='sand'] .reader-mindmap-node-level-0 rect { rx: 24px; }
 [data-map-theme='midnight'] .reader-mindmap-links path { opacity: 0.8; }
+/* 午夜主题的参考实现用细网格而不是圆点。 */
+[data-map-theme='midnight'] .reader-mindmap-viewport {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--map-ink) 6%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--map-ink) 6%, transparent) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
 [data-map-theme='grove'] .reader-mindmap-links path { opacity: 0.8; }
 
 @media (prefers-reduced-motion: reduce) {

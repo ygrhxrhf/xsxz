@@ -10,6 +10,7 @@ import { autoPageIntervalMs, columnPageCount, columnPageForOffset, columnPageInd
 import { approximateBookRatioFromIndex, clampRatio, paragraphIndexAtViewportCenter, readerScrollBehavior, selectionPopupPosition, shouldAutoHideReaderTools, wheelPageDirection } from './readerHelpers'
 import { autoScrollSpeedPx, createAutoScroll } from './readingAutoScroll'
 import { selectionRangeOffsets } from './selectionOffsets'
+import { SEL_ACTION_ICON, SELECTION_ACTIONS, WEB_SELECTION_ACTION_IDS, readPinned, webSelectionActionIds, type SelectionActionId } from './readerSelection'
 import { decorateText } from '@shared/paragraphSearch'
 import { relocateRange } from '@shared/paragraphSearch'
 import { useTts } from './useTts'
@@ -57,8 +58,44 @@ const webMarkLostIds = ref<Set<string>>(new Set())
 const marksOpen = ref(false)
 const markNoteEditingId = ref('')
 const markNoteDraft = ref('')
-/** 选区工具条：选中正文后浮出，提供 复制/划线/备注/翻译/问 AI。 */
+/** 选区工具条：选中正文后浮出。
+ * 图标与顺序跟阅读器共用一份：`spbf:selection-pinned` 只在挂载/开弹条时读一次，不实时互通。 */
 const selPopup = ref<{ x: number; y: number; excerpt: string; range: { start: number; end: number; text: string } } | null>(null)
+
+/** 网页里这五个动作各有自己的执行分支（id 与阅读器同名，图标同一套）。 */
+const WEB_SEL_LABELS: Record<string, string> = {
+  copy: '复制', highlight: '划线', note: '备注', translate: '翻译', 'explain-text': '解释这段',
+}
+const WEB_SEL_ORDER = ref<SelectionActionId[]>(webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned()))
+
+/**
+ * 网页工具条的实测尺寸：五个图标 + 分隔线 + 关闭，与阅读器同一种胶囊（26px 按钮、4px 间距、2px 内边距）。
+ * 不能复用 SEL_BAR_SIZE（191 是阅读器带钉住项与划线样式按钮时的宽度），否则弹条会让出多余的空白。
+ */
+const WEB_SEL_BAR_SIZE = { width: 187, height: 30 }
+
+function refreshWebSelOrder() {
+  WEB_SEL_ORDER.value = webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned())
+}
+
+/** 工具栏要的 label/aria 取自同一定义表，未命中的只在网页里出现，用自己的文案。 */
+const webSelActions = computed(() => WEB_SEL_ORDER.value.map((id) => {
+  const known = SELECTION_ACTIONS.find((action) => action.id === id)
+  const label = WEB_SEL_LABELS[id] ?? known?.label ?? id
+  return { id, label, aria: WEB_SEL_LABELS[id] ?? known?.aria ?? label }
+}))
+
+const webSelHandlers: Record<string, () => void> = {
+  copy: () => void copySelectedText(),
+  highlight: () => void addWebHighlight(),
+  note: openWebNoteEditor,
+  translate: () => void askWebAi('translate'),
+  'explain-text': () => void askWebAi('explain'),
+}
+
+function runWebSelectionAction(id: string) {
+  webSelHandlers[id]?.()
+}
 const noteEditorOpen = ref(false)
 const noteEditorDraft = ref('')
 /** 书内搜索：在当前章正文里找，命中高亮并可上下跳。 */
@@ -1074,10 +1111,12 @@ function onReadingMouseup(event: MouseEvent) {
     const selection = window.getSelection()
     if (!range || !selection?.rangeCount) { closeSelectionTools(); return }
     const rect = selection.getRangeAt(0).getBoundingClientRect()
+    // 每次弹条浮出时重读钉住顺序：在阅读器里排过序后，回到网页阅读模式就是新顺序。
+    refreshWebSelOrder()
     const pos = selectionPopupPosition({
       range: { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height },
       viewport: { width: window.innerWidth, height: window.innerHeight },
-      popup: { width: 320, height: 44 },
+      popup: WEB_SEL_BAR_SIZE,
     })
     selPopup.value = { x: pos.x, y: pos.y, excerpt: range.text.trim(), range }
   }, 0)
@@ -2524,17 +2563,31 @@ onUnmounted(() => {
         </article>
       </div>
 
-      <!-- 选区工具条：复制 / 划线 / 备注 / 翻译 / 解释 -->
+      <!-- 选区工具条：与阅读器同款的图标条，动作仍归网页阅读模式（复制/划线/备注/翻译/解释） -->
       <div
         v-if="selPopup"
         class="web-sel-popup"
+        role="toolbar"
+        aria-label="划词操作"
         :style="{ left: selPopup.x + 'px', top: selPopup.y + 'px' }"
+        @mousedown.prevent
       >
-        <button type="button" @click="copySelectedText">复制</button>
-        <button type="button" @click="addWebHighlight">划线</button>
-        <button type="button" @click="openWebNoteEditor">备注</button>
-        <button type="button" @click="askWebAi('translate')">翻译</button>
-        <button type="button" @click="askWebAi('explain')">解释这段</button>
+        <button
+          v-for="action in webSelActions"
+          :key="action.id"
+          class="web-sel-btn"
+          type="button"
+          :title="action.label"
+          :aria-label="action.aria"
+          :data-action="action.id"
+          @click="runWebSelectionAction(action.id)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="web-sel-glyph"><path :d="SEL_ACTION_ICON[action.id]" /></svg>
+        </button>
+        <span class="web-sel-sep" />
+        <button class="web-sel-btn" type="button" title="关闭" aria-label="关闭" @click="closeSelectionTools()">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="web-sel-glyph"><path d="M7 7l10 10M17 7 7 17" /></svg>
+        </button>
       </div>
 
       <div v-if="noteEditorOpen" class="web-note-editor" :style="{ left: (selPopup?.x ?? 0) + 'px', top: (selPopup?.y ?? 0) + 'px' }">
@@ -2947,21 +3000,31 @@ onUnmounted(() => {
 .web-reading-article mark.web-hit { background: color-mix(in srgb, #ffb300 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 .web-reading-article mark.web-hl { background: color-mix(in srgb, #ffd078 60%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
-/* 选区工具条：贴选区浮出，工具条本体在正文层之上 */
+/* 选区工具条：与阅读器同形态（同款胶囊图标条 30px 高、14px 图标、单行不换行），
+   颜色改从网页纸色/墨色取，免得在夜间纸上出现一块白底。 */
 .web-sel-popup {
-  position: fixed; z-index: 20; display: flex; flex-wrap: wrap; gap: 4px;
-  width: min(320px, calc(100vw - 16px)); padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--web-ink) 18%, transparent);
-  border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  position: fixed; z-index: 20; display: flex; align-items: center; gap: 4px; padding: 2px;
+  border-radius: 8px; background: var(--web-paper); color: var(--web-ink);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16), 0 1px 2px rgba(0, 0, 0, 0.1);
 }
-.web-sel-popup button, .web-note-actions button, .web-ai-actions button, .web-mark-actions button, .web-mark-note-edit button, .web-find-bar button, .web-marks-head button, .web-ai-head button {
+.web-sel-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: inherit; cursor: pointer;
+}
+.web-sel-btn:hover { background: color-mix(in srgb, var(--web-ink) 10%, transparent); }
+.web-sel-glyph {
+  width: 14px; height: 14px; fill: none; stroke: currentColor;
+  stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round;
+}
+.web-sel-sep { width: 1px; height: 14px; margin: 0 1px; background: color-mix(in srgb, var(--web-ink) 14%, transparent); }
+.web-note-actions button, .web-ai-actions button, .web-mark-actions button, .web-mark-note-edit button, .web-find-bar button, .web-marks-head button, .web-ai-head button {
   border: 0; border-radius: 8px; padding: 5px 10px; background: color-mix(in srgb, var(--web-ink) 10%, transparent);
   color: inherit; font: inherit; font-size: 13px; cursor: pointer;
 }
-.web-sel-popup button:hover, .web-note-actions button:hover, .web-ai-actions button:hover, .web-mark-actions button:hover, .web-find-bar button:hover, .web-marks-head button:hover, .web-ai-head button:hover { background: color-mix(in srgb, var(--web-ink) 18%, transparent); }
+.web-note-actions button:hover, .web-ai-actions button:hover, .web-mark-actions button:hover, .web-find-bar button:hover, .web-marks-head button:hover, .web-ai-head button:hover { background: color-mix(in srgb, var(--web-ink) 18%, transparent); }
 .web-note-actions button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
-.web-sel-popup button:disabled, .web-note-actions button:disabled, .web-find-bar button:disabled { opacity: 0.45; cursor: default; }
+.web-note-actions button:disabled, .web-find-bar button:disabled { opacity: 0.45; cursor: default; }
 
 .web-note-editor {
   position: fixed; z-index: 21; width: min(340px, calc(100vw - 16px));

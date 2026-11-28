@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { AiCitation, AiMemoryCharacter, AiMemoryFile, AiMemoryRelation } from '@shared/types'
 import {
-  MAX_GRAPH_EDGES,
-  MAX_GRAPH_NODES,
+  DEFAULT_GRAPH_PAGE_NODES,
+  DEFAULT_GRAPH_PAGE_EDGES,
   buildMemoryGraph,
+  createMemoryGraphView,
   layoutMemoryGraph,
+  layoutMemoryGraphRings,
   memoryGraphChapterIndex,
+  memoryStatusGroups,
   neighborhoodOf,
   sliceMemoryGraph,
   statusPaintSlot,
@@ -72,23 +75,26 @@ function memoryFile(overrides: Partial<AiMemoryFile> = {}): AiMemoryFile {
 const LAYOUT = { width: 340, height: 260, padding: 30 }
 
 describe('buildMemoryGraph', () => {
-  it('只保留出现在关系里的人物，并带上 degree / 状态 / 别名 / 准确度', () => {
+  it('包含所有人物（含无关系孤点）和所有关系', () => {
     const memory = memoryFile({
       characters: [
         character('林小满', { aliases: ['小满'], status: '主角' }),
         character('陈七', { status: '配角', accuracy: 'uncertain' }),
-        // 这张卡没进任何关系，不该出现在图上。
+        // 这张卡没进任何关系，现在也应该出现在完整图里（degree=0）。
         character('路人甲'),
       ],
       relations: [relation('林小满', '陈七', '同门')],
     })
 
     const graph = buildMemoryGraph(memory)
-    expect(graph.nodes.map((node) => node.name)).toEqual(['林小满', '陈七'])
-    expect(graph.nodes.every((node) => node.known)).toBe(true)
-    expect(graph.nodes.map((node) => node.degree)).toEqual([1, 1])
+    // 完整图包含所有 3 个人物（林小满、陈七、路人甲）
+    expect(graph.nodes.map((node) => node.name)).toEqual(['林小满', '陈七', '路人甲'])
+    // 有关系的 known=true，孤点 known=true（有人物卡）但 degree=0
+    expect(graph.nodes.map((node) => node.known)).toEqual([true, true, true])
+    expect(graph.nodes.map((node) => node.degree)).toEqual([1, 1, 0])
     expect(graph.nodes[0]).toMatchObject({ id: '林小满', aliases: ['小满'], status: '主角', role: '剑修' })
     expect(graph.nodes[1]).toMatchObject({ status: '配角', accuracy: 'uncertain' })
+    expect(graph.nodes[2]).toMatchObject({ name: '路人甲', degree: 0 })
     expect(graph.edges).toHaveLength(1)
     expect(graph.edges[0]).toMatchObject({ from: '林小满', to: '陈七', relation: '同门', status: '稳定' })
   })
@@ -157,7 +163,7 @@ describe('buildMemoryGraph', () => {
     expect(last && 'firstSource' in last).toBe(false)
   })
 
-  it('节点最多 24 个、边最多 80 条，都按关联度取前几名', () => {
+  it('不再硬截断：所有人物（含无关系孤点）和所有关系都在完整图里', () => {
     const characters = Array.from({ length: 40 }, (_, index) => character(`人${index}`))
     const relations: AiMemoryRelation[] = []
     // 人0 与其余每人一条，人0 的 degree 最高；剩下的人彼此不相连（degree 都为 1）。
@@ -166,12 +172,14 @@ describe('buildMemoryGraph', () => {
     for (let index = 1; index < 10; index += 1) relations.push(relation(`人${index}`, `人${index + 1}`, '切磋'))
 
     const graph = buildMemoryGraph(memoryFile({ characters, relations }))
-    expect(graph.nodes).toHaveLength(MAX_GRAPH_NODES)
-    expect(graph.edges.length).toBeLessThanOrEqual(MAX_GRAPH_EDGES)
-    // 度数最高的人0 必须在，且排在第一位。
+    // 完整图包含所有 40 个人物（无硬截断）
+    expect(graph.nodes).toHaveLength(40)
+    // 所有关系都在（39 + 9 = 48 条），不再限制到 80 条内
+    expect(graph.edges).toHaveLength(48)
+    // 度数最高的人0 必须在，且排在第一位（按 degree 降序）。
     expect(graph.nodes[0]?.name).toBe('人0')
     expect(graph.nodes[0]?.degree).toBe(39)
-    // 被砍掉的人物不能再出现在边里，否则会画出指向虚空的线。
+    // 边的端点都在节点里（完整图自然满足）
     const kept = new Set(graph.nodes.map((node) => node.id))
     expect(graph.edges.every((edge) => kept.has(edge.from) && kept.has(edge.to))).toBe(true)
   })
@@ -366,6 +374,103 @@ describe('sliceMemoryGraph（按阅读进度切片）', () => {
   })
 })
 
+describe('createMemoryGraphView（分页与聚焦）', () => {
+  function manyPeople(count = 30): AiMemoryFile {
+    const characters = Array.from({ length: count }, (_, index) => character(`人${index}`))
+    const relations: AiMemoryRelation[] = []
+    // 人0 与其余每人一条，人0 degree 最高；其余互为孤点（degree 0）。
+    for (let index = 1; index < count; index += 1) relations.push(relation('人0', `人${index}`, '同门'))
+    return memoryFile({ characters, relations })
+  }
+
+  it('默认分页：只返回当前页节点，总数/页数/更多状态正确', () => {
+    const graph = buildMemoryGraph(manyPeople(30))
+    const view = createMemoryGraphView(graph, { pageSize: 10, page: 1 })
+
+    expect(view.totalNodes).toBe(30)
+    expect(view.visibleNodes).toBe(10)
+    expect(view.totalPages).toBe(3)
+    expect(view.page).toBe(1)
+    expect(view.hasMore).toBe(true)
+    expect(view.isFocused).toBe(false)
+    // 第一页包含度数最高的人0
+    expect(view.nodes[0]?.name).toBe('人0')
+    expect(view.nodes).toHaveLength(10)
+  })
+
+  it('翻到最后一页：hasMore 为 false，可见数少于页大小', () => {
+    const graph = buildMemoryGraph(manyPeople(30))
+    const view = createMemoryGraphView(graph, { pageSize: 10, page: 3 })
+    expect(view.page).toBe(3)
+    expect(view.visibleNodes).toBe(10)
+    expect(view.hasMore).toBe(false)
+  })
+
+  it('页码越界被夹到合法范围', () => {
+    const graph = buildMemoryGraph(manyPeople(30))
+    const clamped = createMemoryGraphView(graph, { pageSize: 10, page: 99 })
+    expect(clamped.page).toBe(3)
+    const below = createMemoryGraphView(graph, { pageSize: 10, page: 0 })
+    expect(below.page).toBe(1)
+  })
+
+  it('聚焦模式：选中人物及其一度邻居进入视图，其余节点被排除', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙'), character('丙'), character('丁')],
+      relations: [
+        relation('甲', '乙', '同门'),
+        relation('乙', '丙', '师徒'),
+        relation('丁', '丁', '自恋'),
+      ],
+    }))
+
+    const focused = createMemoryGraphView(graph, { pageSize: 10, focusId: '乙' })
+    expect(focused.isFocused).toBe(true)
+    expect(focused.focusId).toBe('乙')
+    // 乙 的邻居是 甲、丙；丁 不在邻居里（乙-丁 无边）。
+    expect(focused.nodes.map((n) => n.id).sort()).toEqual(['丙', '乙', '甲'])
+    // 聚焦视图里的边：甲-乙、乙-丙（丁的自环被排除）。
+    expect(focused.edges).toHaveLength(2)
+    expect(focused.totalNodes).toBe(4)
+    expect(focused.visibleNodes).toBe(3)
+  })
+
+  it('聚焦孤点人物：只有它自己，无边，明确可选中', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('孤点')],
+      relations: [relation('甲', '甲', '自环')],
+    }))
+
+    const focused = createMemoryGraphView(graph, { pageSize: 10, focusId: '孤点' })
+    expect(focused.isFocused).toBe(true)
+    expect(focused.nodes.map((n) => n.id)).toEqual(['孤点'])
+    expect(focused.edges).toHaveLength(0)
+  })
+
+  it('不存在的 focusId 退化为分页模式', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲')],
+      relations: [relation('甲', '甲', '自环')],
+    }))
+    const view = createMemoryGraphView(graph, { pageSize: 10, focusId: '不存在' })
+    expect(view.isFocused).toBe(false)
+    expect(view.nodes).toHaveLength(1)
+  })
+
+  it('聚焦集合超过 pageSize 时保留选中人物和高 degree 邻居', () => {
+    const characters = Array.from({ length: 15 }, (_, index) => character(`人${index}`))
+    const relations: AiMemoryRelation[] = []
+    for (let index = 1; index < 15; index += 1) relations.push(relation('人0', `人${index}`, '同门'))
+    const graph = buildMemoryGraph(memoryFile({ characters, relations }))
+
+    const focused = createMemoryGraphView(graph, { pageSize: 5, focusId: '人0' })
+    expect(focused.isFocused).toBe(true)
+    // 人0 + 4 个最高 degree 邻居（都是 degree 1，按名字排序取前 4）。
+    expect(focused.nodes).toHaveLength(5)
+    expect(focused.nodes[0]?.name).toBe('人0')
+  })
+})
+
 describe('layoutMemoryGraph', () => {
   function sampleGraph() {
     return buildMemoryGraph(memoryFile({
@@ -426,6 +531,101 @@ describe('layoutMemoryGraph', () => {
     expect(layout.edges[0]).toMatchObject({ x1: layout.nodes[0]!.x, x2: layout.nodes[0]!.x })
 
     expect(layoutMemoryGraph({ nodes: [], edges: [] }, LAYOUT)).toEqual({ nodes: [], edges: [] })
+  })
+})
+
+describe('layoutMemoryGraphRings（多层同心环）', () => {
+  function manyGraph(count: number) {
+    const characters = Array.from({ length: count }, (_, index) => character(`人${index}`))
+    const relations: AiMemoryRelation[] = []
+    for (let index = 1; index < count; index += 1) relations.push(relation('人0', `人${index}`, '同门'))
+    return buildMemoryGraph(memoryFile({ characters, relations }))
+  }
+
+  it('相同输入得到完全相同的输出', () => {
+    const graph = manyGraph(30)
+    const first = layoutMemoryGraphRings(graph, LAYOUT)
+    expect(layoutMemoryGraphRings(graph, LAYOUT)).toEqual(first)
+  })
+
+  it('人多时向外扩出多个环，每环的容量按椭圆周长算', () => {
+    const layout = layoutMemoryGraphRings(manyGraph(30), LAYOUT)
+    expect(layout.nodes).toHaveLength(30)
+    expect(layout.rings.length).toBeGreaterThan(1)
+    // 环半径依次递增，外环装的人数不少于内环。
+    for (let index = 1; index < layout.rings.length; index += 1) {
+      const prev = layout.rings[index - 1]!
+      const cur = layout.rings[index]!
+      expect(cur.radiusX).toBeGreaterThan(prev.radiusX)
+      expect(cur.count).toBeGreaterThanOrEqual(1)
+    }
+    expect(layout.rings.reduce((sum, ring) => sum + ring.count, 0)).toBe(30)
+  })
+
+  it('度数最高的人落在最内环，边缘人物落在外环', () => {
+    const layout = layoutMemoryGraphRings(manyGraph(30), LAYOUT)
+    const centerX = LAYOUT.width / 2
+    const centerY = LAYOUT.height / 2
+    const distance = (id: string) => {
+      const node = layout.nodes.find((item) => item.id === id)!
+      return Math.hypot(node.x - centerX, node.y - centerY)
+    }
+    // 人0（degree 29）必须比一个 degree 1 的边缘人物离圆心更近。
+    expect(distance('人0')).toBeLessThan(distance('人20'))
+  })
+
+  it('坐标不越出 padding，边端点与节点坐标一致', () => {
+    const layout = layoutMemoryGraphRings(manyGraph(24), LAYOUT)
+    for (const node of layout.nodes) {
+      expect(node.x).toBeGreaterThanOrEqual(LAYOUT.padding)
+      expect(node.x).toBeLessThanOrEqual(LAYOUT.width - LAYOUT.padding)
+      expect(node.y).toBeGreaterThanOrEqual(LAYOUT.padding)
+      expect(node.y).toBeLessThanOrEqual(LAYOUT.height - LAYOUT.padding)
+    }
+    for (const edge of layout.edges) {
+      const from = layout.nodes.find((node) => node.id === edge.from)!
+      const to = layout.nodes.find((node) => node.id === edge.to)!
+      expect([edge.x1, edge.y1, edge.x2, edge.y2]).toEqual([from.x, from.y, to.x, to.y])
+    }
+  })
+
+  it('单节点放正中心、空图返回空数组', () => {
+    const single = buildMemoryGraph(memoryFile({ characters: [character('甲')] }))
+    const layout = layoutMemoryGraphRings(single, LAYOUT)
+    expect(layout.nodes).toHaveLength(1)
+    expect(layout.nodes[0]).toMatchObject({ x: LAYOUT.width / 2, y: LAYOUT.height / 2 })
+    expect(layout.rings).toEqual([])
+    expect(layoutMemoryGraphRings({ nodes: [], edges: [] }, LAYOUT)).toEqual({ nodes: [], edges: [], rings: [] })
+  })
+})
+
+describe('memoryStatusGroups（图例分组）', () => {
+  it('按 status 分组，数量多的在前，slot 与点的颜色一致', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [
+        character('甲', { status: '主角' }),
+        character('乙', { status: '主角' }),
+        character('丙', { status: '配角' }),
+        character('丁', { status: '' , role: '剑修' }),
+      ],
+    }))
+    const groups = memoryStatusGroups(graph)
+    // 同计数时按名字码点排序：剑(0x5251) < 配(0x914D)，所以「剑修」排在「配角」前。
+    expect(groups.map((group) => group.label)).toEqual(['主角', '剑修', '配角'])
+    expect(groups.map((group) => group.count)).toEqual([2, 1, 1])
+    // slot 与节点上色用同一个哈希，图例颜色才能和点对得上。
+    for (const group of groups) expect(group.slot).toBe(statusPaintSlot(group.label))
+  })
+
+  it('超过 maxGroups 时把长尾合并成「其他」', () => {
+    const characters = ['甲', '乙', '丙', '丁', '戊', '己', '庚'].map((name, index) =>
+      character(name, { status: `身份${index}` }),
+    )
+    const groups = memoryStatusGroups(buildMemoryGraph(memoryFile({ characters })), 4)
+    expect(groups).toHaveLength(4)
+    expect(groups[groups.length - 1]?.label).toBe('其他')
+    // 计数守恒：所有分组加回来还是总人数。
+    expect(groups.reduce((sum, group) => sum + group.count, 0)).toBe(7)
   })
 })
 

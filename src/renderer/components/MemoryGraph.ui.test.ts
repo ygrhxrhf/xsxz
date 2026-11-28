@@ -76,15 +76,15 @@ function buttonByText(text: string): HTMLButtonElement | undefined {
 }
 
 describe('MemoryGraph（人物关系图）', () => {
-  it('只画有关系的人物，自环画成环而不是线段', async () => {
+  it('画出所有人物（含无关系的孤点），自环画成环而不是线段', async () => {
     const { app } = await mountGraph(memory())
-    // 甲、乙、丙 三个人；路人没进关系，不出现。
-    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(3)
-    expect(node('路人')).toBeNull()
+    // 甲、乙、丙 三个人 + 孤点「路人」：完整图必须包含所有人物卡。
+    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(4)
+    expect(node('路人')).not.toBeNull()
     // 两条普通关系各一条线，自环单独一个环。
     expect(document.querySelectorAll('.memory-graph-edges line')).toHaveLength(2)
     expect(document.querySelectorAll('.memory-graph-selfloop')).toHaveLength(1)
-    expect(document.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 340 260')
+    expect(document.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 400 360')
     app.unmount()
   })
 
@@ -135,13 +135,19 @@ describe('MemoryGraph（人物关系图）', () => {
   })
 
   it('没有关系时显示固定提示文案', async () => {
-    for (const empty of [null, { ...memory(), relations: [] }]) {
-      const { app } = await mountGraph(empty as AiMemoryFile | null)
-      expect(document.querySelector('[data-node-id]')).toBeNull()
-      expect(document.querySelector('.memory-graph-empty')?.textContent).toBe('还没有人物关系，先更新一次记忆')
-      app.unmount()
-      document.body.innerHTML = ''
-    }
+    // 完全空记忆：无人物、无关系
+    const { app: app1 } = await mountGraph(null)
+    expect(document.querySelector('[data-node-id]')).toBeNull()
+    expect(document.querySelector('.memory-graph-empty')?.textContent).toBe('还没有人物关系，先更新一次记忆')
+    app1.unmount()
+    document.body.innerHTML = ''
+
+    // 有人物但无关系：显示所有孤点人物，空态文案不同
+    const { app: app2 } = await mountGraph({ ...memory(), relations: [] })
+    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(4) // 甲、乙、丙、路人
+    expect(document.querySelector('.memory-graph-empty')).toBeNull() // 有节点就不显示空态
+    app2.unmount()
+    document.body.innerHTML = ''
   })
 })
 
@@ -170,17 +176,35 @@ function crowdMemory(): AiMemoryFile {
 
 const CROWD_CHAPTERS = [{ id: 'c1', index: 1, title: '第1章' }]
 
+/** 30 个人：人0 与其余每人一条关系（degree 29），其余人之间不相连（degree 都是 1）。 */
+function denseMemory(): AiMemoryFile {
+  const file = memory()
+  return {
+    ...file,
+    characters: Array.from({ length: 30 }, (_, index) => ({
+      id: `d${index}`, name: `人${index}`, aliases: [], role: '', status: '龙套', summary: '',
+      sources: [citation('第1章')], accuracy: 'normal' as const, updatedAt: '',
+    })),
+    relations: Array.from({ length: 29 }, (_, index) => ({
+      id: `dr${index}`, from: '人0', to: `人${index + 1}`, relation: '同门', status: '稳定', summary: '',
+      sources: [citation('第1章')], accuracy: 'normal' as const, updatedAt: '',
+    })),
+  }
+}
+
 describe('MemoryGraph（按阅读进度切片）', () => {
   it('传 uptoChapterIndex 后节点与边都变少，没来源的关系也不显示', async () => {
     const full = await mountGraph(memory())
-    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(3)
+    // 完整图（无章节限制）：SVG 画有关系的 3 人（甲、乙、丙）+ 孤点「路人」= 4 个节点
+    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(4)
     expect(document.querySelectorAll('.memory-graph-edges line')).toHaveLength(2)
     full.app.unmount()
     document.body.innerHTML = ''
 
     // 读到第2章：只剩 甲—乙（第2章成立）。乙—丙 是第3章，自环没有来源，都不能出现。
     const { app } = await mountGraph(memory(), { chapters: CHAPTERS, uptoChapterIndex: 2 })
-    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(2)
+    // 甲—乙 在第2章成立；丙 的边在第3章被切掉，所以图上只剩 甲、乙 加一个永远显示的孤点「路人」。
+    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(3)
     expect(node('丙')).toBeNull()
     expect(document.querySelectorAll('.memory-graph-edges line')).toHaveLength(1)
     expect(document.querySelectorAll('.memory-graph-selfloop')).toHaveLength(0)
@@ -188,14 +212,18 @@ describe('MemoryGraph（按阅读进度切片）', () => {
   })
 
   it('切片后没有关系时提示「读到这一章为止」，与「记忆里本来就没关系」分开', async () => {
+    // 读到第1章：甲—乙 是第2章，乙—丙 是第3章，自环无来源 → 第1章内一条关系都没有，
+    // 图上只剩「从来没有过关系」的孤点（路人），并给出「读到这一章为止」的说明。
     const { app } = await mountGraph(memory(), { chapters: CHAPTERS, uptoChapterIndex: 1 })
-    expect(document.querySelector('[data-node-id]')).toBeNull()
+    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(1)
+    expect(node('路人')).not.toBeNull()
     expect(document.querySelector('.memory-graph-empty')?.textContent).toBe('读到这一章为止，还没有人物关系')
     app.unmount()
     document.body.innerHTML = ''
 
-    // 不传进度时还是那句「先更新一次记忆」：这里记忆本身是空的。
-    const plain = await mountGraph({ ...memory(), relations: [] })
+    // 不传进度、且无关系：记忆本身是空的（无人物、无关系）
+    const plain = await mountGraph({ ...memory(), characters: [], relations: [] })
+    expect(document.querySelector('[data-node-id]')).toBeNull()
     expect(document.querySelector('.memory-graph-empty')?.textContent).toBe('还没有人物关系，先更新一次记忆')
     plain.app.unmount()
   })
@@ -210,30 +238,27 @@ describe('MemoryGraph（按阅读进度切片）', () => {
 })
 
 describe('MemoryGraph（人多时的标签策略）', () => {
-  it('12 人以内标签全显示', async () => {
-    const { app } = await mountGraph(memory(), { chapters: CHAPTERS, uptoChapterIndex: 3 })
-    expect(document.querySelectorAll('.memory-graph-name')).toHaveLength(3)
+  it('20 人以内标签全显示', async () => {
+    const { app } = await mountGraph(crowdMemory(), { chapters: CROWD_CHAPTERS, uptoChapterIndex: 1 })
+    // 16 个节点 <= 20 人阈值：全挂标签。
+    expect(document.querySelectorAll('.memory-graph-name')).toHaveLength(16)
     expect(document.querySelectorAll('[data-label="hidden"]')).toHaveLength(0)
     app.unmount()
   })
 
-  it('超过 12 人时只给度数前 6 个挂标签，其余靠 hover 出现', async () => {
-    const { app } = await mountGraph(crowdMemory(), { chapters: CROWD_CHAPTERS, uptoChapterIndex: 1 })
-    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(16)
-    expect(document.querySelectorAll('.memory-graph-name')).toHaveLength(6)
-    expect(document.querySelectorAll('[data-label="visible"]')).toHaveLength(6)
-    expect(document.querySelectorAll('[data-label="hidden"]')).toHaveLength(10)
-    // 度数最高的 人0 必须在挂出来的 6 个里。
+  it('超过 20 人时只为有连接的人挂标签，边缘人物靠 hover 出现', async () => {
+    const { app } = await mountGraph(denseMemory(), { chapters: CROWD_CHAPTERS, uptoChapterIndex: 1 })
+    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(30)
+    // 人0 有 29 条关系，其余人 degree 1：只有人0 常挂，其余靠 hover。
     expect(node('人0')?.getAttribute('data-label')).toBe('visible')
+    expect(node('人29')?.getAttribute('data-label')).toBe('hidden')
     // 不挂标签的节点仍然可访问：名字一直在 aria-label 里。
-    expect(node('人15')?.getAttribute('aria-label')).toBe('人物：人15')
-    expect(node('人15')?.getAttribute('data-label')).toBe('hidden')
+    expect(node('人29')?.getAttribute('aria-label')).toBe('人物：人29')
 
     // hover 到没标签的人身上，他的名字就出现。
-    node('人15')?.dispatchEvent(new MouseEvent('mouseenter'))
+    node('人29')?.dispatchEvent(new MouseEvent('mouseenter'))
     await nextTick()
-    expect(node('人15')?.getAttribute('data-label')).toBe('visible')
-    expect(document.querySelectorAll('.memory-graph-name')).toHaveLength(7)
+    expect(node('人29')?.getAttribute('data-label')).toBe('visible')
     app.unmount()
   })
 })

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { nextTick } from 'vue'
 import { describe, expect, it, beforeEach } from 'vitest'
-import { useReaderSelection } from './readerSelection'
+import { useReaderSelection, WEB_SELECTION_ACTION_IDS, webSelectionActionIds } from './readerSelection'
 
 /**
  * 划词工具栏的钉住行为：菜单里能钉住/取消，工具栏只展示钉住的项。
@@ -92,6 +92,15 @@ describe('划词工具栏的钉住', () => {
     expect(JSON.parse(localStorage.getItem('spbf:selection-pinned') ?? '[]')).toEqual(['chat', 'ask', 'translate'])
     const second = makeSelection()
     expect([...second.pinnedActions.value]).toEqual(['chat', 'ask', 'translate'])
+  })
+
+  it('网页划词栏用钉住顺序，但不接阅读器独有的动作', () => {
+    const ids = webSelectionActionIds(WEB_SELECTION_ACTION_IDS, ['chat', 'note', 'ask', 'translate'])
+    expect(ids).toEqual(['note', 'translate', 'copy', 'highlight', 'explain-text'])
+    // 五个动作一个不少，也没有多出 ask/read/who 这类只在阅读器里有意义的项。
+    expect(new Set(ids)).toEqual(new Set(WEB_SELECTION_ACTION_IDS))
+    expect(ids).not.toContain('chat')
+    expect(ids).not.toContain('ask')
   })
 
   it('两个实例的钉住互不影响（不共享模块级状态）', () => {

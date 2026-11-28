@@ -88,6 +88,7 @@ function installApi() {
     },
     ai: {
       onChunk: () => () => {}, onStage: () => () => {}, onBudget: () => () => {}, onDone: () => () => {},
+      onExternalSources: () => () => {},
       getMemory: async () => ({ ok: true, memory: MEMORY }),
       getSummaries: async () => ({ ok: true, summaries: {} }),
       getChat: async () => ({ ok: true, version: 2, messages: [] }),
@@ -147,17 +148,17 @@ async function dragUpto(index: number) {
 }
 
 describe('Reader 记忆页签的关系图接线', () => {
-  it('折叠标题带人数与关系数，默认收起，展开后画出节点', async () => {
+  it('标题带人数与关系数，默认展开，画出全部人物（含无关系者）', async () => {
     installApi()
     const app = await openMemoryTab()
     try {
       const panel = memoryPanel()
       // 读到第2章：三条关系里第3章那条被切掉，标题也只算切片后的规模 → 「3 人 / 2 条关系」。
-      expect(panel.querySelector('summary')?.textContent?.trim()).toBe('人物关系图 · 3 人 / 2 条关系')
-      expect(panel.open, '默认该收起，别让一进记忆页就要滚过一张图').toBe(false)
-      // 收起时内容也在 DOM 里，但没有展开就看不见；点击 summary 展开后节点出现。
-      panel.open = true
-      await nextTick()
+      // 注意：林小满、陈七、苏三 三人都有关系；无关系的第四人不存在于此夹具。
+      expect(panel.querySelector('summary')?.textContent?.trim()).toBe('人物关系网 · 3 人 / 2 条关系')
+      // 验收要求默认可见（可折叠）。
+      expect(panel.open, '默认应展开，一进记忆页就能看到人物关系网').toBe(true)
+      // 展开后节点出现（切片后仍有关系的 3 人）。
       expect(panel.querySelectorAll('[data-node-id]')).toHaveLength(3)
     } finally { app.unmount() }
   })
@@ -193,7 +194,7 @@ describe('Reader 记忆页签的关系图接线', () => {
       expect(panel.querySelectorAll('[data-node-id]')).toHaveLength(2)
       expect(panel.querySelector('[data-node-id="苏三"]')).toBeNull()
       expect(panel.querySelectorAll('.memory-graph-edges line')).toHaveLength(1)
-      expect(panel.querySelector('summary')?.textContent?.trim()).toBe('人物关系图 · 2 人 / 1 条关系')
+      expect(panel.querySelector('summary')?.textContent?.trim()).toBe('人物关系网 · 2 人 / 1 条关系')
       expect(panel.querySelector('.memory-graph-progress-label')?.textContent?.trim())
         .toBe('只看读到第 1 章为止')
     } finally { app.unmount() }

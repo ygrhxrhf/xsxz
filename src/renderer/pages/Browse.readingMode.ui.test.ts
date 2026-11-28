@@ -157,6 +157,35 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain('全书 ${Math.round(readingBookRatio.value * 100)}%')
   })
 
+  it('reuses the reader toolbar look and pin order for the web selection bar', async () => {
+    const source = await browseSource()
+    // 图标与顺序跟阅读器同源：同一套 glyph、同一个钉住键、同一个顺序纯函数。
+    expect(source).toContain("import { SEL_ACTION_ICON, SELECTION_ACTIONS, WEB_SELECTION_ACTION_IDS, readPinned, webSelectionActionIds, type SelectionActionId } from './readerSelection'")
+    expect(source).toContain('webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned())')
+    // 硬编码的五个文字按钮换成 v-for 驱动的图标条，每项带 title 与 data-action。
+    expect(source).toContain('v-for="action in webSelActions"')
+    expect(source).toContain(':d="SEL_ACTION_ICON[action.id]"')
+    expect(source).toContain(':data-action="action.id"')
+    expect(source).not.toContain('@click="addWebHighlight"')
+    // 五个动作各自的执行分支仍在网页阅读模式里，没有搬去阅读器。
+    expect(source).toContain('copy: () => void copySelectedText()')
+    expect(source).toContain('highlight: () => void addWebHighlight()')
+    expect(source).toContain('note: openWebNoteEditor')
+    expect(source).toContain("translate: () => void askWebAi('translate')")
+    expect(source).toContain("'explain-text': () => void askWebAi('explain')")
+    // 胶囊图标条：单行不换行、14px 图标，不再用旧的宽度与换行。
+    expect(source).toContain('.web-sel-glyph {')
+    expect(source).toContain('width: 14px; height: 14px;')
+    const popupRule = source.slice(source.indexOf('.web-sel-popup {'), source.indexOf('.web-sel-btn {'))
+    expect(popupRule).not.toContain('flex-wrap: wrap')
+    expect(popupRule).not.toContain('min(320px')
+    // 定位用网页自己的实测尺寸，靠视口边缘选中时不越界。
+    expect(source).toContain('const WEB_SEL_BAR_SIZE = { width: 187, height: 30 }')
+    expect(source).toContain('popup: WEB_SEL_BAR_SIZE')
+    // AI 结果仍可存回备注。
+    expect(source).toContain('saveWebAiAsNote')
+  })
+
   it('routes cross-chapter AI to the existing download flow instead of half-implementing it', async () => {
     const source = await browseSource()
     expect(source).toContain('v-if="webAiPanelOpen"')

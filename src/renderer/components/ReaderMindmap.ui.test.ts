@@ -32,8 +32,17 @@ function node(nodeId: string): SVGElement | undefined {
   return document.querySelector<SVGElement>(`[data-node-id="${nodeId}"]`) ?? undefined
 }
 
+// detail >= 1 表示真实鼠标点击；detail=0 是键盘/程序触发，浏览器拖拽抑制不拦截它。
 function click(element: Element | undefined): void {
-  element?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  element?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+}
+
+/** 在画布上模拟一次超过阈值的指针拖拽，用于验证拖拽后点击被抑制。 */
+function dragViewport(startX: number, startY: number, endX: number, endY: number): void {
+  const viewport = document.querySelector<HTMLElement>('.reader-mindmap-viewport')
+  viewport?.dispatchEvent(new PointerEvent('pointerdown', { clientX: startX, clientY: startY, bubbles: true }))
+  viewport?.dispatchEvent(new PointerEvent('pointermove', { clientX: endX, clientY: endY, bubbles: true }))
+  viewport?.dispatchEvent(new PointerEvent('pointerup', { clientX: endX, clientY: endY, bubbles: true }))
 }
 
 describe('ReaderMindmap（SVG 思维导图）', () => {
@@ -70,6 +79,42 @@ describe('ReaderMindmap（SVG 思维导图）', () => {
     app.unmount()
   })
 
+  it('拖拽画布后再点击节点，不触发折叠也不发跳转事件', async () => {
+    const { app, selected } = await mountMindmap()
+    // 拖拽距离超过 DRAG_THRESHOLD（5px），应被标记为拖拽
+    dragViewport(100, 100, 120, 100)
+    await nextTick()
+    click(node('p0-s1'))
+    await nextTick()
+    expect(selected).toHaveLength(0)
+    expect(document.querySelectorAll('[role="treeitem"]')).toHaveLength(6)
+    app.unmount()
+  })
+
+  it('拖拽后的双击不误触正文定位', async () => {
+    const { app, selected } = await mountMindmap()
+    dragViewport(100, 100, 120, 100)
+    await nextTick()
+    node('p0-s1')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    await nextTick()
+    expect(selected).toHaveLength(0)
+    app.unmount()
+  })
+
+  it('双击带正文锚点的节点发出跳转事件，无锚点节点不报错', async () => {
+    const { app, selected } = await mountMindmap()
+    // 带锚点的句组节点：双击应发出 select
+    node('p0-s1')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    await nextTick()
+    expect(selected).toEqual([{ paragraphIndex: 0, paragraphOffset: 4 }])
+
+    // 无锚点的根节点：双击不应报错，也不应发 select
+    node('root')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    await nextTick()
+    expect(selected).toEqual([{ paragraphIndex: 0, paragraphOffset: 4 }])
+    app.unmount()
+  })
+
   it('点击有子节点的段落节点会折叠，不发跳转事件', async () => {
     const { app, selected } = await mountMindmap()
     click(node('p0'))
@@ -77,6 +122,20 @@ describe('ReaderMindmap（SVG 思维导图）', () => {
     expect(selected).toHaveLength(0)
     expect(document.querySelectorAll('[role="treeitem"]')).toHaveLength(4)
     expect(node('p0')?.getAttribute('aria-label')).toContain('已折叠')
+    app.unmount()
+  })
+
+  it('折叠节点显示子节点计数气泡，展开后消失', async () => {
+    const { app } = await mountMindmap()
+    expect(document.querySelectorAll('.reader-mindmap-branch-count')).toHaveLength(0)
+    click(node('p0'))
+    await nextTick()
+    const badges = document.querySelectorAll('.reader-mindmap-branch-count')
+    expect(badges).toHaveLength(1)
+    expect(badges[0]?.textContent?.trim()).toBe('2')
+    click(node('p0'))
+    await nextTick()
+    expect(document.querySelectorAll('.reader-mindmap-branch-count')).toHaveLength(0)
     app.unmount()
   })
 
@@ -124,6 +183,27 @@ describe('ReaderMindmap（SVG 思维导图）', () => {
     expect(localStorage.getItem('xsxz.mindmap.theme')).toBe('midnight')
     app.unmount()
     localStorage.removeItem('xsxz.mindmap.theme')
+  })
+
+  it('主题面板按 Esc 与点击外部均可关闭', async () => {
+    const { app } = await mountMindmap()
+    const trigger = () => document.querySelector<HTMLButtonElement>('.reader-mindmap-theme-trigger')
+    trigger()?.click()
+    await nextTick()
+    expect(document.querySelector('.reader-mindmap-theme-panel')).not.toBeNull()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(document.querySelector('.reader-mindmap-theme-panel')).toBeNull()
+
+    trigger()?.click()
+    await nextTick()
+    document.querySelector('.reader-mindmap-viewport')?.dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, pointerId: 9 }),
+    )
+    await nextTick()
+    expect(document.querySelector('.reader-mindmap-theme-panel')).toBeNull()
+    app.unmount()
   })
 
   it('连线使用分支色变量', async () => {

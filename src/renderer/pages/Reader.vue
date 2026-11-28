@@ -132,7 +132,7 @@ type RealBookStageHandle = {
   readEnd: () => { paragraphIndex: number; characterOffset: number } | null
 }
 import { useReaderMarks } from './readerMarks'
-import { useReaderSelection } from './readerSelection'
+import { SEL_ACTION_ICON, useReaderSelection } from './readerSelection'
 import { useReaderAssistant, fetchCachedChapterMindmap, requestChapterAiMindmap } from './readerAssistant'
 import { selectionRangeOffsets } from './selectionOffsets'
 import type { Annotation, BookSearchHit } from '@shared/types'
@@ -961,21 +961,6 @@ const {
   togglePinned,
   reorderPinned,
 } = selection
-
-/** 工具栏与菜单的图标：一条 path 数据就能画出来的线性图标，免得模板里堆大段 SVG。 */
-const SEL_ACTION_ICON: Record<import('./readerSelection').SelectionActionId, string> = {
-  ask: 'M12 4.5c-4.2 0-7.5 2.6-7.5 6.1 0 2.2 1.2 4 3.2 5.1l-.6 3.3 3.3-1.6c.5.1 1.1.1 1.6.1 4.2 0 7.5-2.6 7.5-6.1S16.2 4.5 12 4.5Z',
-  copy: 'M9 9h10v10H9z M15 6.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h.5',
-  highlight: 'm14.5 4.5 5 5L10 19H5v-5Z M13 6l5 5',
-  note: 'M5 4h14v13l-4 3H5Z M8.5 9h7M8.5 12.5h4',
-  read: 'M4 10v4a1 1 0 0 0 1 1h2.5l3.6 3V6L7.5 9H5a1 1 0 0 0-1 1Z M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.4 7.4 0 0 1 0 10.4',
-  explainWord: 'M6 4h9l3 3v13H6z M9 9h6M9 12.5h6M9 16h3.5',
-  'explain-text': 'M12 4.5c-4.2 0-7.5 2.6-7.5 6.1 0 2.2 1.2 4 3.2 5.1l-.6 3.3 3.3-1.6c.5.1 1.1.1 1.6.1 4.2 0 7.5-2.6 7.5-6.1S16.2 4.5 12 4.5Z',
-  translate: 'M4 6h9M8.5 4v2c0 4-1.6 7.2-4.5 9M6 9.5c0 2.6 2 5.1 5 6.2 M13 20l4-9 4 9M14.6 17h4.8',
-  who: 'M12 5.2a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6Z M5.5 20c0-3.4 2.9-5.6 6.5-5.6s6.5 2.2 6.5 5.6',
-  backstory: 'M4 12a8 8 0 1 0 2.6-5.9 M4 4.5V10h5.5',
-  chat: 'M3.5 7.5a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8l-4.5 3.5Z',
-}
 
 /** 需要品牌色标记的 AI 动作；文档类动作保持单色。 */
 const SEL_AI_ACTIONS = new Set<import('./readerSelection').SelectionActionId>([
@@ -5127,8 +5112,8 @@ onUnmounted(() => {
                   图放在这里只是第二个入口，不该让每次进记忆页都要滚过一张画。
                   只有真的有 relations 才渲染，空记忆不该占一个折叠标题。
                 -->
-                <details v-if="memoryData?.relations?.length" class="memory-graph-panel">
-                  <summary class="memory-graph-panel-summary">人物关系图 · {{ memoryGraphCounts.people }} 人 / {{ memoryGraphCounts.edges }} 条关系</summary>
+                <details v-if="memoryData?.characters?.length || memoryData?.relations?.length" class="memory-graph-panel" open>
+                  <summary class="memory-graph-panel-summary">人物关系网 · {{ memoryGraphCounts.people }} 人 / {{ memoryGraphCounts.edges }} 条关系</summary>
                   <!--
                     进度控制：默认停在当前章，图里只有读者已经读到的关系。
                     滑块上界就是当前章，读者也不能把自己往前拨（那就又是剧透）。

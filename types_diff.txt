@@ -1,0 +1,23 @@
+diff --git a/third_party/infinite-reader/upstream-2b25881/book/types.ts b/src/renderer/pages/referenceBook/types.ts
+index 8c275ed..8e3e5da 100644
+--- a/third_party/infinite-reader/upstream-2b25881/book/types.ts
++++ b/src/renderer/pages/referenceBook/types.ts
+@@ -1,3 +1,9 @@
++/**
++ * 源自 Infinite Reader（https://github.com/dracohu2025-cloud/infinite-reader）的
++ * web/src/book/types.ts，Apache-2.0。已修改：去掉 .ts 扩展名引用、内联 i18n/笔记
++ * Markdown 的最小替身，以接入 spbf 的真实书籍页面纹理。
++ * 许可文本见 third_party/infinite-reader/LICENSE，署名见 third_party/infinite-reader/NOTICE。
++ */
+ export interface Footnote {
+   id: string
+   text: string
+@@ -42,7 +48,7 @@ export interface Block {
+   noIndent?: boolean
+   literary?: LiteraryStyle
+   marker?: string
+-  img?: { path: string; alt: string; footnote?: Footnote }
++  img?: { path: string; alt: string; footnote?: Footnote; w?: number; h?: number }
+   ids?: string[]
+ }
+ 

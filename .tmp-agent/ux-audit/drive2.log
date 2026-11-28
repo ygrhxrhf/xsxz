@@ -1,0 +1,11 @@
+LIB=C:\Users\zhanh\AppData\Local\Temp\spbf-ux2-lib-Z3YChq
+MAIN file:///C:/codes/xsxz/out/renderer/index.html
+BROWSE none yet
+SHOT e1-launch
+BROWSE NOW undefined
+Warning: Detected unsettled top-level await at file:///C:/codes/xsxz/.tmp-agent/ux-audit/drive2.mjs:94
+await shot(main, 'e2-catalog-shell')
+^
+
+
+

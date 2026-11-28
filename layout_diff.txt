@@ -1,0 +1,110 @@
+diff --git a/third_party/infinite-reader/upstream-2b25881/book/layout.ts b/src/renderer/pages/referenceBook/layout.ts
+index 9c9fdde..a8b3408 100644
+--- a/third_party/infinite-reader/upstream-2b25881/book/layout.ts
++++ b/src/renderer/pages/referenceBook/layout.ts
+@@ -1,11 +1,43 @@
+-import type { NoteRun, NoteBlock } from './noteMarkdown.ts'
+-import { inlineImageFootnotes } from './imageFootnotes.ts'
+-import { getLocale, t } from '../i18n/runtime.ts'
+-import { noteFontFamily } from './noteFontCatalog.ts'
++/**
++ * 源自 Infinite Reader（https://github.com/dracohu2025-cloud/infinite-reader）的
++ * web/src/book/layout.ts，Apache-2.0。已修改：去掉 .ts 扩展名引用、内联 i18n/笔记
++ * Markdown 的最小替身，以接入 spbf 的真实书籍页面纹理。
++ * 许可文本见 third_party/infinite-reader/LICENSE，署名见 third_party/infinite-reader/NOTICE。
++ */
++import { inlineImageFootnotes } from './imageFootnotes'
++import { getLocale, t } from './i18n'
++import { noteFontFamily } from './noteFontCatalog'
+ import type { FontAsset } from './fontCatalog'
+ import type { Align, Block, BlockKind, Footnote, ParsedBook } from './types'
+-import { isSourceQuote } from './typography.ts'
+-import { noteLayoutSignature, noteTextColorOf, type Annotation, type Locator, type NoteTextColor } from './annotations.ts'
++import { isSourceQuote } from './typography'
++import { noteLayoutSignature, noteTextColorOf, type Annotation, type Locator, type NoteTextColor } from './annotations'
++
++/** 与参考站 noteMarkdown.ts 的 NoteRun/NoteBlock 同形的最小类型（笔记 Markdown 排版）。 */
++export interface NoteRun {
++  text: string
++  bold?: boolean
++  italic?: boolean
++  mono?: boolean
++  sup?: boolean
++  strike?: boolean
++  code?: boolean
++  href?: string
++  footnote?: Footnote
++}
++
++export interface NoteBlock {
++  kind: 'p' | 'heading' | 'code' | 'quote' | 'list' | 'rule' | 'table'
++  runs?: NoteRun[]
++  text?: string
++  heading?: number
++  indent: number
++  /** 引用深度；上游 Markdown 解析会给数字，纯文本笔记给 0。 */
++  quote: number
++  marker?: string
++  cells?: NoteRun[][]
++  align?: Align[]
++  tableHeader?: boolean
++}
+ 
+ export interface LayoutConfig {
+   /** A continuous single-page sequence, without spread padding. */
+@@ -533,7 +565,17 @@ export async function paginate(
+   }
+ 
+   // The paint worker imports layout metrics but must not load DOM-based Markdown dependencies.
+-  const markdown = notes.some(a => a.note!.text.trim()) ? (await import('./noteMarkdown.ts')).parseNoteMarkdown : undefined
++  // spbf 的批注正文按纯文本排版：不解析 Markdown，只按空行分段落、段内保留换行。
++  const markdown = (source: string): NoteBlock[] => source
++    .split(/\n{2,}/)
++    .map((paragraph) => ({
++      kind: 'p' as const,
++      runs: [{ text: paragraph.replace(/\n/g, ' ') }],
++      text: paragraph.replace(/\n/g, ' '),
++      indent: 0,
++      quote: 0,
++    }))
++    .filter((block) => block.text.length > 0)
+ 
+   let page: Page | null = null
+   let cursor = 0
+@@ -630,7 +672,7 @@ export async function paginate(
+         })
+         return
+       }
+-      const lines = layRuns(block.runs, st, block.kind === 'code')
++      const lines = layRuns(block.runs ?? [], st, block.kind === 'code')
+       if (block.marker) {
+         const font = fontString(noteConfig, size, {})
+         const w = measure(font, block.marker)
+@@ -738,15 +780,18 @@ export async function paginate(
+       if (b.kind === 'img') {
+         let sz = imageSizes.get(b.img!.path)
+         if (!sz) {
+-          const blob = await book.getImage(b.img!.path)
+-          sz = { w: 600, h: 400 }
+-          if (blob) {
+-            try {
+-              const bmp = await createImageBitmap(blob)
+-              sz = { w: bmp.width, h: bmp.height }
+-              bmp.close()
+-            } catch {
+-              /* ignore undecodable images */
++          // spbf 的分页输入已经带原图像素尺寸；有就先用，缺失时再问 getImage。
++          sz = { w: b.img!.w ?? 600, h: b.img!.h ?? 400 }
++          if (b.img!.w === undefined || b.img!.h === undefined) {
++            const blob = await book.getImage(b.img!.path)
++            if (blob) {
++              try {
++                const bmp = await createImageBitmap(blob)
++                sz = { w: bmp.width, h: bmp.height }
++                bmp.close()
++              } catch {
++                /* ignore undecodable images */
++              }
+             }
+           }
+           imageSizes.set(b.img!.path, sz)

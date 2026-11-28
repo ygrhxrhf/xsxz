@@ -65,9 +65,57 @@ export const SELECTION_ACTIONS: readonly SelectionAction[] = [
 /** 默认钉住「询问 AI」与翻译、继续追问：第一个按钮就是行内问答入口。 */
 export const DEFAULT_PINNED: readonly SelectionActionId[] = ['ask', 'translate', 'chat']
 
+/**
+ * 工具栏与菜单共用的图标：一条 path 数据就能画出来的线性图标，免得模板里堆大段 SVG。
+ * 网页阅读模式用同一个键画同款图标，所以留在这里而不是 Reader.vue。
+ */
+export const SEL_ACTION_ICON: Record<SelectionActionId, string> = {
+  ask: 'M12 4.5c-4.2 0-7.5 2.6-7.5 6.1 0 2.2 1.2 4 3.2 5.1l-.6 3.3 3.3-1.6c.5.1 1.1.1 1.6.1 4.2 0 7.5-2.6 7.5-6.1S16.2 4.5 12 4.5Z',
+  copy: 'M9 9h10v10H9z M15 6.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h.5',
+  highlight: 'm14.5 4.5 5 5L10 19H5v-5Z M13 6l5 5',
+  note: 'M5 4h14v13l-4 3H5Z M8.5 9h7M8.5 12.5h4',
+  read: 'M4 10v4a1 1 0 0 0 1 1h2.5l3.6 3V6L7.5 9H5a1 1 0 0 0-1 1Z M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.4 7.4 0 0 1 0 10.4',
+  explainWord: 'M6 4h9l3 3v13H6z M9 9h6M9 12.5h6M9 16h3.5',
+  'explain-text': 'M12 4.5c-4.2 0-7.5 2.6-7.5 6.1 0 2.2 1.2 4 3.2 5.1l-.6 3.3 3.3-1.6c.5.1 1.1.1 1.6.1 4.2 0 7.5-2.6 7.5-6.1S16.2 4.5 12 4.5Z',
+  translate: 'M4 6h9M8.5 4v2c0 4-1.6 7.2-4.5 9M6 9.5c0 2.6 2 5.1 5 6.2 M13 20l4-9 4 9M14.6 17h4.8',
+  who: 'M12 5.2a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6Z M5.5 20c0-3.4 2.9-5.6 6.5-5.6s6.5 2.2 6.5 5.6',
+  backstory: 'M4 12a8 8 0 1 0 2.6-5.9 M4 4.5V10h5.5',
+  chat: 'M3.5 7.5a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8l-4.5 3.5Z',
+}
+
+/**
+ * 网页阅读模式能执行的动作：id 与阅读器相同（同一套图标），执行分支各归各的页面。
+ * 网页里没有书库上下文，所以只要这五个不依赖书籍的动作。
+ */
+export const WEB_SELECTION_ACTION_IDS: readonly SelectionActionId[] = ['copy', 'highlight', 'note', 'translate', 'explain-text']
+
+/**
+ * 网页划词工具栏的图标顺序：钉住顺序里属于该页面的动作在前（与阅读器同源），
+ * 未钉住的按默认顺序补在后面。纯函数——传入读到的钉住列表即可。
+ */
+export function webSelectionActionIds(
+  supported: readonly SelectionActionId[],
+  pinned: readonly SelectionActionId[],
+): SelectionActionId[] {
+  const allowed = new Set(supported)
+  const ordered = pinned.filter((id) => allowed.has(id))
+  for (const id of supported) if (!ordered.includes(id)) ordered.push(id)
+  return ordered
+}
+
+/**
+ * 划词工具条的实际尺寸（取自 Sider 注入工具条的真实 DOM：191×30）。
+ * 阅读器与网页阅读模式共用：两边的图标条是同一种形态。
+ */
+export const SEL_BAR_SIZE = { width: 191, height: 30 }
+
 const SEL_PIN_STORAGE_KEY = 'spbf:selection-pinned'
 
-function readPinned(): SelectionActionId[] {
+/**
+ * 读到已保存的钉住列表（读盘失败/旧格式回退默认）。阅读器与网页阅读模式共用同一个键，
+ * 但两边不实时互通：谁在挂载或开弹条时读一次，就拿这一会话的起始顺序。
+ */
+export function readPinned(): SelectionActionId[] {
   try {
     const raw = localStorage.getItem(SEL_PIN_STORAGE_KEY)
     if (!raw) return [...DEFAULT_PINNED]
@@ -130,11 +178,6 @@ function reorderPinned(from: number, to: number): boolean {
 }
 const selPopupX = ref(0)
 const selPopupY = ref(0)
-/**
- * 划词工具条的实际尺寸（取自 Sider 注入工具条的真实 DOM：191×30）。
- * 定位要按真实尺寸算，否则会偏左、并多让出一段空白。
- */
-const SEL_BAR_SIZE = { width: 191, height: 30 }
 const lastSelRect = ref({ top: 0, right: 0, bottom: 0, left: 0, width: 0, height: 0 })
 
 /**

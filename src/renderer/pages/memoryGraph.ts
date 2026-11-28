@@ -64,9 +64,41 @@ export interface MemoryGraphChapterRef {
   title: string
 }
 
-/** 大书动辄上百个人物、上千条关系，全画出来是一团毛线；按关联度砍到可读规模。 */
-export const MAX_GRAPH_NODES = 24
-export const MAX_GRAPH_EDGES = 80
+/**
+ * 默认图渲染预算：一次画面最多展示的节点/边数量。
+ * 不再作为硬截断；超出时通过分页/聚焦机制导航，UI 需显示总数与可见数。
+ */
+export const DEFAULT_GRAPH_PAGE_NODES = 24
+export const DEFAULT_GRAPH_PAGE_EDGES = 80
+
+/**
+ * 图分页/聚焦配置。
+ * - pageSize: 每页最多显示的节点数（默认 DEFAULT_GRAPH_PAGE_NODES）
+ * - page: 页码（从 1 开始），仅在 focusId 未提供时生效
+ * - focusId: 指定要聚焦的人物 ID；提供时会确保该节点在视图内（优先放入第一页或单独页），并包含其一度邻居
+ */
+export interface MemoryGraphViewOptions {
+  pageSize?: number
+  page?: number
+  focusId?: string
+}
+
+/**
+ * 图视图返回结果：包含当前页的节点/边、总数、可见数、当前页码、总页数、是否有更多页、聚焦状态。
+ */
+export interface MemoryGraphView {
+  nodes: MemoryGraphNode[]
+  edges: MemoryGraphEdge[]
+  totalNodes: number
+  totalEdges: number
+  visibleNodes: number
+  visibleEdges: number
+  page: number
+  totalPages: number
+  hasMore: boolean
+  focusId?: string
+  isFocused: boolean
+}
 
 export interface MemoryLayoutOptions {
   width: number
@@ -141,11 +173,11 @@ function byDegreeThenName(left: MemoryGraphNode, right: MemoryGraphNode): number
 }
 
 /**
- * 人物关系表 → 可画的图。
+ * 人物关系表 → 可画的完整图（不截断、不排除孤点）。
  *
- * 只收「至少出现在一条关系里」的人物：记忆里可能有几十张还没进关系的人物卡，
- * 全画成孤点只会把真正的关系挤到角落。关系两端在 characters 里找不到时也建节点
- * （`known: false`），否则图里会出现一条指向虚空的边。
+ * 包含所有 characters（即使没有任何关系）以及所有 relations。
+ * 关系两端在 characters 里找不到时也建节点（`known: false`）。
+ * 返回的图按 degree 降序、同 degree 按名字自然序排序，供分页/聚焦/布局消费。
  */
 export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): MemoryGraph {
   const characters = new Map<string, AiMemoryCharacter>()
@@ -172,7 +204,13 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
     degree.set(to, (degree.get(to) ?? 0) + 1)
   }
 
-  const nodes: MemoryGraphNode[] = [...degree.keys()]
+  // 所有人物：来自 characters（含无关系的孤点）+ 只出现在关系里的名字
+  const allNames = new Set<string>([
+    ...characters.keys(),
+    ...degree.keys(),
+  ])
+
+  const nodes: MemoryGraphNode[] = [...allNames]
     .map((name) => {
       const character = characters.get(name)
       return {
@@ -189,13 +227,10 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
       }
     })
     .sort(byDegreeThenName)
-    .slice(0, MAX_GRAPH_NODES)
 
-  const kept = new Set(nodes.map((node) => node.id))
-  // 边的排序也用截断前的 degree，理由见 MemoryGraphNode.degree 的注释。
-  const ranked = relations
+  // 所有边：按两端 degree 之和降序、同权重按名字自然序、同名按原始顺序
+  const edges: MemoryGraphEdge[] = relations
     .map((item, index) => ({ ...item, index }))
-    .filter((item) => kept.has(item.from) && kept.has(item.to))
     .sort((left, right) => {
       const leftWeight = (degree.get(left.from) ?? 0) + (degree.get(left.to) ?? 0)
       const rightWeight = (degree.get(right.from) ?? 0) + (degree.get(right.to) ?? 0)
@@ -207,23 +242,99 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
       // 同一对人物可能有多条关系，用原始顺序兜底，保证排序稳定。
       return left.index - right.index
     })
-    .slice(0, MAX_GRAPH_EDGES)
-
-  const edges: MemoryGraphEdge[] = ranked.map((item, index) => {
-    const source = earliestSource(item.relation.sources)
-    return {
-      id: index,
-      from: item.from,
-      to: item.to,
-      relation: item.relation.relation,
-      status: item.relation.status,
-      summary: item.relation.summary,
-      accuracy: item.relation.accuracy,
-      ...(source ? { firstSource: source } : {}),
-    }
-  })
+    .map((item, index) => {
+      const source = earliestSource(item.relation.sources)
+      return {
+        id: index,
+        from: item.from,
+        to: item.to,
+        relation: item.relation.relation,
+        status: item.relation.status,
+        summary: item.relation.summary,
+        accuracy: item.relation.accuracy,
+        ...(source ? { firstSource: source } : {}),
+      }
+    })
 
   return { nodes, edges }
+}
+
+/**
+ * 从完整图创建分页/聚焦视图。
+ *
+ * - 未提供 focusId 时：按 pageSize 分页（从 1 开始），返回对应页的节点和仅连接这些节点的边。
+ * - 提供 focusId 时：确保该节点在视图内（放入第一页），并包含其一度邻居；pageSize 仍作为上限。
+ * - 返回结果包含总数、可见数、页码、总页数、是否有更多页、聚焦状态，供 UI 显示导航指示。
+ */
+export function createMemoryGraphView(
+  graph: MemoryGraph,
+  options: MemoryGraphViewOptions = {},
+): MemoryGraphView {
+  const pageSize = options.pageSize ?? DEFAULT_GRAPH_PAGE_NODES
+  const focusId = options.focusId
+
+  let nodes: MemoryGraphNode[]
+  let edges: MemoryGraphEdge[]
+  let page = 1
+  let totalPages = 1
+  let isFocused = false
+
+  if (focusId && graph.nodes.some((n) => n.id === focusId)) {
+    // 聚焦模式：选中节点 + 其一度邻居
+    isFocused = true
+    const focusNode = graph.nodes.find((n) => n.id === focusId)!
+    const { nodes: neighborIds, edges: neighborEdgeIndices } = neighborhoodOf(graph, focusId)
+
+    // 选中节点 + 邻居
+    const focusSet = new Set([focusId, ...neighborIds])
+    const focusNodes = graph.nodes.filter((n) => focusSet.has(n.id))
+    const focusEdges = graph.edges.filter((_, index) => neighborEdgeIndices.has(index))
+
+    // 如果聚焦集合超出 pageSize，优先保留选中节点和高 degree 邻居
+    if (focusNodes.length > pageSize) {
+      // 选中节点必在，其余按 degree 降序
+      const otherNodes = focusNodes.filter((n) => n.id !== focusId).sort(byDegreeThenName)
+      nodes = [focusNode, ...otherNodes.slice(0, pageSize - 1)]
+    } else {
+      nodes = focusNodes
+    }
+
+    // 边：只保留两端都在当前 nodes 内的
+    const keptIds = new Set(nodes.map((n) => n.id))
+    edges = focusEdges.filter((e) => keptIds.has(e.from) && keptIds.has(e.to))
+      .map((e, index) => ({ ...e, id: index }))
+
+    totalPages = 1
+    page = 1
+  } else {
+    // 分页模式
+    totalPages = Math.max(1, Math.ceil(graph.nodes.length / pageSize))
+    page = Math.min(Math.max(1, options.page ?? 1), totalPages)
+
+    const start = (page - 1) * pageSize
+    const end = start + pageSize
+    nodes = graph.nodes.slice(start, end)
+
+    // 边：只保留两端都在当前页 nodes 内的
+    const keptIds = new Set(nodes.map((n) => n.id))
+    edges = graph.edges
+      .filter((e) => keptIds.has(e.from) && keptIds.has(e.to))
+      .map((e, index) => ({ ...e, id: index }))
+  }
+
+  return {
+    nodes,
+    edges,
+    totalNodes: graph.nodes.length,
+    totalEdges: graph.edges.length,
+    visibleNodes: nodes.length,
+    visibleEdges: edges.length,
+    page,
+    totalPages,
+    hasMore: page < totalPages,
+    focusId,
+    isFocused,
+  }
 }
 
 /**
@@ -412,6 +523,169 @@ export function layoutMemoryGraph(graph: MemoryGraph, options: MemoryLayoutOptio
   }
 
   return { nodes, edges }
+}
+
+/** 多层同心环布局的参数：比单环多一个环间距（节点沿环排布时每个点占的弧长）。 */
+export interface MemoryRingLayoutOptions extends MemoryLayoutOptions {
+  /** 每个节点在环上占的弧长（px）；越大环数越多、点越稀。 */
+  nodeSpacing?: number
+  /** 单环最多放多少人。人物中等多时靠它把点分成几层，才看得出「中心 / 外围」。 */
+  maxRingNodes?: number
+}
+
+export interface MemoryRingRing {
+  index: number
+  radiusX: number
+  radiusY: number
+  count: number
+}
+
+export interface MemoryRingLayout extends MemoryGraphLayout {
+  rings: MemoryRingRing[]
+}
+
+/** 椭圆周长（Ramanujan 近似）：环形容量要按真实周长算，否则外环会空、内环会挤爆。 */
+function ellipseCircumference(a: number, b: number): number {
+  const x = (a + b) / 2
+  const y = Math.sqrt((a * a + b * b) / 2)
+  return Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)))
+}
+
+/**
+ * 多层同心环布局（人物图谱）。
+ *
+ * 与单环布局的分工：单环适合十几个人（一屏看得完），人物一多就挤成一圈看不清。
+ * 这里按 degree 降序把人从内环往外环铺：社交中心在中心附近，边缘人物落在最外环，
+ * 和参考图谱的「中心密、外围疏」一致；每一环的容量由椭圆周长除以环间距得出，
+ * 所以同一套输入永远给出同一组坐标（仍然没有随机、没有迭代收敛）。
+ */
+export function layoutMemoryGraphRings(
+  graph: MemoryGraph,
+  options: MemoryRingLayoutOptions,
+): MemoryRingLayout {
+  const ordered = [...graph.nodes].sort(byDegreeThenName)
+  if (!ordered.length) return { nodes: [], edges: [], rings: [] }
+
+  const width = Math.max(1, options.width)
+  const height = Math.max(1, options.height)
+  const padding = Math.max(0, Math.min(options.padding, Math.min(width, height) / 2))
+  const nodeSpacing = Math.max(14, options.nodeSpacing ?? 38)
+  const lowX = Math.min(padding, width / 2)
+  const highX = Math.max(width - padding, width / 2)
+  const lowY = Math.min(padding, height / 2)
+  const highY = Math.max(height - padding, height / 2)
+  const centerX = width / 2
+  const centerY = height / 2
+  const radiusX = (highX - lowX) / 2
+  const radiusY = (highY - lowY) / 2
+
+  // 单人物放正中间：任何环上都只有一个点，摆圆心比贴在圆周更像「图谱中心」。
+  if (ordered.length === 1) {
+    const only = ordered[0]!
+    return {
+      nodes: [{ ...only, x: round1(centerX), y: round1(centerY), radius: nodeRadius(only.degree) }],
+      edges: [],
+      rings: [],
+    }
+  }
+
+  // 环半径的径向比例用平方根而非等分：等分会让最内环小得只能塞几个点，
+  // 人一多就只能挤在一起；平方根把半径拉开，内外环的点间距接近，读数才舒服。
+  const ringRatio = (index: number, total: number): number => Math.sqrt((index + 1) / total)
+
+  // 找最小的环数，让各环容量之和能装下所有人物；还要满足「每环不超过 maxRingNodes」，
+  // 否则 20 个人会挤在同一个环上，明明能分层却看不出中心与外围。
+  const maxRingNodes = Math.max(4, options.maxRingNodes ?? 14)
+  let ringCount = 1
+  let capacities: number[] = []
+  while (ringCount <= ordered.length) {
+    capacities = []
+    let total = 0
+    for (let index = 0; index < ringCount; index += 1) {
+      const ratio = ringRatio(index, ringCount)
+      const rx = radiusX * ratio
+      const ry = radiusY * ratio
+      const capacity = Math.min(
+        maxRingNodes,
+        Math.max(4, Math.floor(ellipseCircumference(rx, ry) / nodeSpacing)),
+      )
+      capacities.push(capacity)
+      total += capacity
+    }
+    if (total >= ordered.length) break
+    ringCount += 1
+  }
+
+  const nodes: MemoryLayoutNode[] = []
+  const rings: MemoryRingRing[] = []
+  let cursor = 0
+  for (let index = 0; index < ringCount && cursor < ordered.length; index += 1) {
+    const ratio = ringRatio(index, ringCount)
+    const rx = radiusX * ratio
+    const ry = radiusY * ratio
+    const count = Math.min(capacities[index] ?? 0, ordered.length - cursor)
+    if (count <= 0) continue
+    // 每一环错开半格，相邻环的点不会沿半径对齐成辐条。
+    const offset = (index % 2 === 0 ? 0 : Math.PI / count)
+    for (let slot = 0; slot < count; slot += 1) {
+      const node = ordered[cursor + slot]!
+      const angle = -Math.PI / 2 + (slot * Math.PI * 2) / count + offset
+      const rawX = centerX + Math.cos(angle) * rx
+      const rawY = centerY + Math.sin(angle) * ry
+      nodes.push({
+        ...node,
+        x: round1(Math.min(highX, Math.max(lowX, rawX))),
+        y: round1(Math.min(highY, Math.max(lowY, rawY))),
+        radius: nodeRadius(node.degree),
+      })
+    }
+    rings.push({ index, radiusX: round1(rx), radiusY: round1(ry), count })
+    cursor += count
+  }
+
+  const positions = new Map(nodes.map((node) => [node.id, node]))
+  const edges: MemoryLayoutEdge[] = []
+  for (const edge of graph.edges) {
+    const from = positions.get(edge.from)
+    const to = positions.get(edge.to)
+    if (!from || !to) continue
+    edges.push({ ...edge, x1: from.x, y1: from.y, x2: to.x, y2: to.y })
+  }
+
+  return { nodes, edges, rings }
+}
+
+export interface MemoryStatusGroup {
+  /** 分组用的原始文本（status / role / 空）。 */
+  label: string
+  count: number
+  slot: 0 | 1 | 2 | 3
+}
+
+/**
+ * 图例分组：按人物的 status（没有就退到 role）统计，数量多的排前面。
+ *
+ * 不写死「主角/配角/反派」这类枚举：status 是模型自由写的文本，
+ * 按实际出现的值分组才不会把没见过的身份整批塞进「其他」。
+ * `maxGroups` 之后的长尾合并成「其他」，图例才不会变成一堵标签墙。
+ */
+export function memoryStatusGroups(graph: MemoryGraph, maxGroups = 6): MemoryStatusGroup[] {
+  const counts = new Map<string, number>()
+  for (const node of graph.nodes) {
+    const label = node.status.trim() || node.role.trim() || '未标注'
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  const groups = [...counts.entries()]
+    .map(([label, count]) => ({ label, count, slot: statusPaintSlot(label) }))
+    .sort((left, right) => {
+      if (left.count !== right.count) return right.count - left.count
+      return naturalCompare(left.label, right.label)
+    })
+  if (groups.length <= maxGroups) return groups
+  const kept = groups.slice(0, Math.max(1, maxGroups - 1))
+  const rest = groups.slice(Math.max(1, maxGroups - 1))
+  const restCount = rest.reduce((sum, group) => sum + group.count, 0)
+  return [...kept, { label: '其他', count: restCount, slot: statusPaintSlot('其他') }]
 }
 
 /**
