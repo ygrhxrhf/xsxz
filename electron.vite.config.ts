@@ -15,8 +15,12 @@ export default defineConfig({
         '@shared': resolve('src/shared'),
       },
     },
+    // 主进程的 index.js 未压缩时有 1MB，开机要先解析完它才建窗口。
+    // keepNames 保住函数 / 类名：Vue 的组件名推断与错误日志都读名字。
+    esbuild: { keepNames: true },
     build: {
       target: NODE_TARGET,
+      minify: 'esbuild',
     },
   },
   preload: {
@@ -29,8 +33,10 @@ export default defineConfig({
     // package.json "type": "module" would emit ESM index.mjs. Electron
     // sandbox cannot parse ESM preloads, so force CJS bytes at the path
     // main already loads (join(__dirname, '../preload/index.mjs')).
+    esbuild: { keepNames: true },
     build: {
       target: NODE_TARGET,
+      minify: 'esbuild',
       rollupOptions: {
         output: {
           format: 'cjs',
@@ -48,8 +54,11 @@ export default defineConfig({
       },
     },
     plugins: [vue()],
+    // 首包 2.9MB 未压缩：minify 之后整站少一半字节，开机解析时间跟着降。
+    esbuild: { keepNames: true },
     build: {
       target: CHROME_TARGET,
+      minify: 'esbuild',
     },
     // electron-vite 5 has no --port CLI; `-- --port` goes to Electron.
     server: {

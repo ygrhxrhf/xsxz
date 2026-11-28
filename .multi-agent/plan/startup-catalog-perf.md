@@ -50,3 +50,9 @@
 - 不改 `src/shared/types.ts` 的磁盘契约（不往 `ChapterMeta` 加字段：70 万章的老库要全量迁移，收益不抵风险）。
 - 不动 `bookOverview.decorate` 的 1047 个并发 `readFile`（另一个问题，与本轮三处瓶颈无关）。
 - 不改下载/提取链路。
+
+## 第三轮（压缩产物）
+
+- [x] `electron.vite.config.ts` 三个 target 都开 `minify: 'esbuild'` + `keepNames`
+      - 验：`npx electron-vite build` → 首包 2899 kB → **1523 kB**，Reader 1646 kB → 755 kB，主进程 1020 kB → 798 kB
+      - 验：临时 Electron 冒烟脚本（真实 Chromium 加载 `out/renderer/index.html`，逐个点开四个页签）→ 四页都能挂载，无 `Failed to resolve component`、无渲染进程崩溃
