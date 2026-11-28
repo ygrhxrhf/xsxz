@@ -1,4 +1,5 @@
 name: hold-labels
+# 验证 CODEOWNERS 门用的一次性改动
 
 # 把「贴标签就暂停合并」做成真门：带 manual-review / do-not-merge 的 PR 让这个检查失败。
 # 它必须出现在分支保护的必需检查里才有意义（见 AGENTS.md 的「评审与合并」一节）。
