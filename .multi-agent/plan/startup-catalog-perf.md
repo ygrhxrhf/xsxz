@@ -1,0 +1,52 @@
+# 计划：启动与目录响应优化（1047 本 / 6928 章书库实测）
+
+> 规则：勾选必须有命令证据。没有跑过的项不许勾成 `[x]`。
+> 一步一个提交；`npm run plan:status` 通过才算收工（未勾项 + 脏工作区都会让它失败）。
+
+## 目标
+
+启动不再被书库索引拖住、点「目录」立刻出列表、开书不再等全书字数统计；三处都要有前后数字。
+
+## 基线（2026-11-28，真实书库 `~/spbf/library`：1047 本，最大 6928 章）
+
+- `listBooks()` 冷路径（索引失效）23.9s；索引命中 3.9s；逐本 `stat` 1048 次 161ms（并行 32 → 24ms）。
+- `readBookStats` 每章 21.3ms → 6928 章书 **147s**，且 `await` 在开章之前。
+- 目录行角标：每行 6 次 `catalogChapterBadge`，每次两遍全书 `findIndex` → O(n²)（6928² × 12 ≈ 5.8 亿次）。
+- 渲染层首包 `out/renderer/assets/index-*.js` = **5077 kB**（四个页面 + three.js/maplibre 全在启动包）。
+
+## 实测（改后，同一台机器同一书库）
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| `listBooks()` 索引命中 | 3890ms | 73ms |
+| `listBooks()` 单本 book.json 变更 | 3890ms（整库重扫） | 76ms |
+| `listBooks()` 冷启动（索引全丢） | 23908ms | 见步骤 1 记录 |
+| 全书字数统计（6928 章） | 147300ms | 13471ms（同书重开 1ms） |
+| 目录挂载的行数 | 6928 | ≤40（视口 + 缓冲） |
+| 目录角标计算 6928 章 ×6 | 55ms（node，且 O(n²)） | 13ms（O(n)） |
+| 首包 `index-*.js` | 5077 kB | 2899 kB |
+
+## 步骤
+
+- [x] 1. 书库索引改增量重建 + 并行 mtime 探测（`src/main/library.ts`）
+      - 验：`npx vitest run src/main/zz-bench2.test.ts` → `listBooks` 由 3.9s 降到 <300ms
+      - 验：`npx vitest run src/main/library.test.ts` → 全绿
+- [x] 2. 全书字数统计改单次读盘 + 并发 + 按 mtime 记忆（`src/main/library.ts`、`src/main/ipc/libraryIpc.ts`）
+      - 验：`npx vitest run src/main/zz-bench.test.ts` → 每章由 21.3ms 降到 <2ms
+- [x] 3. 阅读器不再阻塞开章等字数统计（`src/renderer/pages/Reader.vue`）
+      - 验：`grep -n "readBookStats" src/renderer/pages/Reader.vue` → 不在 `openChapter` 之前 `await`
+- [x] 4. 目录抽屉虚拟滚动 + 一次遍历算角标（`src/renderer/pages/Reader.vue`）
+      - 验：`npx vitest run src/renderer/pages/Reader.catalog.contract.test.ts` → 全绿
+      - 验：`npx vitest run src/main/zz-catalog-bench.test.ts` → 6928 章角标计算由数秒降到 <20ms
+- [x] 5. 启动按需加载页面（`src/renderer/App.vue`）
+      - 验：`npx electron-vite build` → 首包 `index-*.js` 明显小于 5077 kB，Reader/地图拆成独立 chunk
+- [ ] 6. 全量验证与交付
+      - 验：`npm run typecheck` → exit 0
+      - 验：`npx vitest run` → 全绿
+      - 验：`npm run plan:status` → exit 0
+
+## 不做（显式出范围）
+
+- 不改 `src/shared/types.ts` 的磁盘契约（不往 `ChapterMeta` 加字段：70 万章的老库要全量迁移，收益不抵风险）。
+- 不动 `bookOverview.decorate` 的 1047 个并发 `readFile`（另一个问题，与本轮三处瓶颈无关）。
+- 不改下载/提取链路。

@@ -433,6 +433,27 @@ interface IndexData {
 /** 2 起 BookListItem 带 sourceUrl；旧索引缺这一列，必须重建一次。 */
 const INDEX_VERSION = 2
 
+/**
+ * 书库级读盘的并发上限。
+ *
+ * 1048 本逐本 `stat` 串行在本机要 160ms，真机上还要过杀毒软件；并行 32 路只要 24ms。
+ * 上限压住是因为并发太高会让机械盘 / 杀软排队，反而更慢。
+ */
+const LIBRARY_IO_CONCURRENCY = 32
+
+/** 有界并发跑一遍（保持结果与顺序无关，调用方自己收集）。 */
+async function runLimited<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
+  let next = 0
+  const runners = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    for (;;) {
+      const index = next++
+      if (index >= items.length) return
+      await worker(items[index]!)
+    }
+  })
+  await Promise.all(runners)
+}
+
 async function readIndex(): Promise<IndexData | null> {
   try {
     const parsed = JSON.parse(await readFile(indexFile(), 'utf-8')) as IndexData
@@ -515,39 +536,52 @@ export async function rebuildIndex(): Promise<BookListItem[]> {
   // 缓存命中判据：书目录集合一致，且每本 book.json 的 mtime 都没变过。
   // 走缓存时只做一次 stat；不走缓存要逐本 loadBook + 逐章对账（1600 章要读 1600 个文件）。
   const mtimes: Record<string, number> = {}
-  for (const id of entries) {
+  await runLimited(entries, LIBRARY_IO_CONCURRENCY, async (id) => {
     const mtime = await bookJsonMtime(id)
     if (mtime !== null) mtimes[id] = mtime
-  }
+  })
   const ids = Object.keys(mtimes)
   const cached = await readIndex()
+  const cachedMtimes = cached?.version === INDEX_VERSION ? cached.mtimes : undefined
   if (
-    cached?.version === INDEX_VERSION &&
-    cached?.mtimes &&
+    cached &&
+    cachedMtimes &&
     cached.books.length === ids.length &&
-    Object.keys(cached.mtimes).length === ids.length &&
-    ids.every((id) => cached.mtimes![id] === mtimes[id])
+    Object.keys(cachedMtimes).length === ids.length &&
+    ids.every((id) => cachedMtimes[id] === mtimes[id])
   ) {
     return cached.books
   }
 
+  // 增量重建：读书存进度会让 book.json 的 mtime 变一次，而旧实现此时要整库重扫 1047 本
+  // （实测 3.9s，正在下载的书还要逐章对账，冷启动 23.9s）。mtime 没变的书直接复用缓存行，
+  // 只对变过 / 新出现 / 状态未定的书做 loadBook + 对账。
+  const reusable = new Map<string, BookListItem>()
+  if (cached && cachedMtimes) {
+    for (const item of cached.books) if (item?.id) reusable.set(item.id, item)
+  }
   const items: BookListItem[] = []
+  const fresh: Record<string, number> = {}
   for (const id of ids) {
+    const hit = reusable.get(id)
+    if (hit && cachedMtimes?.[id] === mtimes[id] && hit.status === 'ready') {
+      items.push(hit)
+      fresh[id] = mtimes[id]!
+      continue
+    }
     try {
       await reconcilePendingChapters(id)
       const book = await loadBook(id)
       items.push(bookToList(book))
     } catch {
-      /* skip corrupt */
+      // 坏书不进列表，但 mtime 照记：否则索引的 id 集合永远对不上，每次都要重扫整库。
+      fresh[id] = mtimes[id]!
+      continue
     }
+    // 对账可能改写了 book.json，落盘前重新取一遍 mtime
+    fresh[id] = (await bookJsonMtime(id)) ?? mtimes[id]!
   }
   items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  // 对账过程可能改写了 book.json，落盘前重新取一遍 mtime
-  const fresh: Record<string, number> = {}
-  for (const id of ids) {
-    const mtime = await bookJsonMtime(id)
-    if (mtime !== null) fresh[id] = mtime
-  }
   await writeIndex({ version: INDEX_VERSION, books: items, writtenAt: new Date().toISOString(), mtimes: fresh })
   return items
 }
@@ -780,6 +814,45 @@ function normalizeChapterNewlines(file: ChapterFile): ChapterFile {
   if (file.body?.includes('\r')) file.body = file.body.replace(/\r\n?/g, '\n')
   if (file.bodyRaw?.includes('\r')) file.bodyRaw = file.bodyRaw.replace(/\r\n?/g, '\n')
   return file
+}
+
+/** 全书字数的单章结果；`chars` 只服务界面上的加权阅读进度。 */
+export interface ChapterCharStat {
+  chapterId: string
+  chars: number
+}
+
+/**
+ * 每本书的字数统计缓存，键是「book.json 的 mtime」。
+ *
+ * 阅读进度会把 book.json 写得很频繁，所以 mtime 一变就重算；同一本书重开时直接命中，
+ * 不必把 6928 个章节文件再读一遍。
+ */
+const chapterStatsCache = new Map<string, { mtime: number; stats: ChapterCharStat[] }>()
+
+/**
+ * 全书各章字数。旧实现在 IPC 里逐章调 `readChapter`：每章都要重新 `loadBook`
+ * （解析一次整本 book.json，6928 章的书是 1MB 级 JSON），实测 21ms/章 → 单本 147s。
+ * 这里整本只解析一次 book.json，按有界并发读章节文件的 `body.length`。
+ */
+export async function readChapterCharStats(bookId: string): Promise<ChapterCharStat[]> {
+  const mtime = await bookJsonMtime(bookId)
+  const cached = chapterStatsCache.get(bookId)
+  if (mtime !== null && cached && cached.mtime === mtime) return cached.stats
+  const book = await loadBookUnlocked(bookId)
+  const chars = new Map<string, number>()
+  await runLimited(book.chapters, 8, async (meta) => {
+    try {
+      const raw = await readFile(chapterPath(bookId, meta.file), 'utf-8')
+      chars.set(meta.id, (JSON.parse(raw) as ChapterFile).body?.length ?? 0)
+    } catch {
+      // 缺文件 / 坏 JSON 按 0 字算：一张统计表不该把整本书拖成失败。
+      chars.set(meta.id, 0)
+    }
+  })
+  const stats = book.chapters.map((meta) => ({ chapterId: meta.id, chars: chars.get(meta.id) ?? 0 }))
+  if (mtime !== null) chapterStatsCache.set(bookId, { mtime, stats })
+  return stats
 }
 
 export async function readChapter(bookId: string, chapterId: string): Promise<ChapterFile> {
