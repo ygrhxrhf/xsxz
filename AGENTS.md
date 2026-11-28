@@ -86,7 +86,7 @@ turn 边界、上下文上限、子代理静默失败都会把工作停在半路
 - **谁在评**：Greptile（`greptile-apps` GitHub App）自动评审本仓库，推一次 commit 就触发；Capy 侧的自动评审对本仓库关闭。`chatgpt-codex-connector[bot]` 也会在 PR 上留言，但它的结论不作为门。
 - **门是什么**：`master` 受分支保护，必需检查 = `test` + `Greptile Review`；必需批准数 = 0，即不要求人工批准。
 - **置信度口径**：Greptile 的 `Required confidence to pass` 设为 4（4/5 即可过检查），但它的自动批准只认干净的 5/5 —— 所以 4/5 的 PR 能合、却没有批准记录，这是有意保留的差距。
-- **想让人过目**：给 PR 打 `manual-review` 或 `do-not-merge` 标签，Greptile 会主动放弃自动批准。但标签**本身不阻止合并**——当前必需批准数为 0，标签在身、检查全绿的 PR 仍然可以被合；要让它成为真门，得另加一个「带标签就让必需检查失败」的工作流（尚未加，加了再改这一条）。
+- **想让人过目**：给 PR 打 `manual-review` 或 `do-not-merge` 标签，**同时取消已挂的自动合并**（`gh pr merge --disable-auto`）。两步缺一不可：Greptile 只会因为标签放弃自动批准，而标签本身既不阻止合并、也不会撤销已经挂上的 auto-merge（当前必需批准数为 0，检查全绿就能合）。要让它成为硬门，得另加一个「带标签就让必需检查失败」的工作流（尚未加）。
 - **合并方式**：`--squash`。仓库设置只负责「允许」自动合并，不会替任何 PR 打开它——开 PR 时要显式带 `gh pr merge --auto --squash`（本仓库的 agent 一律这么做），之后该 PR 才会在「必需检查全绿 + 所有对话已解决」时自动落地；合并后自动删 head 分支。
 - **长期授权（免问合并）**：本仓库允许 agent 直接合并自己开的 PR，前提是必需检查全部通过且 Greptile 没有未解决的 finding；出现失败检查、未解决对话，或 PR 带 `manual-review` / `do-not-merge` 标签时不得合并，也不得绕过分支保护（不改保护规则、不直推 master）。
 - **不记的东西**：组织 credits 是否可用属于临时状态，不作为评审或合并的判断依据，也不写进本文件。
