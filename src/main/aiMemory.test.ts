@@ -92,6 +92,26 @@ describe('strict memory extraction whitelist and merge', () => {
     }), candidates)).toThrow('模型返回的记忆来源均无效，原有记忆未改变')
   })
 
+  it('缺摘要/别名/身份的关系与人物照样收下，用自身字段兜底而不是丢条', () => {
+    const result = applyAiMemoryExtraction(null, raw({
+      characters: [{ name: '顾清', citationIds: [first.id] }],
+      relations: [{ from: '顾清', relation: '父女', citationIds: [first.id] }],
+    }), candidates)
+    // 关系少了 to，画不出边，仍然要丢——但人物不缺字段，不该丢。
+    expect(result.memory.characters).toHaveLength(1)
+    expect(result.memory.characters[0]).toMatchObject({ name: '顾清', aliases: [], role: '', status: '' })
+    expect(result.memory.relations).toHaveLength(0)
+    expect(result.rejectedItems).toBe(1)
+
+    const loose = applyAiMemoryExtraction(null, raw({
+      characters: [{ name: '王林', role: '修士', status: '主角', citationIds: [first.id] }],
+      relations: [{ from: '王林', to: '王浩', relation: '同门', citationIds: [first.id] }],
+    }), candidates)
+    expect(loose.rejectedItems).toBe(0)
+    expect(loose.memory.characters[0]?.summary).toBe('修士 · 主角')
+    expect(loose.memory.relations[0]?.summary).toBe('王林 · 王浩 · 同门')
+  })
+
   it('merges same-key duplicates locally, preserves the first stable id and unions real sources', () => {
     const result = applyAiMemoryExtraction(null, raw({
       characters: [

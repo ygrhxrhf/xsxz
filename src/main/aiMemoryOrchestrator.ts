@@ -41,6 +41,7 @@ export function selectMemoryChapterBatches(
   previousUptoChapterId: string | undefined,
   mode: 'update' | 'rebuild',
   maxChaptersPerRun = Number.POSITIVE_INFINITY,
+  coveredChapterIds?: readonly string[] | null,
 ): MemoryChapterSelection {
   const ordered = [...chapters].sort((left, right) => left.index - right.index)
   const requestedPosition = chapterPosition(ordered, requestedUptoChapterId)
@@ -51,9 +52,18 @@ export function selectMemoryChapterBatches(
   const eligible = ordered.filter((chapter, position) =>
     position <= cutoffPosition && chapter.status === 'ready')
   const previousPosition = mode === 'update' ? chapterPosition(ordered, previousUptoChapterId) : -1
-  const pending = mode === 'update' && previousPosition >= 0
-    ? eligible.filter((chapter) => chapterPosition(ordered, chapter.id) > previousPosition)
-    : eligible
+  // 增量更新的「还没处理过」有两种口径：
+  // 1. 记忆里有覆盖名单（新书、跑过一次之后的旧书都可能有）：名单外的一律补，
+  //    这样跳读、中途失败留下的空洞下次自动补上；
+  // 2. 只有水位（老记忆）：水位之后的章才算新章，之前的一概不碰。
+  const covered = new Set(coveredChapterIds ?? [])
+  const pending = mode !== 'update'
+    ? eligible
+    : covered.size > 0
+      ? eligible.filter((chapter) => !covered.has(chapter.id))
+      : previousPosition >= 0
+        ? eligible.filter((chapter) => chapterPosition(ordered, chapter.id) > previousPosition)
+        : eligible
   // 重建是一次性的，跑不完就等于没重建；只有增量更新按单次运行的章数截断。
   const runLimit = mode === 'update' && Number.isFinite(maxChaptersPerRun) && maxChaptersPerRun > 0
     ? Math.floor(maxChaptersPerRun)
@@ -96,11 +106,32 @@ function filterReviewDecisions(raw: unknown, reviewItemIds: ReadonlySet<string>)
   }
 }
 
+/**
+ * 已知人物名单：让模型沿用记忆里已有的写法，而不是给同一个人再起一个名字。
+ *
+ * 别名归一只在渲染层兜了一层，真正省事的做法是别让模型产生新写法——
+ * 名单很短（姓名 + 几个别名），比让读者事后自己合并便宜得多。
+ */
+function knownCharacterLine(memory: AiMemoryFile | null): string {
+  const seen = new Set<string>()
+  const parts: string[] = []
+  for (const item of memory?.characters ?? []) {
+    const name = item.name.trim()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    const aliases = item.aliases.map((alias) => alias.trim()).filter(Boolean).slice(0, 4)
+    parts.push(aliases.length ? `${name}（${aliases.join('、')}）` : name)
+    if (parts.length >= 60) break
+  }
+  return parts.length ? `已知人物（沿用同样的写法，别称放进 aliases）：${parts.join('、')}` : ''
+}
+
 function promptText(
   bookTitle: string,
   instruction: string,
   candidates: AiMemoryCandidate[],
   review: AiMemoryBase | null,
+  roster = '',
 ): string {
   const candidatePayload = candidates.map((candidate) => ({
     id: candidate.id,
@@ -109,7 +140,7 @@ function promptText(
     paragraphIndex: candidate.paragraphIndex,
     text: candidate.text,
   }))
-  return `用户任务要求：\n${instruction}\n\n固定规则：只能使用“候选证据”中的文字；所有新条目 citationIds 必须只取候选证据 id；禁止补充未提供章节、坐标或事实；没有可靠事实时返回空数组；只返回 JSON 对象，不返回推理过程。\n\n书名：《${bookTitle}》\n\n待复核条目：\n${review ? JSON.stringify(review) : 'null'}\n\n候选证据：\n${JSON.stringify(candidatePayload)}\n\nJSON schema：\n{"characters":[{"name":"","aliases":[],"role":"","status":"","summary":"","citationIds":[]}],"relations":[{"from":"","to":"","relation":"","status":"","summary":"","citationIds":[]}],"foreshadows":[{"desc":"","status":"open|resolved|uncertain","summary":"","citationIds":[]}],"events":[{"title":"","participants":[],"result":"","summary":"","citationIds":[]}],"reviewDecisions":[{"itemId":"","confirmed":true}]}`
+  return `用户任务要求：\n${instruction}\n\n固定规则：只能使用“候选证据”中的文字；所有新条目 citationIds 必须只取候选证据 id；禁止补充未提供章节、坐标或事实；没有可靠事实时返回空数组；只返回 JSON 对象，不返回推理过程。\n\n书名：《${bookTitle}》\n${roster ? `\n${roster}\n` : '\n'}待复核条目：\n${review ? JSON.stringify(review) : 'null'}\n\n候选证据：\n${JSON.stringify(candidatePayload)}\n\nJSON schema：\n{"characters":[{"name":"","aliases":[],"role":"","status":"","summary":"","citationIds":[]}],"relations":[{"from":"","to":"","relation":"","status":"","summary":"","citationIds":[]}],"foreshadows":[{"desc":"","status":"open|resolved|uncertain","summary":"","citationIds":[]}],"events":[{"title":"","participants":[],"result":"","summary":"","citationIds":[]}],"reviewDecisions":[{"itemId":"","confirmed":true}]}`
 }
 
 function assertPromptBudget(prompt: string): void {
@@ -127,12 +158,13 @@ export function planMemoryPromptRequests(
   reviewChapterIds?: ReadonlySet<string>,
 ): MemoryPromptRequest[] {
   const requests: MemoryPromptRequest[] = []
+  const roster = knownCharacterLine(memory)
   if (includeReviews) {
     for (const item of reviewItems(memory)) {
       if (reviewChapterIds && item.sources.some((source) => !reviewChapterIds.has(source.chapterId))) continue
       const sources = [...new Map(item.sources.map((source) => [source.id, source])).values()]
         .map((source) => ({ ...source, text: source.excerpt }))
-      const prompt = promptText(bookTitle, instruction, sources, item)
+      const prompt = promptText(bookTitle, instruction, sources, item, roster)
       assertPromptBudget(prompt)
       requests.push({ prompt, candidates: sources, reviewItemIds: new Set([item.id]) })
     }
@@ -141,19 +173,19 @@ export function planMemoryPromptRequests(
   let group: AiMemoryCandidate[] = []
   for (const candidate of candidates) {
     const proposed = [...group, candidate]
-    const prompt = promptText(bookTitle, instruction, proposed, null)
+    const prompt = promptText(bookTitle, instruction, proposed, null, roster)
     if (countTextCharacters(prompt) <= AI_INPUT_CHARACTER_BUDGET) {
       group = proposed
       continue
     }
     if (!group.length) assertPromptBudget(prompt)
-    const committedPrompt = promptText(bookTitle, instruction, group, null)
+    const committedPrompt = promptText(bookTitle, instruction, group, null, roster)
     assertPromptBudget(committedPrompt)
     requests.push({ prompt: committedPrompt, candidates: group, reviewItemIds: new Set() })
     group = [candidate]
   }
   if (group.length) {
-    const prompt = promptText(bookTitle, instruction, group, null)
+    const prompt = promptText(bookTitle, instruction, group, null, roster)
     assertPromptBudget(prompt)
     requests.push({ prompt, candidates: group, reviewItemIds: new Set() })
   }
@@ -205,6 +237,13 @@ export async function executeMemoryOrchestration(
   const updatedAt = options.updatedAt ?? new Date().toISOString()
   let memory = initialMemory ? structuredClone(initialMemory) : null
   let processedChapters = 0
+  /**
+   * 模型写了但被校验挡掉的条目数。
+   *
+   * 以前这个数字只算不报，读者只会看到「更新了 3 条」却不知道另外 20 条被丢了；
+   * 报出来才知道该不该换个模型、或者去补证据。
+   */
+  let rejectedItems = 0
 
   const applyRequests = async (requests: MemoryPromptRequest[]) => {
     for (const request of requests) {
@@ -216,6 +255,7 @@ export async function executeMemoryOrchestration(
         updatedAt,
       })
       memory = applied.memory
+      rejectedItems += applied.rejectedItems
       for (const itemId of request.reviewItemIds) {
         if (!applied.reviewedItemIds.includes(itemId)) markUnresolvedReviewUncertain(memory, itemId, updatedAt)
       }
@@ -239,7 +279,11 @@ export async function executeMemoryOrchestration(
     processedChapters += batch.length
     const uptoChapterId = batch.at(-1)?.id
     if (uptoChapterId) {
-      memory = applyAiMemoryExtraction(memory, emptyRaw(), [], { uptoChapterId, updatedAt }).memory
+      memory = applyAiMemoryExtraction(memory, emptyRaw(), [], {
+        uptoChapterId,
+        coveredChapterIds: batch.map((chapter) => chapter.id),
+        updatedAt,
+      }).memory
     }
   }
 
@@ -250,6 +294,7 @@ export async function executeMemoryOrchestration(
     memory,
     processedChapters,
     changedItems: changedItemCount(initialMemory, memory),
+    rejectedItems,
     remainingChapters,
   }
 }

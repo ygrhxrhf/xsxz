@@ -4436,6 +4436,9 @@ onMounted(async () => {
           : `本次处理 ${event.memoryUpdate.processedChapters} 章，新增或更新 ${event.memoryUpdate.changedItems} 条记忆。`
             + (event.memoryUpdate.remainingChapters > 0
               ? `剩余 ${event.memoryUpdate.remainingChapters} 章未处理。`
+              : '')
+            + (event.memoryUpdate.rejectedItems > 0
+              ? `另有 ${event.memoryUpdate.rejectedItems} 条因缺证据或字段不全被丢弃。`
               : ''))
       } else if (!event.ok) {
         message.error(event.message)

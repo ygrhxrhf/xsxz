@@ -6,6 +6,7 @@ const memoryUpdate: AiMemoryUpdateResult = {
   memory: { version: 1, characters: [], relations: [], foreshadows: [], events: [], updatedAt: '2026-01-01T00:00:00.000Z' },
   processedChapters: 3,
   changedItems: 2,
+  rejectedItems: 0,
   remainingChapters: 4,
 }
 
@@ -41,6 +42,19 @@ describe('memory update save finalization', () => {
     await emit(0)
     expect(texts[0]).toContain('剩余 4 章未处理。')
     expect(texts[1]).toBe('本次处理 3 章，新增或更新 2 条记忆。')
+  })
+
+  it('被校验丢弃的条目数会写进结果文案', async () => {
+    const texts: Array<string | undefined> = []
+    await finalizeMemoryUpdate(
+      'job-rejected', { ...memoryUpdate, rejectedItems: 7 }, undefined, new AbortController().signal, {
+        save: vi.fn(async () => {}),
+        retrySave: vi.fn(),
+        registerRetry: vi.fn(),
+        emitStage: vi.fn(),
+        emitDone: (event) => texts.push(event.ok ? event.text : undefined),
+      })
+    expect(texts[0]).toContain('另有 7 条因缺证据或字段不全被丢弃。')
   })
 
   it('returns the complete result and a process-memory retry closure after an ordinary save failure', async () => {

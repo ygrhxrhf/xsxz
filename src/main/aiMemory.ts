@@ -18,6 +18,8 @@ interface ApplyMemoryExtractionOptions {
   uptoChapterId?: string
   updatedAt?: string
   reviewItemIds?: ReadonlySet<string>
+  /** 这一轮真正送模型的章节：写进记忆的覆盖名单，下次增量更新才知道哪几章还没补。 */
+  coveredChapterIds?: readonly string[]
 }
 
 interface ApplyMemoryExtractionResult {
@@ -135,6 +137,24 @@ function mergeSources(current: AiCitation[], incoming: AiCitation[]): AiCitation
   return [...map.values()]
 }
 
+/**
+ * 摘要兜底：缺 summary 时用条目自身最有信息量的字段顶上。
+ *
+ * 这些文本本来就要在界面上单独显示（身份、关系词、伏笔描述），拿它当摘要不会造出新事实，
+ * 却能让「模型写了关系忘了写摘要」的条目活下来。
+ */
+function fallbackSummary(collection: MemoryCollection, raw: Record<string, unknown>): string {
+  const join = (...parts: Array<string | null>): string => parts.filter(Boolean).join(' · ')
+  if (collection === 'characters') {
+    return join(stringValue(raw.role), stringValue(raw.status)) || stringValue(raw.name) || ''
+  }
+  if (collection === 'relations') {
+    return join(stringValue(raw.from), stringValue(raw.to), stringValue(raw.relation)) || ''
+  }
+  if (collection === 'foreshadows') return stringValue(raw.desc) || ''
+  return join(stringValue(raw.title), stringValue(raw.result)) || ''
+}
+
 function parseItem(
   collection: MemoryCollection,
   raw: unknown,
@@ -143,9 +163,12 @@ function parseItem(
 ): (AiMemoryCharacter | AiMemoryRelation | AiMemoryForeshadow | AiMemoryEvent) | null {
   if (!isRecord(raw)) return null
   const key = itemKey(collection, raw)
-  const summary = stringValue(raw.summary)
   const sources = sourcesFromIds(raw.citationIds, candidates)
-  if (!key || !summary || !sources) return null
+  // 证据是硬门槛：没有可回溯的引用，这条记忆在界面上点了跳不回原文，留着只会误导。
+  // 摘要不是硬门槛——模型经常只写关系词不写摘要，那是「写得少」，不是「写错了」，
+  // 以前这里直接丢条，于是读者看到的关系数远少于模型真正抽出来的。
+  if (!key || !sources) return null
+  const summary = stringValue(raw.summary) ?? fallbackSummary(collection, raw)
   const base: AiMemoryBase = {
     id: stableAiMemoryId(collectionKind(collection), key, sources[0]!.id),
     summary,
@@ -155,17 +178,17 @@ function parseItem(
   }
   if (collection === 'characters') {
     const name = stringValue(raw.name)
-    const aliases = stringArray(raw.aliases)
-    const role = stringValue(raw.role)
-    const status = stringValue(raw.status)
-    return name && aliases && role && status ? { ...base, name, aliases, role, status } : null
+    const aliases = stringArray(raw.aliases) ?? []
+    const role = stringValue(raw.role) ?? ''
+    const status = stringValue(raw.status) ?? ''
+    return name ? { ...base, name, aliases, role, status } : null
   }
   if (collection === 'relations') {
     const from = stringValue(raw.from)
     const to = stringValue(raw.to)
     const relation = stringValue(raw.relation)
-    const status = stringValue(raw.status)
-    return from && to && relation && status ? { ...base, from, to, relation, status } : null
+    const status = stringValue(raw.status) ?? ''
+    return from && to && relation ? { ...base, from, to, relation, status } : null
   }
   if (collection === 'foreshadows') {
     const desc = stringValue(raw.desc)
@@ -290,6 +313,12 @@ export function applyAiMemoryExtraction(
     throw new Error('模型返回的记忆来源均无效，原有记忆未改变')
   }
   if (options.uptoChapterId) memory.uptoChapterId = options.uptoChapterId
-  if (changed.size > 0 || options.uptoChapterId) memory.updatedAt = updatedAt
+  const covered = options.coveredChapterIds?.filter((id) => typeof id === 'string' && id)
+  if (covered?.length) {
+    const union = new Set(memory.coveredChapterIds ?? [])
+    for (const chapterId of covered) union.add(chapterId)
+    memory.coveredChapterIds = [...union]
+  }
+  if (changed.size > 0 || options.uptoChapterId || covered?.length) memory.updatedAt = updatedAt
   return { memory, changedItems: changed.size, acceptedItems, rejectedItems, reviewedItemIds }
 }

@@ -1746,6 +1746,8 @@ function isAiMemoryBase(value: unknown): value is AiMemoryBase & Record<string, 
 export function isAiMemoryFile(value: unknown): value is AiMemoryFile {
   if (!isRecord(value) || value.version !== 1 || typeof value.updatedAt !== 'string') return false
   if (value.uptoChapterId !== undefined && typeof value.uptoChapterId !== 'string') return false
+  if (value.coveredChapterIds !== undefined &&
+    (!Array.isArray(value.coveredChapterIds) || !value.coveredChapterIds.every((id) => typeof id === 'string'))) return false
   if (!Array.isArray(value.characters) || !value.characters.every((item) =>
     isAiMemoryBase(item) && typeof item.name === 'string' && Array.isArray(item.aliases) &&
     (item.userEditedAliases === undefined || typeof item.userEditedAliases === 'boolean') &&

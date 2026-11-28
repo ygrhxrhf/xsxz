@@ -1293,6 +1293,13 @@ export interface AiMemoryEvent extends AiMemoryBase {
 export interface AiMemoryFile {
   version: 1
   uptoChapterId?: string
+  /**
+   * 已经送去分析过的章节 id。
+   *
+   * uptoChapterId 只是水位：跳读、少读一章、中途失败都会让水位之前的章里有空洞，
+   * 而水位只会往后走，空洞永远补不回来。记一份覆盖名单才知道「哪些章真的看过」。
+   */
+  coveredChapterIds?: string[]
   characters: AiMemoryCharacter[]
   relations: AiMemoryRelation[]
   foreshadows: AiMemoryForeshadow[]
@@ -1305,6 +1312,8 @@ export interface AiMemoryUpdateResult {
   /** 本次实际送模型的章节数。 */
   processedChapters: number
   changedItems: number
+  /** 模型返回但被校验丢弃的条目数（缺证据、字段不全）。0 表示这一轮没丢东西。 */
+  rejectedItems: number
   /** 受 followMaxChaptersPerRun 截断后仍未处理的已读章节数；重建恒为 0。 */
   remainingChapters: number
 }

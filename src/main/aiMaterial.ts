@@ -86,6 +86,10 @@ export function seedMemoryBeforeChapter(
   return {
     ...memory,
     ...(priorReady ? { uptoChapterId: priorReady.id } : { uptoChapterId: undefined }),
+    // 覆盖名单也要跟着裁：重新分析的章节必须回到「没覆盖」，否则增量更新会跳过它。
+    ...(memory.coveredChapterIds
+      ? { coveredChapterIds: memory.coveredChapterIds.filter((chapterId) => earlier.has(chapterId)) }
+      : {}),
     characters: keep(memory.characters),
     relations: keep(memory.relations),
     foreshadows: keep(memory.foreshadows),
