@@ -56,3 +56,10 @@
 - [x] `electron.vite.config.ts` 三个 target 都开 `minify: 'esbuild'` + `keepNames`
       - 验：`npx electron-vite build` → 首包 2899 kB → **1523 kB**，Reader 1646 kB → 755 kB，主进程 1020 kB → 798 kB
       - 验：临时 Electron 冒烟脚本（真实 Chromium 加载 `out/renderer/index.html`，逐个点开四个页签）→ 四页都能挂载，无 `Failed to resolve component`、无渲染进程崩溃
+
+## 第四轮（naive-ui 整包注册）
+
+- [x] `src/renderer/main.ts` 去掉 `app.use(naive)`；`Reader.vue` 补上唯一缺失的 `NColorPicker`
+      - 验：按 SFC 的 `<n-*` 标签算应有组件名、与 import 求差集的脚本 → `would change 0 files`
+      - 验：`npx electron-vite build` → 首包 **278 kB**（第三轮 1523 kB / 原始 5077 kB），Reader 802 kB 按需加载
+      - 验：临时 Electron 冒烟（真实 Chromium 加载打包产物、四页签逐个点开）→ 四页挂载，`problems: []`
