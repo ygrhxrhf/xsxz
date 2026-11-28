@@ -1140,11 +1140,13 @@ function registerIpc(): void {
 
   // Crafty 联动（src/main/craftIpc.ts）：把一本书的读书笔记推成 Crafty 文档。
   // 三个频道的形状与 docs/ipc-contract.md 的「Crafty 联动」一节逐字一致。
+  // 改了地址或令牌要断开只读 MCP 会话：它用的是同一份凭据，不重连就还指着旧站点。
   registerCraftIpc((channel, listener) => ipcMain.handle(channel, listener), {
     store: createCraftStore(),
     bookDirOf: bookDir,
     loadMaterials: loadCraftMaterials,
     fetchJson: createCraftFetch(),
+    onConfigured: disconnectCraft,
   })
 
   /** 手工标注一个地名坐标：不消耗腾讯地图配额，坐标由本人给定。 */
@@ -1545,13 +1547,9 @@ function registerIpc(): void {
     if (patch.proxy || typeof patch.proxyPassword === 'string') {
       await applySavedProxy()
     }
-    // Craft MCP 端点变更：断开旧会话，下次访问用新 URL 重建（否则老连接还指向旧端点）。
-    if (typeof patch.craftMcpUrl === 'string') {
-      await disconnectCraft()
-    }
     return next
   })
-  // Craft MCP 客户端：连接测试 / 工具列表 / 断开。设置页保存 craftMcpUrl 后先 test 再 list。
+  // Crafty 只读 MCP 客户端：连接测试 / 工具列表 / 断开。凭据跟随「推送到 Crafty」那一份。
   ipcMain.handle('mcp.testConnection', async () => testCraftConnection())
   ipcMain.handle('mcp.listTools', async () => listCraftTools())
   ipcMain.handle('mcp.disconnect', async () => { await disconnectCraft(); return { ok: true } })
@@ -2281,7 +2279,7 @@ function registerIpc(): void {
       }, async (jobId, signal) => {
         let partial = ''
         const citations: AiCitation[] = []
-        // 外部只读工具：Craft（MCP）与 ima（OpenAPI）。未配置时各自为空数组，不影响内置工具。
+        // 外部只读工具：Crafty（MCP）与 ima（OpenAPI）。未配置时各自为空数组，不影响内置工具。
         const [craftToolsForTurn, imaToolsForTurn] = await Promise.all([
           buildAgentToolsForTurn({
             onSources: (sources) => sendAiExternalSources(jobId, sources),

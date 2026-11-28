@@ -1013,10 +1013,6 @@ export interface Settings {
   coverGenKeyConfigured?: boolean
   /** 有密文但本机解不开；界面据此提示「重新填写」。 */
   coverGenKeyUnreadable?: boolean
-  /** Craft MCP 端点是否已配置（渲染层只拿布尔值，不回传含 linkid 的 URL）。 */
-  craftMcpUrlConfigured?: boolean
-  /** 有密文但本机解不开；界面据此提示「重新填写」。 */
-  craftMcpUrlUnreadable?: boolean
   /** ima OpenAPI 凭据是否已配置；渲染层只拿布尔值，不回传明文。 */
   imaConfigured?: boolean
   /** 有密文但本机解不开。 */
@@ -1062,8 +1058,6 @@ export interface SettingsUpdate {
   atlasVision?: Partial<AtlasVisionPrefs>
   /** 图片服务独立的 Key；空字符串清除（清除后回退 AI 的 Key）。 */
   coverGenApiKey?: string
-  /** Craft MCP 端点 URL（含 linkid，是凭据）；空字符串清除。 */
-  craftMcpUrl?: string
   /** ima OpenAPI 的 Client ID；空字符串清除。 */
   imaClientId?: string
   /** ima OpenAPI 的 API Key；空字符串清除。 */

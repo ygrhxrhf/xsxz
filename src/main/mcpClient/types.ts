@@ -55,24 +55,31 @@ export class McpClientError extends Error {
   }
 }
 
-/** 探针实测：唯一只读工具名（readOnlyHint=true），其余 3 个均为 destructive。 */
-export const CRAFT_READ_TOOL_NAME = 'craft_read'
+/**
+ * Crafty `POST /api/mcp` 暴露的三枚工具，全部只读（`src/app/api/mcp/route.ts` 的 TOOLS）。
+ * 写笔记走 `/api/v1/import/markdown`，不在这条链上，所以这里没有破坏性工具可放行。
+ */
+export const CRAFTY_READ_TOOLS: ReadonlySet<string> = new Set([
+  'documents_list',
+  'documents_search',
+  'document_read',
+])
 
 /**
- * 链接型授权（探针实测裸连成功，免 OAuth）：serverUrl 即整条 URL，含私有 linkid。
- * 校验只做 protocol + host 白名单（任务约束），不校验路径形状 —— linkid 是凭据，不写进任何错误信息。
- * 额外拒绝：带 userinfo 的 URL（凭据可能藏在 userinfo，且会进日志泄露面）、根路径（没有实际 MCP 端点）。
+ * Crafty 的 MCP 地址：`<站点>/api/mcp`，与推送笔记共用同一个站点与同一枚令牌。
+ *
+ * 协议放 http：本机自建的 Crafty 常是 `http://localhost:3000`，强求 https 等于让本地用户没法用。
+ * 拒绝带 userinfo 的 URL（凭据会藏进 URL 并进日志），路径必须落在 `/api/mcp`。
  */
-export function isCraftMcpUrl(value: unknown): boolean {
+export function isCraftyMcpUrl(value: unknown): boolean {
   if (typeof value !== 'string' || !value.trim()) return false
   try {
     const url = new URL(value.trim())
     return (
-      url.protocol === 'https:' &&
-      url.host === 'mcp.craft.do' &&
+      (url.protocol === 'https:' || url.protocol === 'http:') &&
       !url.username &&
       !url.password &&
-      url.pathname.length > 1
+      /\/api\/mcp$/.test(url.pathname)
     )
   } catch {
     return false

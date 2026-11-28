@@ -101,17 +101,23 @@ async function decryptToken(tokenEnc: string | undefined): Promise<{ token: stri
   }
 }
 
-/** 规范化站点地址：去尾斜杠；允许直接粘对端的完整导入地址。 */
+/** 规范化站点地址：去尾斜杠；允许直接粘对端的完整导入地址或 MCP 地址，两个后缀都剥成站点根。 */
 export function normalizeCraftEndpoint(input: string): string {
   const trimmed = input.trim().replace(/\/+$/, '')
   if (!trimmed) return ''
   if (!/^https?:\/\//i.test(trimmed)) return ''
-  return trimmed
+  return trimmed.replace(/\/(?:api\/v1\/import\/markdown|api\/mcp)$/i, '').replace(/\/+$/, '')
 }
 
 export function craftImportUrl(endpoint: string): string {
   const base = normalizeCraftEndpoint(endpoint)
   return /\/api\/v1\/import\/markdown$/i.test(base) ? base : `${base}/api/v1/import/markdown`
+}
+
+/** 同一站点的只读 MCP 面：读笔记与写笔记共用地址与令牌，无需第二套配置。 */
+export function craftMcpUrl(endpoint: string): string {
+  const base = normalizeCraftEndpoint(endpoint)
+  return base ? `${base}/api/mcp` : ''
 }
 
 /** 站点身份：根地址与完整导入地址是同一个站点，比较映射时必须用同一个规范形。 */
