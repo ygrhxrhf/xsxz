@@ -101,3 +101,11 @@
       - 验：真机 shell 2.60s → **2.11s**
 - [x] 全量验证
       - 验：`npm run typecheck` → exit 0；`npx vitest run` → 232 文件 / 2429 用例全绿
+
+## 第八轮（jsdom 懒加载）
+
+- [x] jsdom 从五个模块的顶部 import 改成首次使用时同步加载（`src/main/jsdomLazy.ts` + extract / download / mirror / paywallUnlock / browseReading）
+      - 验：`npx tsc --noEmit -p tsconfig.node.json` → exit 0
+      - 验：`npx vitest run` → 232 文件 / 2429 用例全绿
+      - 验：真机 `spawn → 模块开始执行` 2721ms → **1845ms**；`spawn → 界面可点` 2111ms → **1673ms**
+- [ ] 待办：`@ghostery/adblocker`（冷载 1725ms）、`@modelcontextprotocol/sdk`（3120ms）、`@mariozechner/pi-agent-core`（1039ms）同样懒加载

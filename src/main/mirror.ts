@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { JSDOM } from 'jsdom'
+import { JSDOM } from './jsdomLazy'
 import type { FailCode, MirrorBookResult, MirrorPlanItem, MirrorProgress, MirrorStateView } from '../shared/types'
 import { canonicalizeUrl } from '../shared/urlHash'
 

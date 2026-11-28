@@ -11,7 +11,8 @@
  * 服务端根本不下发的内容不在这里找回：不冒充会员凭证、不伪造支付、
  * 不猜接口签名。这条路走不通时仍按原来的付费墙暂停等人处理。
  */
-import { JSDOM } from 'jsdom'
+import { JSDOM } from './jsdomLazy'
+import type { JSDOM as JSDOMType } from 'jsdom'
 import type { SiteRule, UnlockMethod } from '../shared/types'
 import { bodyText, cjkLength, cleanBodyText, effectiveLength, linkDensity, looksFontObfuscated, visibleText } from './bodyText'
 
@@ -501,7 +502,7 @@ function normalizeUrl(url: string): string {
   }
 }
 
-function parseDom(html: string, pageUrl: string): JSDOM | null {
+function parseDom(html: string, pageUrl: string): JSDOMType | null {
   try {
     return new JSDOM(html, { url: pageUrl })
   } catch {
