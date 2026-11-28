@@ -12,7 +12,7 @@
  * 滚轮/拖动缩放平移、全屏（Esc 只退全屏，不连带关外层抽屉）。
  * 详情块里的出处把引用交给外层（Reader 复用 jumpToMemorySource）。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { AiCitation, AiMemoryFile } from '@shared/types'
 import {
   buildMemoryGraph,
@@ -195,8 +195,8 @@ let dragging: { x: number; y: number; startX: number; startY: number } | null = 
 function onPointerDown(event: PointerEvent): void {
   if (event.button !== 0) return
   const target = event.target as Element | null
-  // 点在节点上就是「换中心」，不该同时把画布拖走。
-  if (target?.closest('[data-node-id]')) return
+  // 点在节点或简介卡上都不该把画布拖走。
+  if (target?.closest('[data-node-id]') || target?.closest('.memory-graph-detail')) return
   dragging = { x: event.clientX, y: event.clientY, startX: view.value.x, startY: view.value.y }
   ;(event.currentTarget as Element).setPointerCapture?.(event.pointerId)
 }
@@ -244,16 +244,13 @@ const selectedRelations = computed(() => {
 })
 
 /**
- * 点节点：既是「换中心」也是「看详情」。再点同一个人收起详情，但中心不动——
- * 读者只是想把图清干净，不希望画面又跳回主角。
+ * 点节点 = 弹出这个人的简介卡；再点同一个（或卡片右上角）收起。
+ *
+ * 刻意不在点击时换中心：读者的意图是「看看他是谁」，不是「整张图重排」。
+ * 想以他为中心，卡片里有明确的按钮，动作和结果一一对应。
  */
 function select(id: string): void {
-  if (selectedId.value === id) {
-    selectedId.value = null
-    return
-  }
-  selectedId.value = id
-  focusOn(id)
+  selectedId.value = selectedId.value === id ? null : id
 }
 
 function jump(citation: AiCitation | undefined): void {
@@ -309,6 +306,53 @@ function displayName(node: MemoryLayoutNode): string {
   const limit = nameLimit.value
   return node.name.length > limit ? `${node.name.slice(0, limit)}…` : node.name
 }
+
+/* ------------------------------------------------------------------ 简介卡片 */
+
+/**
+ * 卡片贴着节点浮出，而不是排在画布下面。
+ *
+ * 图是「看关系」的，卡片是「看这个人」的：两者必须同时可见，读者才能一边看他的简介
+ * 一边顺着线往回看。排到画布下方会把它挤出视野，抽屉里尤其明显。
+ *
+ * 位置用节点元素的真实矩形算，所以缩放、平移、全屏、拖动侧栏宽度都不需要单独处理——
+ * 只要在布局变化后重新量一次。
+ */
+const nodeRefs = new Map<string, SVGGElement>()
+const detailStyle = ref<Record<string, string>>({})
+
+function bindNode(id: string, el: SVGGElement | null): void {
+  if (el) nodeRefs.set(id, el)
+  else nodeRefs.delete(id)
+}
+
+function placeDetail(): void {
+  const stage = stageRef.value
+  const id = selectedId.value
+  const el = id ? nodeRefs.get(id) : null
+  if (!stage || !el) {
+    detailStyle.value = {}
+    return
+  }
+  const stageRect = stage.getBoundingClientRect()
+  const rect = el.getBoundingClientRect()
+  if (!stageRect.width || !rect.width) {
+    // jsdom / 尚未布局：保留可读的默认位置（顶部居中），不抛错也不藏卡片。
+    detailStyle.value = { left: '8px', top: '8px' }
+    return
+  }
+  const width = Math.min(260, Math.max(180, stageRect.width - 16))
+  const centerX = rect.left + rect.width / 2 - stageRect.left
+  const left = Math.max(8, Math.min(stageRect.width - width - 8, centerX - width / 2))
+  const nodeTop = rect.top - stageRect.top
+  // 节点上方放不下就翻到下方；翻下去也放不下时贴住画布底边。
+  const above = nodeTop > stageRect.height * 0.45
+  detailStyle.value = above
+    ? { left: `${Math.round(left)}px`, top: `${Math.round(nodeTop - 10)}px`, width: `${width}px`, transform: 'translateY(-100%)' }
+    : { left: `${Math.round(left)}px`, top: `${Math.round(rect.bottom - stageRect.top + 10)}px`, width: `${width}px` }
+}
+
+watch([selectedId, layout, view, fullscreen], () => { void nextTick(placeDetail) }, { flush: 'post' })
 
 /* ------------------------------------------------------------------ 边 */
 
@@ -457,6 +501,7 @@ function relationSpan(edge: MemoryLayoutEdge): string {
             <g
               v-for="node in layout.nodes"
               :key="node.id"
+              :ref="(el: any) => bindNode(node.id, (el as SVGGElement | null) ?? null)"
               class="memory-graph-node"
               :class="{
                 'is-dim': !nodeLit(node.id),
@@ -501,52 +546,68 @@ function relationSpan(edge: MemoryLayoutEdge): string {
             </g>
           </g>
         </svg>
+
+        <div
+          v-if="selectedNode"
+          class="memory-graph-detail"
+          :style="detailStyle"
+          role="dialog"
+          :aria-label="`人物简介：${selectedNode.name}`"
+        >
+          <header class="memory-graph-detail-head">
+            <strong>{{ selectedNode.name }}</strong>
+            <span v-if="!selectedNode.known" class="subtle">记忆里还没有这个人</span>
+            <span v-if="selectedNode.accuracy !== 'normal'" class="memory-graph-detail-tag">
+              {{ selectedNode.accuracy === 'review' ? '待复核' : '存疑' }}
+            </span>
+            <button
+              class="memory-graph-detail-close"
+              type="button"
+              title="收起"
+              aria-label="收起人物简介"
+              @click="selectedId = null"
+            >×</button>
+          </header>
+          <p v-if="selectedNode.aliases.length" class="subtle">别名：{{ selectedNode.aliases.join('、') }}</p>
+          <p v-if="selectedNode.role" class="subtle">身份：{{ selectedNode.role }}</p>
+          <p v-if="selectedNode.status" class="subtle">状态：{{ selectedNode.status }} · 关联 {{ selectedNode.degree }} 条关系</p>
+          <p v-else class="subtle">关联 {{ selectedNode.degree }} 条关系</p>
+          <p v-if="selectedNode.summary" class="memory-graph-summary">{{ selectedNode.summary }}</p>
+          <ul class="memory-graph-relations">
+            <li v-for="edge in selectedRelations" :key="edge.id">
+              <span>{{ edge.from }} — {{ edge.to }}：{{ edge.relation }}</span>
+              <span class="memory-graph-edge-span">{{ relationSpan(edge) }}</span>
+              <span v-if="edge.accuracy !== 'normal'" class="memory-graph-detail-tag">
+                {{ edge.accuracy === 'review' ? '待复核' : '存疑' }}
+              </span>
+              <button
+                v-if="edge.firstSource"
+                class="memory-graph-source"
+                type="button"
+                @click="jump(edge.firstSource)"
+              >最早出处 · {{ edge.firstSource.chapterTitle }}</button>
+              <button
+                v-if="edge.lastSource && edge.lastSource.id !== edge.firstSource?.id"
+                class="memory-graph-source"
+                type="button"
+                @click="jump(edge.lastSource)"
+              >最近一次 · {{ edge.lastSource.chapterTitle }}</button>
+              <button
+                v-if="otherSide(edge) !== center"
+                class="memory-graph-source memory-graph-center-jump"
+                type="button"
+                @click="focusOn(otherSide(edge))"
+              >以 {{ otherSide(edge) }} 为中心</button>
+            </li>
+          </ul>
+          <footer v-if="selectedNode.id !== center" class="memory-graph-detail-actions">
+            <button class="memory-graph-tool" type="button" @click="focusOn(selectedNode.id)">以他为中心</button>
+          </footer>
+        </div>
       </div>
 
       <p v-if="!layout.nodes.length" class="memory-graph-empty">{{ emptyText }}</p>
 
-      <div v-if="selectedNode" class="memory-graph-detail">
-        <div class="memory-graph-detail-head">
-          <strong>{{ selectedNode.name }}</strong>
-          <span v-if="!selectedNode.known" class="subtle">记忆里还没有这张人物卡</span>
-          <span v-if="selectedNode.accuracy !== 'normal'" class="memory-graph-detail-tag">
-            {{ selectedNode.accuracy === 'review' ? '待复核' : '存疑' }}
-          </span>
-        </div>
-        <p v-if="selectedNode.aliases.length" class="subtle">别名：{{ selectedNode.aliases.join('、') }}</p>
-        <p v-if="selectedNode.role" class="subtle">身份：{{ selectedNode.role }}</p>
-        <p v-if="selectedNode.status" class="subtle">状态：{{ selectedNode.status }} · 关联 {{ selectedNode.degree }} 条关系</p>
-        <p v-else class="subtle">关联 {{ selectedNode.degree }} 条关系</p>
-        <p v-if="selectedNode.summary">{{ selectedNode.summary }}</p>
-        <ul class="memory-graph-relations">
-          <li v-for="edge in selectedRelations" :key="edge.id">
-            <span>{{ edge.from }} — {{ edge.to }}：{{ edge.relation }}</span>
-            <span class="memory-graph-edge-span">{{ relationSpan(edge) }}</span>
-            <span v-if="edge.accuracy !== 'normal'" class="memory-graph-detail-tag">
-              {{ edge.accuracy === 'review' ? '待复核' : '存疑' }}
-            </span>
-            <span v-if="edge.summary" class="memory-graph-edge-summary">{{ edge.summary }}</span>
-            <button
-              v-if="edge.firstSource"
-              class="memory-graph-source"
-              type="button"
-              @click="jump(edge.firstSource)"
-            >最早出处 · {{ edge.firstSource.chapterTitle }}</button>
-            <button
-              v-if="edge.lastSource && edge.lastSource.id !== edge.firstSource?.id"
-              class="memory-graph-source"
-              type="button"
-              @click="jump(edge.lastSource)"
-            >最近一次 · {{ edge.lastSource.chapterTitle }}</button>
-            <button
-              v-if="otherSide(edge) !== center"
-              class="memory-graph-source memory-graph-center-jump"
-              type="button"
-              @click="focusOn(otherSide(edge))"
-            >以 {{ otherSide(edge) }} 为中心</button>
-          </li>
-        </ul>
-      </div>
     </section>
   </Teleport>
 </template>
@@ -625,10 +686,11 @@ function relationSpan(edge: MemoryLayoutEdge): string {
 }
 
 .memory-graph-stage {
-  /* 抽屉里固定高宽比，全屏里撑满剩余空间。 */
+  /* 抽屉里固定高宽比，全屏里撑满剩余空间；宽高比与 min-height 保持不变，卡片浮在上面。 */
+  position: relative;
   aspect-ratio: 340 / 260;
   min-height: 200px;
-  overflow: hidden;
+  overflow: visible;
   touch-action: none;
 }
 
@@ -769,18 +831,23 @@ function relationSpan(edge: MemoryLayoutEdge): string {
   fill: var(--r-focus, #5f7f14);
 }
 
+/* 简介卡：贴着节点浮出，所以绝对定位、随布局重新量位置（见 placeDetail）。 */
 .memory-graph-detail {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  max-height: 46%;
+  overflow: auto;
   padding: 10px 12px;
-  margin-top: 8px;
   border: 1px solid rgba(124, 92, 255, 0.25);
   border-left: 3px solid #7c5cff;
   border-radius: 10px;
-  background: linear-gradient(135deg, rgba(124, 92, 255, 0.1), rgba(14, 165, 233, 0.05));
+  background: var(--r-surface, #f3f3ee);
+  box-shadow: 0 6px 18px rgba(20, 24, 18, 0.14);
 }
 
 .is-fullscreen .memory-graph-detail {
-  max-height: 32vh;
-  overflow: auto;
+  max-height: 34vh;
 }
 
 .memory-graph-detail-head {
@@ -788,6 +855,30 @@ function relationSpan(edge: MemoryLayoutEdge): string {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
+}
+
+.memory-graph-detail-close {
+  margin-left: auto;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--r-muted, #828a7c);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.memory-graph-detail-close:hover {
+  color: var(--r-fg, #2b2f28);
+}
+
+.memory-graph-summary {
+  color: var(--r-fg, #2b2f28);
+}
+
+.memory-graph-detail-actions {
+  margin-top: 6px;
 }
 
 .memory-graph-detail-tag {

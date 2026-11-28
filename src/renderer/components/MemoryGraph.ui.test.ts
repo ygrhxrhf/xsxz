@@ -134,6 +134,39 @@ describe('MemoryGraph（人物关系图）', () => {
     app.unmount()
   })
 
+  it('点节点只弹简介卡，不偷偷换中心；换中心要按卡片里的按钮', async () => {
+    const { app } = await mountGraph(memory())
+    // 默认中心是度数最高的人；甲、乙 都是 2 度，按名字码点排 乙 在前。
+    expect(node('乙')?.getAttribute('data-distance')).toBe('0')
+
+    click(node('甲'))
+    await nextTick()
+    expect(document.querySelector('.memory-graph-detail')).not.toBeNull()
+    // 看简介不该把整张图重排：乙 仍是中心。
+    expect(node('乙')?.getAttribute('data-distance')).toBe('0')
+    expect(node('甲')?.getAttribute('data-distance')).toBe('1')
+
+    click(buttonByText('以他为中心'))
+    await nextTick()
+    expect(node('甲')?.getAttribute('data-distance')).toBe('0')
+    expect(node('乙')?.getAttribute('data-distance')).toBe('1')
+    // 卡片还在，读者能接着看这个人的关系。
+    expect(document.querySelector('.memory-graph-detail')?.textContent).toContain('甲')
+    app.unmount()
+  })
+
+  it('简介卡可以关掉，卡片上有简介正文', async () => {
+    const { app } = await mountGraph(memory())
+    click(node('甲'))
+    await nextTick()
+    const card = document.querySelector('.memory-graph-detail')
+    expect(card?.textContent).toContain('主角说明')
+    click(card?.querySelector('.memory-graph-detail-close'))
+    await nextTick()
+    expect(document.querySelector('.memory-graph-detail')).toBeNull()
+    app.unmount()
+  })
+
   it('没有关系时显示固定提示文案', async () => {
     for (const empty of [null, { ...memory(), relations: [] }]) {
       const { app } = await mountGraph(empty as AiMemoryFile | null)
