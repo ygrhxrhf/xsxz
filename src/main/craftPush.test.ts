@@ -23,6 +23,7 @@ vi.mock('electron', () => ({
 import {
   CraftError,
   craftImportUrl,
+  craftMcpUrl,
   createCraftStore,
   normalizeCraftEndpoint,
   pushCraftNote,
@@ -60,6 +61,14 @@ describe('地址规范化', () => {
     expect(craftImportUrl('https://craft.example.com/api/v1/import/markdown')).toBe(
       'https://craft.example.com/api/v1/import/markdown',
     )
+  })
+
+  it('粘 MCP 地址也归到同一个站点，于是读与写的站点身份不可能分叉', () => {
+    expect(normalizeCraftEndpoint('http://localhost:3000/api/mcp')).toBe('http://localhost:3000')
+    expect(craftImportUrl('http://localhost:3000/api/mcp')).toBe('http://localhost:3000/api/v1/import/markdown')
+    expect(craftMcpUrl('http://localhost:3000')).toBe('http://localhost:3000/api/mcp')
+    expect(craftMcpUrl('https://craft.example.com/api/v1/import/markdown')).toBe('https://craft.example.com/api/mcp')
+    expect(craftMcpUrl('')).toBe('')
   })
 })
 

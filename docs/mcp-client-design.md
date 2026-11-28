@@ -1,7 +1,8 @@
 # MCP 客户端层设计：Notion 与 Craft 作为只读知识源
 
-> **实现状态（2026-11-27 更新）**：Craft 已接入并验证；Notion 未实现（本轮范围内只做 Craft）。
-> 实际落地与本文早期的 Notion 设想有出入，以 §9「已落地的 Craft 接入」为准。
+> **实现状态（2026-11-29 更新）**：只读检索已从官方 `mcp.craft.do` 改指向**本地 Crafty** 的 `/api/mcp`，
+> 与推送笔记共用同一份地址与令牌（见 §9.4）。§9.1 的探针记录保留为当时的实测结论，不再是当前接入路径。
+> Notion 未实现。
 
 > 本文只给文件清单与接口签名，不含实现代码，也不改 `src/` 下任何现有文件。
 > 结论先行：新建 `src/main/mcpClient/` 通用客户端层；Notion 与 Craft 各自只贡献一份 provider 配置；
@@ -600,3 +601,26 @@ export interface AgentRunResult {
 - 不勾任何工具时模型无法调用 MCP；内置 5 工具与 12 次上限行为不变。
 - 打开旧对话记录正常渲染；新记录重开后 `externalSources` 仍在。
 - 渲染进程 IPC payload、`settings.json`、审计日志、终端输出里都搜不到 token 或授权码。
+
+### 9.4 改指向本地 Crafty（2026-11-29）
+
+原接入是官方 Craft 的分享端点，与「推送笔记到 Crafty」是**两个不同的产品**：写入已经指向自建的
+`ygrhxrhf/craft`，读取却还在 `mcp.craft.do`，一门两户。Crafty 自带 `POST /api/mcp`
+（无状态 JSON-RPC，工具 `documents_list` / `documents_search` / `document_read`，鉴权走同一枚自证令牌），
+所以改成一条链路：
+
+| 改动 | 位置 |
+|---|---|
+| 端点由 Crafty 连接推导：`craftMcpUrl(endpoint)` = `<站点>/api/mcp` | `src/main/craftPush.ts` |
+| 站点规范化剥掉 `/api/mcp` 与 `/api/v1/import/markdown` 后缀，三种写法同一站点身份 | `src/main/craftPush.ts` |
+| 白名单换成 Crafty 的三枚只读工具；`isCraftyMcpUrl` 认 http/https 的 `/api/mcp`、拒 userinfo | `src/main/mcpClient/types.ts` |
+| 会话带 `Authorization: Bearer`；不索要 SSE 流（SDK 建连后会开 GET，Crafty 的 GET 是说明页，直接按 405 回掉） | `src/main/mcpClient/craftSession.ts` |
+| 目标来自 `craft-push.json` 的地址 + 令牌（同一次读取）；改配置即断开旧会话 | `src/main/mcpClient/index.ts`、`main/index.ts` |
+| 引用从 Crafty 的 JSON 结果按 id/标题/片段抽，非 JSON 才回退行启发式 | `src/main/mcpClient/agentTools.ts` |
+| 删掉 `craftMcpUrl` 这一格（settings / shared types / agentBridge 禁止键 / Reader 面板改为跟随 Crafty 连接） | 各处 |
+
+实测证据（本机 `next dev` + 真令牌）：
+
+- `initialize` → `tools/list` → `tools/call` 三跳在一个 write 档令牌上全部走通，工具名与 Crafty 的 TOOLS 一致；
+- 坏令牌回 `401`，SDK 抛错文本里不含令牌；
+- `POST /api/mcp` 不校验档位，所以推送用的写入令牌能直接读——这就是「一套凭据」的依据。

@@ -1233,6 +1233,28 @@ const SPECS: readonly CapabilitySpec[] = [
     description: '把一本书的全书概览、人物与伏笔、章节笔记、划线批注推成 Crafty 里的一篇文档；不含书库正文。第二次推同一本更新上次那篇（记在书的 ai/craft-link.json）。',
     coreToolset: false,
   },
+  {
+    channel: 'craft.listDocs',
+    title: '列出 Crafty 文档',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['key'],
+    params: obj({}),
+    result: '{ ok: true, docs: CraftDocSummary[] } 或 { ok: false, message }',
+    description: '列出 Crafty 里最近改过的文档（id / 标题 / 更新时间），给「拉到书库」挑一篇。走只读 MCP 的 documents_list，不额外开 HTTP 出口。',
+    coreToolset: false,
+  },
+  {
+    channel: 'craft.pullDoc',
+    title: '把 Crafty 文档拉成书',
+    tier: 'write',
+    confirm: 'none',
+    deps: ['key', 'disk'],
+    params: obj({ docId: str('Crafty 文档 id') }),
+    result: '{ ok: true, result: CraftPullResult } 或 { ok: false, message }',
+    description: '把 Crafty 的一篇文档按 Markdown 标题切成章节，在书库里建成一本书；同一篇反复拉取更新同一本（书 id 由站点 + 文档 id 派生），稿子改了就替换章节。',
+    coreToolset: false,
+  },
 
   // ── 外部服务客户端（Craft MCP / ima）────────────────────────────────────
   {

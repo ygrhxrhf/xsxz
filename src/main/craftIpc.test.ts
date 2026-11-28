@@ -82,6 +82,14 @@ describe('craft.* 频道', () => {
     expect(JSON.stringify(after)).not.toContain('tk')
   })
 
+  it('configure 成功后回调断开只读 MCP 会话（同一份凭据，不能还指着旧站点）', async () => {
+    mocks.userData = await mkdtemp(join(root, 'ud-'))
+    const calls: string[] = []
+    const handlers = wire({ onConfigured: () => { calls.push('disconnect') } })
+    await handlers.get('craft.configure')!(null, { endpoint: 'https://craft.example.com', token: 'tk' })
+    expect(calls).toEqual(['disconnect'])
+  })
+
   it('configure 拒绝没有协议的地址，合法地址能存能清', async () => {
     mocks.userData = await mkdtemp(join(root, 'ud-'))
     const handlers = wire()

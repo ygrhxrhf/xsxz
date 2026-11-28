@@ -4002,13 +4002,12 @@ async function testAiConnection() {
  * 笔记库（Craft）：端点含私有 linkid，视同凭据。
  * 渲染层只拿「已配置」布尔值，明文永远不回显；填写后立即测试连接。
  */
-const craftUrl = ref('')
 const craftTesting = ref(false)
 const craftMessage = ref('')
 const craftMessageType = ref<'success' | 'error'>('success')
 const craftTools = ref<Array<{ toolName: string; title: string; description: string; readOnly: boolean }>>([])
 const craftConfigured = ref(false)
-const craftUnreadable = ref(false)
+const craftEndpoint = ref('')
 
 /**
  * ima（腾讯 ima.copilot）：两个凭据字段 + 可选知识库。
@@ -4104,26 +4103,20 @@ async function removeIma() {
 
 async function refreshCraftState() {
   try {
-    const settings = await window.api.settings.get()
-    craftConfigured.value = settings.craftMcpUrlConfigured === true
-    craftUnreadable.value = settings.craftMcpUrlUnreadable === true
+    const res = await window.api.craft.status()
+    craftConfigured.value = res.state.configured
+    craftEndpoint.value = res.state.endpoint
   } catch {
-    // 读设置失败不打断侧栏使用，按未配置显示。
+    // 读状态失败不打断侧栏使用，按未配置显示。
   }
 }
 
-async function saveCraft() {
-  const trimmed = craftUrl.value.trim()
-  if (!trimmed) {
-    craftMessage.value = '请填写 Craft MCP 端点'
-    craftMessageType.value = 'error'
-    return
-  }
+/** 读侧不另配端点：连的就是「Crafty 联动」里的地址与写入令牌，这里只测试与断开。 */
+async function testCraft() {
   if (craftTesting.value) return
   craftTesting.value = true
   craftMessage.value = ''
   try {
-    await window.api.settings.set({ craftMcpUrl: trimmed })
     const tested = await window.api.mcp.testConnection()
     if (!tested.ok) {
       craftMessage.value = tested.message
@@ -4132,33 +4125,29 @@ async function saveCraft() {
     }
     const listed = await window.api.mcp.listTools()
     if (listed.ok) craftTools.value = listed.tools
-    craftUrl.value = ''
-    craftConfigured.value = true
-    craftUnreadable.value = false
     craftMessage.value = `已连接，${tested.tools} 个只读工具可用`
     craftMessageType.value = 'success'
   } catch (error) {
-    craftMessage.value = error instanceof Error ? error.message : '保存失败'
+    craftMessage.value = error instanceof Error ? error.message : '测试失败'
     craftMessageType.value = 'error'
   } finally {
     craftTesting.value = false
   }
 }
 
-async function removeCraft() {
+/** 只断开会话，不清 Crafty 连接配置：推送还在用它。 */
+async function disconnectCraftSession() {
   craftTesting.value = true
   try {
     await window.api.mcp.disconnect()
-    await window.api.settings.set({ craftMcpUrl: '' })
-    craftConfigured.value = false
-    craftUnreadable.value = false
     craftTools.value = []
-    craftMessage.value = '已断开'
+    craftMessage.value = '已断开本轮连接'
     craftMessageType.value = 'success'
   } finally {
     craftTesting.value = false
   }
 }
+
 
 /** 状态条上的「已读至」：没有进度就直说，别显示一个空章节名。 */
 const readUptoTitle = computed(() => {
@@ -5879,25 +5868,16 @@ onUnmounted(() => {
             </div>
           </section>
 
-          <!-- 笔记库（Craft）：端点含私有 linkid，视同凭据，只加密存本机；这里只做填写与测试。 -->
+          <!-- 笔记库（Crafty）：读侧不另配端点，跟随「Crafty 联动」里的地址与写入令牌；这里只显示状态与测试。 -->
           <section class="ai-settings-section">
-            <div class="ai-settings-label">笔记库（Craft）</div>
+            <div class="ai-settings-label">笔记库（Crafty）</div>
             <div class="ai-settings-hint">
-              <span v-if="craftConfigured">已连接，对话里可以检索你的 Craft 笔记。</span>
-              <span v-else-if="craftUnreadable">已保存的端点在本机无法解密，请重新填写。</span>
-              <span v-else>填入 Craft 分享的 MCP 端点，对话时 AI 可检索你的笔记。</span>
+              <span v-if="craftConfigured">已连接 {{ craftEndpoint }}，对话里可以检索你的 Crafty 文档；推送与检索共用这一份凭据。</span>
+              <span v-else>还没配置。到 设置 →「Crafty 联动」填地址与写入令牌，检索会跟着一起可用。</span>
             </div>
-            <n-input
-              v-model:value="craftUrl"
-              type="password"
-              size="small"
-              show-password-on="click"
-              placeholder="https://mcp.craft.do/links/…/mcp"
-              :disabled="craftTesting"
-            />
             <div class="ai-settings-row">
-              <n-button size="tiny" type="primary" :loading="craftTesting" @click="saveCraft">保存并测试</n-button>
-              <n-button v-if="craftConfigured" size="tiny" :disabled="craftTesting" @click="removeCraft">断开</n-button>
+              <n-button size="tiny" type="primary" :loading="craftTesting" :disabled="!craftConfigured" @click="testCraft">测试检索</n-button>
+              <n-button v-if="craftTools.length" size="tiny" :disabled="craftTesting" @click="disconnectCraftSession">断开本轮连接</n-button>
             </div>
             <div v-if="craftMessage" class="ai-settings-hint" :class="{ 'is-error': craftMessageType === 'error' }">{{ craftMessage }}</div>
             <div v-if="craftTools.length" class="ai-settings-hint">

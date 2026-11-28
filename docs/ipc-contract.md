@@ -460,26 +460,33 @@
 
 ## Crafty 联动
 
-把一本书的**读书产物**推成 Crafty（`ygrhxrhf/craft`）里的一篇文档。**书库正文永不上传**：
-只推全书概览、人物与关系、伏笔、关键事件、章节笔记、划线批注。
+把一本书的**读书产物**推成 Crafty（`ygrhxrhf/craft`）里的一篇文档，并让阅读 Agent 用**同一个站点**做只读检索。
+**书库正文永不上传**：只推全书概览、人物与关系、伏笔、关键事件、章节笔记、划线批注。
 
 | 频道 | 方向 | 请求 | 响应 |
 |---|---|---|---|
 | `craft.status` | invoke | 无 | `{ ok: true; state: CraftState }` |
 | `craft.configure` | invoke | `{ endpoint?: string; token?: string }` | `{ ok: true; state: CraftState } \| { ok: false; message: string }` |
 | `craft.push` | invoke | `{ bookId: string }` | `{ ok: true; result: CraftPushResult } \| { ok: false; message: string }` |
+| `craft.listDocs` | invoke | 无 | `{ ok: true; docs: CraftDocSummary[] } \| { ok: false; message: string }` |
+| `craft.pullDoc` | invoke | `{ docId: string }` | `{ ok: true; result: CraftPullResult } \| { ok: false; message: string }` |
 
 - `CraftState` 只有 `{ configured, endpoint, tokenConfigured, tokenUnreadable? }`：**令牌永不返回渲染层**。
 - 令牌与地址落 `%APPDATA%/spbf/craft-push.json`，令牌走 `safeStorage`（与 `apiKeyEnc` 同规格）；`token: ''` 等于清除。
-- `endpoint` 必须是 `http(s)` 地址；直接粘对端完整导入地址（`…/api/v1/import/markdown`）也认。
+- `endpoint` 必须是 `http(s)` 地址；粘对端完整导入地址（`…/api/v1/import/markdown`）或 MCP 地址（`…/api/mcp`）也认，
+  三种写法都归一到同一个站点根，所以「读」与「写」不可能指向两个地方。
 - 推送走 `POST <endpoint>/api/v1/import/markdown`，头 `Authorization: Bearer <写入令牌>`；对端只读令牌回 403、`documentId` 不存在回 404。
 - 幂等：每本书的 `ai/craft-link.json` 记 `{ docId, endpoint, contentHash, pushedAt }`；第二次推同一本带 `documentId` 更新上次那篇，对端 404 时自动退回新建一次。
 - 单篇上限 450000 字符（对端上限 500000）；超限直接拒绝，不发请求。
+- 反方向 `craft.pullDoc`：`GET <endpoint>/api/v1/documents/<docId>/markdown`（同一枚令牌，该路由只读）拿到 Markdown，
+  按 `#`~`###` 标题切成章节建成一本书。书 id 由「站点 + 文档 id」派生，所以同一篇反复拉取更新同一本；
+  稿子改过时替换章节表、删掉多出来的章节文件，读到的位置落在还在的章上就保留。单篇上限 5000000 字符。
+- `craft.listDocs` 走只读 MCP 的 `documents_list`，返回 `{ id, title, updatedAt }` 三项。
 
-## Craft MCP 与 ima 客户端
+## Crafty 只读检索（MCP）与 ima 客户端
 
-设置页两处外部服务的探测：Craft MCP 端点（`mcp.*`）与 ima 知识库（`ima.*`）。凭据都存在设置里，
-主进程只回布尔位与列表，**不回传凭据明文**。
+两处外部服务的探测：Crafty 的只读 MCP（`mcp.*`）与 ima 知识库（`ima.*`）。**都不回传凭据明文**；
+`mcp.*` 没有自己的端点配置，目标由上面的 Crafty 连接推导（`<站点>/api/mcp`），令牌同源。
 
 | 频道 | 方向 | 请求 | 响应 |
 |---|---|---|---|
@@ -489,9 +496,12 @@
 | `ima.testConnection` | invoke | 无 | `{ ok: true; knowledgeBases: Array<{ id: string; name: string }> } \| { ok: false; message: string }` |
 | `ima.listKnowledgeBases` | invoke | 无 | `{ ok: true; knowledgeBases: Array<{ id: string; name: string }> } \| { ok: false; message: string }` |
 
-- `mcp.disconnect` 只丢缓存会话，下次访问按设置里的地址重建，不改配置与令牌。
+- `mcp.disconnect` 只丢缓存会话，下次访问按当前 Crafty 连接重建，不改配置与令牌。
 - `ima.testConnection` 用一次不会命中的笔记搜索证明凭据可用，不写任何数据。
-- 改了 `craftMcpUrl` 会先断开旧会话，避免继续用指向旧端点的连接。
+- 对端 `POST <站点>/api/mcp` 是 MCP Streamable HTTP 的**无状态子集**（一次一条 JSON-RPC、回 JSON、无 session），
+  头 `Authorization: Bearer <令牌>`；该路由不校验档位，所以推送用的写入令牌同样能读。
+- 工具三枚，全只读：`documents_list`、`documents_search`、`document_read`；白名单外的工具不下发给模型。
+- `craft.configure` 成功后会主动断开只读会话，避免继续用指向旧站点/旧令牌的连接。
 
 ## 付费墙自动解锁
 
@@ -673,7 +683,7 @@ window.api = {
   proxy: { test, scan, subscribe, parseSubscription, selectNode, kernelState, installKernel, stopKernel, autoUpdateState, setAutoUpdate, refreshSubscription, speedTest },
   ruleMarket: { list, apply, subscribe, unsubscribe },
   sync: { status, signIn, signOut, run },
-  craft: { status, configure, push },
+  craft: { status, configure, push, listDocs, pullDoc },
   mcp: { testConnection, listTools, disconnect },
   ima: { testConnection, listKnowledgeBases },
   backup: { create, restore, runAuto },

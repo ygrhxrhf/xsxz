@@ -26,6 +26,8 @@ export interface CraftIpcDeps {
   loadMaterials: (bookId: string) => Promise<CraftMaterials>
   fetchJson: (url: string, init: { body: string; headers: Record<string, string> }) => Promise<CraftHttpResponse>
   now?: () => string
+  /** 目标站点或令牌变了之后回调：只读 MCP 会话用的是同一份凭据，得跟着换连接。 */
+  onConfigured?: () => Promise<void> | void
 }
 
 function messageOf(error: unknown): string {
@@ -48,7 +50,9 @@ export function registerCraftIpc(register: Register, deps: CraftIpcDeps): void {
       return { ok: false, message: '地址要以 http:// 或 https:// 开头' }
     }
     try {
-      return { ok: true, state: await deps.store.save({ endpoint, token }) }
+      const state = await deps.store.save({ endpoint, token })
+      await deps.onConfigured?.()
+      return { ok: true, state }
     } catch (error) {
       return { ok: false, message: messageOf(error) }
     }

@@ -497,7 +497,7 @@ export async function getSettings(): Promise<Settings> {
   const appearance = (raw.appearance as Partial<AppearancePrefs>) || {}
   const backup = readRecord(raw.autoBackup)
   // 每把 Key 只解一次：getSettings 在主进程里被高频调用，重复解密会把 DPAPI 往返翻倍。
-  const [apiKeyUsable, embeddingKeyUsable, tierSenseKeyUsable, ttsKeyUsable, tencentMapKeyUsable, coverGenKeyUsable, craftMcpUrlUsable, imaClientUsable, imaKeyUsable] =
+  const [apiKeyUsable, embeddingKeyUsable, tierSenseKeyUsable, ttsKeyUsable, tencentMapKeyUsable, coverGenKeyUsable, imaClientUsable, imaKeyUsable] =
     await Promise.all([
       hasUsableEncryptedKey(raw.apiKeyEnc),
       hasUsableEncryptedKey(raw.embeddingApiKeyEnc),
@@ -505,7 +505,6 @@ export async function getSettings(): Promise<Settings> {
       hasUsableEncryptedKey(raw.ttsApiKeyEnc),
       hasUsableEncryptedKey(raw.tencentMapKeyEnc),
       hasUsableEncryptedKey(raw.coverGenApiKeyEnc),
-      hasUsableEncryptedKey(raw.craftMcpUrlEnc),
       hasUsableEncryptedKey(raw.imaClientIdEnc),
       hasUsableEncryptedKey(raw.imaApiKeyEnc),
     ])
@@ -555,8 +554,6 @@ export async function getSettings(): Promise<Settings> {
     atlasVision: normalizeAtlasVisionPrefs(raw.atlasVision),
     coverGenKeyConfigured: coverGenKeyUsable,
     coverGenKeyUnreadable: hasEncryptedKey(raw.coverGenApiKeyEnc) && !coverGenKeyUsable,
-    craftMcpUrlConfigured: craftMcpUrlUsable,
-    craftMcpUrlUnreadable: hasEncryptedKey(raw.craftMcpUrlEnc) && !craftMcpUrlUsable,
     imaConfigured: imaClientUsable && imaKeyUsable,
     imaUnreadable: (hasEncryptedKey(raw.imaClientIdEnc) || hasEncryptedKey(raw.imaApiKeyEnc)) && !(imaClientUsable && imaKeyUsable),
     imaKnowledgeBaseId: typeof raw.imaKnowledgeBaseId === 'string' ? raw.imaKnowledgeBaseId : '',
@@ -589,13 +586,6 @@ export async function getCoverGenApiKey(): Promise<string> {
   return decryptCipher(raw.coverGenApiKeyEnc)
 }
 
-/** Craft MCP 端点明文（含 linkid，是凭据）；只供主进程 craft provider 用，绝不进 getSettings。 */
-export async function getCraftMcpUrl(): Promise<string> {
-  const raw = await loadRaw()
-  if (typeof raw.craftMcpUrlEnc !== 'string' || !raw.craftMcpUrlEnc) return ''
-  return decryptCipher(raw.craftMcpUrlEnc)
-}
-
 /** ima OpenAPI 凭据（Client ID + API Key）；只供主进程 ima 客户端用，绝不进 getSettings。 */
 export async function getImaCredentials(): Promise<{ clientId: string; apiKey: string } | null> {
   const raw = await loadRaw()
@@ -611,20 +601,6 @@ export async function getImaCredentials(): Promise<{ clientId: string; apiKey: s
  * Craft MCP 端点校验：只认 https + 白名单 host，且不允许 userinfo（凭据隐藏面）与根路径。
  * 不复用 normalizeCustomOrigin —— 它拒绝含 userinfo 的 URL，但这里要给出明确中文错误。
  */
-export function normalizeCraftMcpUrl(value: string): string {
-  let url: URL
-  try {
-    url = new URL(value.trim())
-  } catch {
-    throw new Error('Craft MCP 端点不是合法 URL')
-  }
-  if (url.protocol !== 'https:') throw new Error('Craft MCP 端点必须是 https')
-  if (url.host !== 'mcp.craft.do') throw new Error('Craft MCP 端点必须来自 mcp.craft.do')
-  if (url.username || url.password) throw new Error('Craft MCP 端点不能带账号密码')
-  if (url.pathname.length <= 1) throw new Error('Craft MCP 端点不能是根路径')
-  return url.toString()
-}
-
 export function normalizeSettingsUpdatePayload(value: unknown): SettingsUpdate {
   return readRecord(value) as SettingsUpdate
 }
@@ -700,14 +676,6 @@ export async function updateSettings(update: SettingsUpdate | null | undefined):
       await requireEncryptionAvailable()
       raw.coverGenApiKeyEnc = (await safeStorage.encryptStringAsync(coverKey)).toString('base64')
     } else delete raw.coverGenApiKeyEnc
-  }
-  if (typeof patch.craftMcpUrl === 'string') {
-    const craftUrl = patch.craftMcpUrl.trim()
-    if (craftUrl) {
-      const normalized = normalizeCraftMcpUrl(craftUrl)
-      await requireEncryptionAvailable()
-      raw.craftMcpUrlEnc = (await safeStorage.encryptStringAsync(normalized)).toString('base64')
-    } else delete raw.craftMcpUrlEnc
   }
   if (typeof patch.imaClientId === 'string' || typeof patch.imaApiKey === 'string') {
     const clientId = typeof patch.imaClientId === 'string' ? patch.imaClientId.trim() : undefined
