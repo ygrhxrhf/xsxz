@@ -493,9 +493,14 @@ function round1(value: number): number {
   return rounded === 0 ? 0 : rounded
 }
 
-/** 度数决定点的粗细：社交中心明显一点，龙套小一点。 */
+/**
+ * 度数决定点的粗细：社交中心明显一点，龙套小一点。
+ *
+ * 下限与上限都比「能看见就行」更粗一档：抽屉里画布宽 300 出头，20 个人分一圈时
+ * 半径 5px 的点看着像散落的灰尘，读者先感到「空」而不是「有关系」。
+ */
 function nodeRadius(degree: number): number {
-  return round1(Math.min(12, 5 + degree * 1.2))
+  return round1(Math.min(16, 7 + degree * 1.6))
 }
 
 /**

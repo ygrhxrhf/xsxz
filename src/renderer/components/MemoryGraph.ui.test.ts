@@ -82,7 +82,7 @@ describe('MemoryGraph（人物关系图）', () => {
     expect(document.querySelectorAll('[data-node-id]')).toHaveLength(3)
     expect(node('路人')).toBeNull()
     // 两条普通关系各一条线，自环单独一个环。
-    expect(document.querySelectorAll('.memory-graph-edges line')).toHaveLength(2)
+    expect(document.querySelectorAll('.memory-graph-edge')).toHaveLength(2)
     expect(document.querySelectorAll('.memory-graph-selfloop')).toHaveLength(1)
     expect(document.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 340 260')
     app.unmount()
@@ -207,7 +207,7 @@ describe('MemoryGraph（按阅读进度切片）', () => {
   it('传 uptoChapterIndex 后节点与边都变少，没来源的关系也不显示', async () => {
     const full = await mountGraph(memory())
     expect(document.querySelectorAll('[data-node-id]')).toHaveLength(3)
-    expect(document.querySelectorAll('.memory-graph-edges line')).toHaveLength(2)
+    expect(document.querySelectorAll('.memory-graph-edge')).toHaveLength(2)
     full.app.unmount()
     document.body.innerHTML = ''
 
@@ -215,7 +215,7 @@ describe('MemoryGraph（按阅读进度切片）', () => {
     const { app } = await mountGraph(memory(), { chapters: CHAPTERS, uptoChapterIndex: 2 })
     expect(document.querySelectorAll('[data-node-id]')).toHaveLength(2)
     expect(node('丙')).toBeNull()
-    expect(document.querySelectorAll('.memory-graph-edges line')).toHaveLength(1)
+    expect(document.querySelectorAll('.memory-graph-edge')).toHaveLength(1)
     expect(document.querySelectorAll('.memory-graph-selfloop')).toHaveLength(0)
     app.unmount()
   })
@@ -236,7 +236,7 @@ describe('MemoryGraph（按阅读进度切片）', () => {
   it('切片进度拉满时与全量图一致', async () => {
     const { app } = await mountGraph(memory(), { chapters: CHAPTERS, uptoChapterIndex: 3 })
     // 第3章为止两条关系都成立，但没有来源的自环依然隐藏（宁缺勿漏）。
-    expect(document.querySelectorAll('.memory-graph-edges line')).toHaveLength(2)
+    expect(document.querySelectorAll('.memory-graph-edge')).toHaveLength(2)
     expect(document.querySelectorAll('.memory-graph-selfloop')).toHaveLength(0)
     app.unmount()
   })

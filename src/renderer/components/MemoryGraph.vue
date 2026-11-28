@@ -100,11 +100,15 @@ const centerId = ref<string | null>(null)
 // 切片换了进度、记忆也变了之后，重新认一次「请求的中心」，别名照样能认。
 const requestedCenter = computed(() => (props.focus ? pickMemoryGraphCenter(graph.value, props.focus) : null))
 
-/** 外部要求换中心（正文划词、人物卡按钮）时立即生效。 */
+/**
+ * 外部要求换中心（正文划词、人物条目按钮）时立即生效。
+ *
+ * 只换中心、不弹卡片：读者从正文点进来是想看「他和谁有关系」，
+ * 卡片一上来就盖住半个画布，反而把图挡了——要看简介点节点即可。
+ */
 watch(requestedCenter, (next) => {
   if (!next) return
   centerId.value = next
-  selectedId.value = next
 }, { immediate: true })
 
 const center = computed(() => pickMemoryGraphCenter(graph.value, centerId.value))
@@ -264,6 +268,23 @@ function otherSide(edge: MemoryLayoutEdge): string {
 
 /* ------------------------------------------------------------------ 标签与描边 */
 
+/* ------------------------------------------------------------------ 配色 */
+
+/**
+ * 四个槽位是人物状态的哈希色，不是主题色：同一部书里「主角/配角/反派」要有稳定区分，
+ * 而主题会随阅读器换肤变，所以这里写死一组宝石色，靠渐变把平面圆点做出体积。
+ */
+const SLOT_COLORS = [
+  { light: '#beb2ff', base: '#6d5ae6', glow: '#7c6cf0' },
+  { light: '#a6ecff', base: '#0f9ed0', glow: '#22b8e6' },
+  { light: '#ffdca6', base: '#dd8f0d', glow: '#f0a92a' },
+  { light: '#a3f5d5', base: '#12a173', glow: '#2fbf8f' },
+] as const
+
+function slotColor(node: MemoryLayoutNode): (typeof SLOT_COLORS)[number] {
+  return SLOT_COLORS[statusPaintSlot(node.status)]
+}
+
 /**
  * 人多时不挂标签：切片后节点超过 12 个，就只给度数最高的 6 个挂名字。
  *
@@ -356,28 +377,92 @@ watch([selectedId, layout, view, fullscreen], () => { void nextTick(placeDetail)
 
 /* ------------------------------------------------------------------ 边 */
 
+/** 保留一位小数：SVG 路径里多余的小数位只会让 diff 变长。 */
+function round1(value: number): number {
+  return Math.round(value * 10) / 10
+}
+
 const arrowId = `mg-arrow-${Math.random().toString(36).slice(2, 8)}`
 
-/** 自环单独画成半圆，两端重合的直线什么也看不见；直线组里也不该出现它们。 */
+/** 自环单独画成半圆，两端重合的曲线什么也看不见；直线组里也不该出现它们。 */
 const straightEdges = computed(() => layout.value.edges.filter((edge) => edge.from !== edge.to))
 
 const selfLoops = computed(() => layout.value.nodes
   .filter((node) => layout.value.edges.some((edge) => edge.from === node.id && edge.to === node.id))
-  .map((node) => ({ node })))
+  .map((node) => {
+    const lift = node.radius + 9
+    return {
+      node,
+      path: `M ${round1(node.x - node.radius * 0.72)} ${round1(node.y - node.radius * 0.7)} `
+        + `A ${round1(lift)} ${round1(lift)} 0 1 1 ${round1(node.x + node.radius * 0.72)} ${round1(node.y - node.radius * 0.7)}`,
+    }
+  }))
+
+const nodeById = computed(() => new Map(layout.value.nodes.map((node) => [node.id, node])))
+
+interface EdgeCurve {
+  d: string
+  labelX: number
+  labelY: number
+  angle: number
+}
+
+/**
+ * 一条关系画成二次贝塞尔，而不是两点直连。
+ *
+ * 直线在人一多的时候会全部穿过中心，画面像蜘蛛网；轻微弓起、并且按边的奇偶
+ * 弓向两侧，同一对人物之间的多层关系就不会叠成一根粗线，读起来也像星座连线。
+ * 两端从圆边起笔：压在圆下面的线段既看不见，又会把箭头污染成半截。
+ */
+function curveOf(edge: MemoryLayoutEdge): EdgeCurve {
+  const from = nodeById.value.get(edge.from)
+  const to = nodeById.value.get(edge.to)
+  if (!from || !to) return { d: '', labelX: 0, labelY: 0, angle: 0 }
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const length = Math.hypot(dx, dy) || 1
+  const ux = dx / length
+  const uy = dy / length
+  const startX = from.x + ux * (from.radius + 1)
+  const startY = from.y + uy * (from.radius + 1)
+  // 末端多让 5px 给箭头，箭头才不会顶到圆里。
+  const endX = to.x - ux * (to.radius + 5)
+  const endY = to.y - uy * (to.radius + 5)
+  const bow = Math.min(26, length * 0.13) * (edge.id % 2 === 0 ? 1 : -1)
+  const controlX = (startX + endX) / 2 - uy * bow
+  const controlY = (startY + endY) / 2 + ux * bow
+  // 二次贝塞尔 t=0.5 就是「起点 1/4 + 控制点 1/2 + 终点 1/4」，关系词正好落在弧顶。
+  const labelX = (startX + 2 * controlX + endX) / 4
+  const labelY = (startY + 2 * controlY + endY) / 4
+  let angle = Math.atan2(endY - startY, endX - startX) * 180 / Math.PI
+  // 文字不要倒着读。
+  if (angle > 90 || angle < -90) angle += 180
+  return {
+    d: `M ${round1(startX)} ${round1(startY)} Q ${round1(controlX)} ${round1(controlY)} ${round1(endX)} ${round1(endY)}`,
+    labelX: round1(labelX),
+    labelY: round1(labelY),
+    angle,
+  }
+}
+
+/** 一条边一条路径：按边 id 缓存，标签、描边、命中区都用同一份几何。 */
+const curves = computed(() => {
+  const map = new Map<number, EdgeCurve>()
+  for (const edge of straightEdges.value) map.set(edge.id, curveOf(edge))
+  return map
+})
 
 /** 关系词只在「这条边挨着当前看的人」时出现：全挂出来就是一圈字。 */
 const labeledEdges = computed<Array<MemoryLayoutEdge & { x: number; y: number; angle: number }>>(() => {
   if (!activeId.value) return []
-  return layout.value.edges
-    .filter((edge) => (edge.from === activeId.value || edge.to === activeId.value) && edge.from !== edge.to)
-    .map((edge) => {
-      const x = (edge.x1 + edge.x2) / 2
-      const y = (edge.y1 + edge.y2) / 2
-      let angle = Math.atan2(edge.y2 - edge.y1, edge.x2 - edge.x1) * 180 / Math.PI
-      // 文字不要倒着读。
-      if (angle > 90 || angle < -90) angle += 180
-      return { ...edge, x, y, angle }
-    })
+  const edges: Array<MemoryLayoutEdge & { x: number; y: number; angle: number }> = []
+  for (const edge of straightEdges.value) {
+    if (edge.from !== activeId.value && edge.to !== activeId.value) continue
+    const curve = curves.value.get(edge.id)
+    if (!curve) continue
+    edges.push({ ...edge, x: curve.labelX, y: curve.labelY, angle: curve.angle })
+  }
+  return edges
 })
 
 /**
@@ -451,26 +536,59 @@ function relationSpan(edge: MemoryLayoutEdge): string {
             <!-- 箭头表示模型给出的 from→to：谁主动/谁在上，读起来比一条无向线有信息。 -->
             <marker
               :id="arrowId"
-              viewBox="0 0 8 8"
-              refX="7"
-              refY="4"
-              markerWidth="6"
-              markerHeight="6"
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
               orient="auto-start-reverse"
             >
-              <path d="M0 0 L8 4 L0 8 z" class="memory-graph-arrow-head" />
+              <path class="memory-graph-arrow-head" d="M1 1.6 L8.4 5 L1 8.4 Z" />
             </marker>
+            <!-- 每个状态槽位一枚径向渐变：亮心 + 沉底，圆点才有宝石的体积感。 -->
+            <radialGradient
+              v-for="(color, index) in SLOT_COLORS"
+              :id="`${arrowId}-fill-${index}`"
+              :key="index"
+              cx="38%"
+              cy="30%"
+              r="78%"
+            >
+              <stop offset="0%" :stop-color="color.light" />
+              <stop offset="100%" :stop-color="color.base" />
+            </radialGradient>
+            <radialGradient :id="`${arrowId}-wash`" cx="50%" cy="8%" r="86%">
+              <stop offset="0%" stop-color="#7c6cf0" stop-opacity="0.12" />
+              <stop offset="65%" stop-color="#7c6cf0" stop-opacity="0.03" />
+              <stop offset="100%" stop-color="#7c6cf0" stop-opacity="0" />
+            </radialGradient>
+            <pattern :id="`${arrowId}-dots`" width="18" height="18" patternUnits="userSpaceOnUse">
+              <circle class="memory-graph-dotgrid" cx="1.1" cy="1.1" r="1" />
+            </pattern>
+            <filter :id="`${arrowId}-glow`" x="-70%" y="-70%" width="240%" height="240%">
+              <feGaussianBlur stdDeviation="3.4" />
+            </filter>
           </defs>
+
+          <!-- 底纹挂在视图坐标里，不跟着缩放平移走：拖动时背景不该一起滑。 -->
+          <rect
+            class="memory-graph-backdrop"
+            x="0"
+            y="0"
+            :width="canvasWidth"
+            :height="canvasHeight"
+            :fill="`url(#${arrowId}-dots)`"
+          />
+          <rect x="0" y="0" :width="canvasWidth" :height="canvasHeight" :fill="`url(#${arrowId}-wash)`" />
+
           <g :transform="transform">
             <g class="memory-graph-edges">
-              <line
+              <path
                 v-for="edge in straightEdges"
                 :key="edge.id"
+                class="memory-graph-edge"
                 :class="[recencyClass(edge), { 'is-dim': !edgeLit(edge.id) }]"
-                :x1="edge.x1"
-                :y1="edge.y1"
-                :x2="edge.x2"
-                :y2="edge.y2"
+                :d="curves.get(edge.id)?.d"
                 :data-edge-id="edge.id"
                 :data-from="edge.from"
                 :data-to="edge.to"
@@ -479,13 +597,11 @@ function relationSpan(edge: MemoryLayoutEdge): string {
               />
             </g>
             <g class="memory-graph-selfloops" aria-hidden="true">
-              <circle
+              <path
                 v-for="loop in selfLoops"
                 :key="loop.node.id"
                 class="memory-graph-selfloop"
-                :cx="loop.node.x"
-                :cy="loop.node.y - loop.node.radius - 8"
-                :r="Math.max(5, loop.node.radius)"
+                :d="loop.path"
               />
             </g>
             <g class="memory-graph-edge-labels" aria-hidden="true">
@@ -493,7 +609,7 @@ function relationSpan(edge: MemoryLayoutEdge): string {
                 v-for="edge in labeledEdges"
                 :key="edge.id"
                 :x="edge.x"
-                :y="edge.y - 4"
+                :y="edge.y - 5"
                 :transform="`rotate(${edge.angle} ${edge.x} ${edge.y})`"
                 text-anchor="middle"
               >{{ edge.relation }}</text>
@@ -512,6 +628,7 @@ function relationSpan(edge: MemoryLayoutEdge): string {
               :data-node-id="node.id"
               :data-distance="node.distance"
               :data-label="labelShown(node) ? 'visible' : 'hidden'"
+              :style="{ transform: `translate(${node.x}px, ${node.y}px)` }"
               role="button"
               tabindex="0"
               :aria-label="`人物：${node.name}`"
@@ -522,15 +639,25 @@ function relationSpan(edge: MemoryLayoutEdge): string {
               @keydown.enter.prevent="select(node.id)"
               @keydown.space.prevent="select(node.id)"
             >
+              <!-- 柔光：同一枚色相的模糊圆垫在下面，节点才像有光而不是贴纸。 -->
               <circle
-                :cx="node.x"
-                :cy="node.y"
+                class="memory-graph-halo"
+                :r="node.radius + 5"
+                :fill="slotColor(node).glow"
+                :filter="`url(#${arrowId}-glow)`"
+              />
+              <circle
                 :r="node.radius"
                 class="memory-graph-dot"
-                :class="[
-                  `memory-graph-status-${statusPaintSlot(node.status)}`,
-                  { 'is-uncertain': node.accuracy !== 'normal', 'is-unknown': !node.known },
-                ]"
+                :fill="`url(#${arrowId}-fill-${statusPaintSlot(node.status)})`"
+                :class="{ 'is-uncertain': node.accuracy !== 'normal', 'is-unknown': !node.known }"
+              />
+              <!-- 中心人物多一圈细环：一眼看出这是「谁的圈子」。 -->
+              <circle
+                v-if="node.distance === 0"
+                class="memory-graph-center-ring"
+                :r="node.radius + 6.5"
+                :stroke="slotColor(node).glow"
               />
               <!--
                 不挂标签的节点不是「没办法访问」：名字仍在 aria-label 里，
@@ -539,8 +666,7 @@ function relationSpan(edge: MemoryLayoutEdge): string {
               <text
                 v-if="labelShown(node)"
                 class="memory-graph-name"
-                :x="node.x"
-                :y="node.y + node.radius + 12"
+                :y="node.radius + 13"
                 text-anchor="middle"
               >{{ displayName(node) }}</text>
             </g>
@@ -606,6 +732,13 @@ function relationSpan(edge: MemoryLayoutEdge): string {
         </div>
       </div>
 
+
+      <!-- 线的深浅不是装饰：它表示这层关系最近还在不在。没有进度切片时不显示（全量模式统一按未知上色）。 -->
+      <div v-if="slicing && layout.nodes.length" class="memory-graph-legend" aria-hidden="true">
+        <span><i class="is-fresh" />最近</span>
+        <span><i class="is-warm" />近几章</span>
+        <span><i class="is-cold" />早先</span>
+      </div>
       <p v-if="!layout.nodes.length" class="memory-graph-empty">{{ emptyText }}</p>
 
     </section>
@@ -614,11 +747,16 @@ function relationSpan(edge: MemoryLayoutEdge): string {
 
 <style scoped>
 .memory-graph {
-  /* 四个槽位采用宝石四色（星光紫 / 流光青 / 琥珀金 / 翡翠绿），让人物关系图一眼区分阵营与状态。 */
-  --mg-slot-0: #7c5cff;
-  --mg-slot-1: #0ea5e9;
-  --mg-slot-2: #f59e0b;
-  --mg-slot-3: #10b981;
+  /* 面板底色与语法：图放在抽屉的记忆页里，底色比页面略深一点才不会糊成一片。 */
+  --mg-ink: var(--r-fg, #2b2f28);
+  --mg-muted: var(--r-muted, #828a7c);
+  --mg-line: var(--r-line, #dedfd5);
+  --mg-surface: var(--r-surface, #f3f3ee);
+  --mg-accent: var(--r-focus, #5f7f14);
+  --mg-slot-0: #7c6cf0;
+  --mg-slot-1: #22b8e6;
+  --mg-slot-2: #f0a92a;
+  --mg-slot-3: #2fbf8f;
   display: block;
   color: inherit;
   font: inherit;
@@ -631,38 +769,60 @@ function relationSpan(edge: MemoryLayoutEdge): string {
   z-index: 3200;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   box-sizing: border-box;
-  padding: 12px 16px 16px;
-  background: var(--r-surface, #f3f3ee);
-  color: var(--r-fg, #2b2f28);
+  padding: 16px 20px 20px;
+  /* 用主题面 + 一点点槽位色起晕，深色主题下才不会突然白一片。 */
+  background: radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--mg-slot-0) 9%, var(--mg-surface)) 0%, var(--mg-surface) 60%);
+  color: var(--mg-ink);
 }
+
+/* ---------------------------------------------------------------- 工具条 */
 
 .memory-graph-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--mg-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mg-surface) 88%, transparent);
   font-size: 12px;
 }
 
 .memory-graph-center-label {
-  color: var(--r-muted, #828a7c);
+  color: var(--mg-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
 }
 
 .memory-graph-center {
-  max-width: 132px;
-  padding: 2px 4px;
-  border: 1px solid var(--r-line, #dedfd5);
-  border-radius: 6px;
+  max-width: 138px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
-  color: inherit;
+  color: var(--mg-ink);
   font: inherit;
   font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.memory-graph-center:hover {
+  background: color-mix(in srgb, var(--mg-slot-0) 10%, transparent);
+}
+
+.memory-graph-center:focus-visible {
+  outline: 2px solid var(--mg-accent);
+  outline-offset: 1px;
 }
 
 .memory-graph-center-meta {
+  color: var(--mg-muted);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .memory-graph-toolbar-spacer {
@@ -670,20 +830,36 @@ function relationSpan(edge: MemoryLayoutEdge): string {
 }
 
 .memory-graph-tool {
-  padding: 2px 8px;
-  border: 1px solid var(--r-line, #dedfd5);
+  padding: 3px 10px;
+  border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: var(--r-muted, #828a7c);
+  color: var(--mg-muted);
   font: inherit;
   font-size: 11px;
+  line-height: 1.6;
   cursor: pointer;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
 }
 
 .memory-graph-tool:hover {
-  color: var(--r-focus, #5f7f14);
-  border-color: currentColor;
+  border-color: var(--mg-line);
+  background: var(--mg-surface);
+  color: var(--mg-ink);
 }
+
+.memory-graph-tool:focus-visible {
+  outline: 2px solid var(--mg-accent);
+  outline-offset: 1px;
+}
+
+.memory-graph-tool[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--mg-slot-0) 45%, transparent);
+  background: color-mix(in srgb, var(--mg-slot-0) 12%, transparent);
+  color: var(--mg-slot-0);
+}
+
+/* ---------------------------------------------------------------- 画布 */
 
 .memory-graph-stage {
   /* 抽屉里固定高宽比，全屏里撑满剩余空间；宽高比与 min-height 保持不变，卡片浮在上面。 */
@@ -691,6 +867,13 @@ function relationSpan(edge: MemoryLayoutEdge): string {
   aspect-ratio: 340 / 260;
   min-height: 200px;
   overflow: visible;
+  border: 1px solid var(--mg-line);
+  border-radius: 14px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mg-surface) 90%, var(--mg-ink)) 0%,
+    var(--mg-surface) 100%
+  );
   touch-action: none;
 }
 
@@ -702,6 +885,8 @@ function relationSpan(edge: MemoryLayoutEdge): string {
 
 .memory-graph-empty {
   margin: 6px 0 0;
+  color: var(--mg-muted);
+  font-size: 12px;
 }
 
 .memory-graph-svg {
@@ -716,135 +901,252 @@ function relationSpan(edge: MemoryLayoutEdge): string {
   cursor: grabbing;
 }
 
-.memory-graph-arrow-head {
-  fill: var(--r-line, #dedfd5);
+.memory-graph-backdrop {
+  /* 点阵只是底噪，别抢节点的戏：亮到能看出纸面质感，又淡到不吸走注意力。 */
+  opacity: 0.3;
 }
 
-.memory-graph-edges line {
-  stroke: var(--r-line, #dedfd5);
+.memory-graph-dotgrid {
+  fill: var(--mg-line);
+}
+
+/* ---------------------------------------------------------------- 关系线 */
+
+.memory-graph-arrow-head {
+  fill: color-mix(in srgb, var(--mg-muted) 80%, transparent);
+}
+
+.memory-graph-edge {
+  fill: none;
+  stroke: var(--mg-line);
   stroke-width: 1;
-  transition: opacity var(--motion-duration, 150ms) var(--motion-easing, ease);
+  stroke-linecap: round;
+  transition: stroke 160ms ease, opacity 160ms ease;
 }
 
 /* 最近活跃度：越近越亮、越粗。读者一眼能分出「还在发生」与「早断了」。 */
-.memory-graph-edges line.is-age-fresh {
+.memory-graph-edge.is-age-fresh {
   stroke: var(--mg-slot-1);
-  stroke-width: 1.9;
+  stroke-width: 2.4;
   stroke-opacity: 0.95;
 }
 
-.memory-graph-edges line.is-age-warm {
+.memory-graph-edge.is-age-warm {
   stroke: var(--mg-slot-1);
+  stroke-width: 1.9;
+  stroke-opacity: 0.7;
+}
+
+.memory-graph-edge.is-age-cool {
+  stroke: var(--mg-muted);
   stroke-width: 1.4;
-  stroke-opacity: 0.62;
+  stroke-opacity: 0.72;
 }
 
-.memory-graph-edges line.is-age-cool {
-  stroke: var(--r-line, #dedfd5);
+.memory-graph-edge.is-age-cold {
+  stroke: var(--mg-muted);
   stroke-width: 1.1;
-  stroke-opacity: 0.85;
+  stroke-opacity: 0.45;
+  stroke-dasharray: 3 3;
 }
 
-.memory-graph-edges line.is-age-cold {
-  stroke: var(--r-line, #dedfd5);
-  stroke-width: 0.9;
-  stroke-opacity: 0.5;
-  stroke-dasharray: 3 2;
+.memory-graph-edge.is-age-unknown {
+  stroke: var(--mg-line);
+  stroke-opacity: 0.9;
 }
 
-.memory-graph-edges line.is-dim {
-  opacity: 0.22;
-}
-
-.memory-graph-edge-labels text {
-  fill: var(--r-muted, #828a7c);
-  font-size: 9px;
-  pointer-events: none;
+.memory-graph-edge.is-dim {
+  opacity: 0.16;
 }
 
 .memory-graph-selfloop {
   fill: none;
-  stroke: var(--r-muted, #828a7c);
+  stroke: var(--mg-muted);
   stroke-width: 1;
-  stroke-dasharray: 2 2;
+  stroke-dasharray: 3 3;
+  stroke-opacity: 0.6;
 }
+
+.memory-graph-edge-labels text {
+  fill: var(--mg-muted);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  paint-order: stroke;
+  stroke: var(--mg-surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- 节点 */
 
 .memory-graph-node {
   cursor: pointer;
-  transition: opacity var(--motion-duration, 150ms) var(--motion-easing, ease);
+  transition: opacity 160ms ease;
+}
+
+/* 换中心时节点滑到新位置，而不是瞬间跳过去：读者能跟上「谁变成了中心」。 */
+@media (prefers-reduced-motion: no-preference) {
+  .memory-graph-node {
+    transition: transform 360ms cubic-bezier(0.22, 0.61, 0.36, 1), opacity 160ms ease;
+  }
 }
 
 .memory-graph-node.is-dim {
-  opacity: 0.28;
+  opacity: 0.26;
 }
 
 /* 外圈的人再淡一点：他们不在中心的圈子里，但仍可点进去。 */
 .memory-graph-node.is-outer:not(.is-selected) {
-  opacity: 0.72;
+  opacity: 0.7;
 }
 
-.memory-graph-node:focus-visible {
-  outline: 2px solid var(--r-focus, #5f7f14);
+.memory-graph-node:focus-visible .memory-graph-dot {
+  outline: 2px solid var(--mg-accent);
   outline-offset: 2px;
 }
 
-.memory-graph-dot {
-  stroke: var(--r-surface, #f3f3ee);
-  stroke-width: 1.5;
+.memory-graph-halo {
+  opacity: 0.28;
+  transition: opacity 180ms ease;
 }
 
-.memory-graph-status-0 { fill: var(--mg-slot-0); }
-.memory-graph-status-1 { fill: var(--mg-slot-1); }
-.memory-graph-status-2 { fill: var(--mg-slot-2); }
-.memory-graph-status-3 { fill: var(--mg-slot-3); }
+.memory-graph-node:hover .memory-graph-halo,
+.memory-graph-node.is-selected .memory-graph-halo {
+  opacity: 0.5;
+}
+
+.memory-graph-dot {
+  stroke: var(--mg-surface);
+  stroke-width: 1.6;
+  transition: transform 180ms ease;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.memory-graph-node:hover .memory-graph-dot {
+  transform: scale(1.12);
+}
 
 /* 存疑/待复核的人物用虚线描边区分，与记忆列表里的「存疑」标签同一套语义。 */
 .memory-graph-dot.is-uncertain {
   stroke: var(--warning-text, #7d5f14);
+  stroke-width: 2;
   stroke-dasharray: 3 2;
 }
 
-/* 只出现在关系里、没有人物卡的名字画成空心圈：它连身份都不知道。 */
+/* 只出现在关系里、没有人物卡的名字画成半透明：它连身份都不知道。 */
 .memory-graph-dot.is-unknown {
-  fill-opacity: 0.25;
+  fill-opacity: 0.55;
+  stroke-dasharray: 1 2;
 }
 
-.memory-graph-node.is-selected .memory-graph-dot {
-  stroke: var(--r-focus, #5f7f14);
-  stroke-width: 2.5;
+.memory-graph-center-ring {
+  fill: none;
+  stroke-width: 1.2;
+  opacity: 0.55;
+}
+
+.memory-graph-node.is-selected .memory-graph-center-ring {
+  opacity: 0.9;
 }
 
 .memory-graph-name {
-  fill: var(--r-muted, #828a7c);
-  font-size: 10px;
+  fill: var(--mg-muted);
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: var(--mg-surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
   pointer-events: none;
   user-select: none;
+  transition: fill 160ms ease;
 }
 
 .memory-graph-node.is-center .memory-graph-name {
-  fill: var(--r-fg, #2b2f28);
-  font-size: 11px;
+  fill: var(--mg-ink);
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 .memory-graph-node.is-selected .memory-graph-name {
-  fill: var(--r-focus, #5f7f14);
+  fill: var(--mg-accent);
+  font-weight: 600;
 }
 
-/* 简介卡：贴着节点浮出，所以绝对定位、随布局重新量位置（见 placeDetail）。 */
+
+/* ---------------------------------------------------------------- 图例 */
+
+.memory-graph-legend {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  z-index: 1;
+  display: flex;
+  gap: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mg-surface) 82%, transparent);
+  color: var(--mg-muted);
+  font-size: 10px;
+  pointer-events: none;
+}
+
+.memory-graph-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.memory-graph-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--mg-muted);
+}
+
+.memory-graph-legend i.is-fresh {
+  height: 3px;
+  background: var(--mg-slot-1);
+}
+
+.memory-graph-legend i.is-warm {
+  background: color-mix(in srgb, var(--mg-slot-1) 60%, var(--mg-muted));
+}
+
+.memory-graph-legend i.is-cold {
+  height: 2px;
+  background: var(--mg-line);
+}
+
+/* ---------------------------------------------------------------- 简介卡 */
+
+/* 卡片贴着节点浮出，所以绝对定位、随布局重新量位置（见 placeDetail）。 */
 .memory-graph-detail {
   position: absolute;
   z-index: 2;
   box-sizing: border-box;
   max-height: 46%;
   overflow: auto;
-  padding: 10px 12px;
-  border: 1px solid rgba(124, 92, 255, 0.25);
-  border-left: 3px solid #7c5cff;
-  border-radius: 10px;
-  background: var(--r-surface, #f3f3ee);
-  box-shadow: 0 6px 18px rgba(20, 24, 18, 0.14);
+  padding: 12px 14px 10px;
+  border: 1px solid var(--mg-line);
+  border-radius: 14px;
+  background: var(--mg-surface);
+  box-shadow: 0 12px 30px rgba(24, 22, 48, 0.16), 0 1px 0 rgba(255, 255, 255, 0.9) inset;
 }
+
+.memory-graph-detail::-webkit-scrollbar {
+  width: 6px;
+}
+
+.memory-graph-detail::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--mg-line);
+}
+
+/* 卡片是「贴着某个节点」的，纵向位移由 placeDetail 用内联样式给，
+   所以不做位移动画——和它抢 transform 会让卡片先错位再归位。 */
 
 .is-fullscreen .memory-graph-detail {
   max-height: 34vh;
@@ -855,14 +1157,22 @@ function relationSpan(edge: MemoryLayoutEdge): string {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
+  margin-bottom: 2px;
+}
+
+.memory-graph-detail-head strong {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .memory-graph-detail-close {
   margin-left: auto;
-  padding: 0 2px;
+  padding: 0 3px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
-  color: var(--r-muted, #828a7c);
+  color: var(--mg-muted);
   font: inherit;
   font-size: 15px;
   line-height: 1;
@@ -870,62 +1180,87 @@ function relationSpan(edge: MemoryLayoutEdge): string {
 }
 
 .memory-graph-detail-close:hover {
-  color: var(--r-fg, #2b2f28);
+  background: color-mix(in srgb, var(--mg-line) 45%, transparent);
+  color: var(--mg-ink);
 }
 
 .memory-graph-summary {
-  color: var(--r-fg, #2b2f28);
+  color: var(--mg-ink);
 }
 
 .memory-graph-detail-actions {
-  margin-top: 6px;
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.memory-graph-detail-actions .memory-graph-tool {
+  border-color: var(--mg-line);
 }
 
 .memory-graph-detail-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning-text, #7d5f14) 14%, transparent);
   color: var(--warning-text, #7d5f14);
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 .memory-graph-detail p {
-  margin: 4px 0;
+  margin: 3px 0;
+  color: var(--mg-muted);
   font-size: 12px;
+  line-height: 1.55;
 }
 
 .memory-graph-relations {
-  margin: 6px 0 0;
-  padding-left: 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
   font-size: 12px;
 }
 
 .memory-graph-relations li {
-  margin-bottom: 4px;
+  padding: 6px 0;
+  border-top: 1px solid color-mix(in srgb, var(--mg-line) 60%, transparent);
+}
+
+.memory-graph-relations li > span:first-child {
+  color: var(--mg-ink);
 }
 
 .memory-graph-edge-span {
   margin-left: 6px;
-  color: var(--r-muted, #828a7c);
+  color: var(--mg-muted);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .memory-graph-edge-summary {
   display: block;
   margin-top: 2px;
-  color: var(--r-muted, #828a7c);
+  color: var(--mg-muted);
   font-size: 11px;
 }
 
 .memory-graph-source {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--r-focus, #5f7f14);
+  color: var(--mg-accent);
   font: inherit;
   font-size: 11px;
   text-align: left;
   cursor: pointer;
   text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.memory-graph-source:hover {
+  opacity: 0.75;
 }
 
 .memory-graph-center-jump {
