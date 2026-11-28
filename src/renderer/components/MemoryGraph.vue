@@ -587,7 +587,7 @@ function relationSpan(edge: MemoryLayoutEdge): string {
                 v-for="edge in straightEdges"
                 :key="edge.id"
                 class="memory-graph-edge"
-                :class="[recencyClass(edge), { 'is-dim': !edgeLit(edge.id) }]"
+                :class="[recencyClass(edge), { 'is-dim': !edgeLit(edge.id), 'is-new': edge.changedNow }]"
                 :d="curves.get(edge.id)?.d"
                 :data-edge-id="edge.id"
                 :data-from="edge.from"
@@ -683,6 +683,9 @@ function relationSpan(edge: MemoryLayoutEdge): string {
           <header class="memory-graph-detail-head">
             <strong>{{ selectedNode.name }}</strong>
             <span v-if="!selectedNode.known" class="subtle">记忆里还没有这个人</span>
+            <span v-if="selectedNode.revealAlias && selectedNode.name === selectedNode.revealAlias" class="memory-graph-detail-tag is-quiet">
+              真名未揭晓
+            </span>
             <span v-if="selectedNode.accuracy !== 'normal'" class="memory-graph-detail-tag">
               {{ selectedNode.accuracy === 'review' ? '待复核' : '存疑' }}
             </span>
@@ -703,6 +706,13 @@ function relationSpan(edge: MemoryLayoutEdge): string {
             <li v-for="edge in selectedRelations" :key="edge.id">
               <span>{{ edge.from }} — {{ edge.to }}：{{ edge.relation }}</span>
               <span class="memory-graph-edge-span">{{ relationSpan(edge) }}</span>
+              <span v-if="edge.changedNow" class="memory-graph-detail-tag is-fresh">本章变化</span>
+              <!-- 关系的演化线：读者要能看出它是从「陌生」一路变成「反目」的。 -->
+              <ol v-if="edge.stages.length > 1" class="memory-graph-stage-list">
+                <li v-for="stage in edge.stages" :key="`${stage.type}-${stage.chapterTitle}`">
+                  {{ stage.chapterTitle }} · {{ stage.type }}
+                </li>
+              </ol>
               <span v-if="edge.accuracy !== 'normal'" class="memory-graph-detail-tag">
                 {{ edge.accuracy === 'review' ? '待复核' : '存疑' }}
               </span>
@@ -735,6 +745,7 @@ function relationSpan(edge: MemoryLayoutEdge): string {
 
       <!-- 线的深浅不是装饰：它表示这层关系最近还在不在。没有进度切片时不显示（全量模式统一按未知上色）。 -->
       <div v-if="slicing && layout.nodes.length" class="memory-graph-legend" aria-hidden="true">
+        <span><i class="is-new" />本章变化</span>
         <span><i class="is-fresh" />最近</span>
         <span><i class="is-warm" />近几章</span>
         <span><i class="is-cold" />早先</span>
@@ -958,6 +969,19 @@ function relationSpan(edge: MemoryLayoutEdge): string {
 .memory-graph-edge.is-dim {
   opacity: 0.16;
 }
+
+/* 本章刚变的关系：换成琥珀色压在活跃度色之上，读者一眼看到「这一章发生了什么」。 */
+.memory-graph-edge.is-new {
+  stroke: var(--mg-slot-2);
+  stroke-width: 2.4;
+  stroke-opacity: 0.95;
+}
+
+.memory-graph-legend i.is-new {
+  height: 3px;
+  background: var(--mg-slot-2);
+}
+
 
 .memory-graph-selfloop {
   fill: none;
@@ -1196,6 +1220,30 @@ function relationSpan(edge: MemoryLayoutEdge): string {
 
 .memory-graph-detail-actions .memory-graph-tool {
   border-color: var(--mg-line);
+}
+
+.memory-graph-detail-tag.is-quiet {
+  background: color-mix(in srgb, var(--mg-line) 55%, transparent);
+  color: var(--mg-muted);
+}
+
+.memory-graph-detail-tag.is-fresh {
+  background: color-mix(in srgb, var(--mg-slot-2) 18%, transparent);
+  color: var(--mg-slot-2);
+}
+
+.memory-graph-stage-list {
+  margin: 4px 0 2px;
+  padding: 0 0 0 8px;
+  border-left: 1px dashed var(--mg-line);
+  list-style: none;
+  color: var(--mg-muted);
+  font-size: 11px;
+}
+
+.memory-graph-stage-list li {
+  padding: 1px 0;
+  border: 0;
 }
 
 .memory-graph-detail-tag {

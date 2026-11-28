@@ -1,5 +1,23 @@
 # HANDOFF
 
+## 关系按章重放 + 身份揭晓门（2026-11-29，本轮完成）
+
+- 做到哪：在 `feat/character-graph-r2` 上继续 3 个提交（契约/图数据层/组件接线）。
+  ① 契约：`AiMemoryRelation.stages`（每段带自己的 citation）、`AiMemoryCharacter.reveal = { alias, source }`；
+  关系的身份从「人 + 词」改成「哪两个人」，同一对人物的关系演进收进 stages。
+  ② 抽取：schema 与内置提示词同步要求 stages / reveal；阶段里引用无效的那段跳过，其余照收。
+  ③ 图数据层：`annotateMemoryGraphChapters` 解析阶段与揭晓的章序号，`sliceMemoryGraph` 变成「按章重放」——
+  关系词取当前进度最后成立的阶段，`changedNow` 标出「这一章刚变」，揭晓前节点名与边标签都换成代称。
+  ④ 组件：本章变化的关系用琥珀色高亮 + 图例；卡片里列出阶段时间线、标「真名未揭晓」；
+  记忆列表（Reader 侧）用同一套揭晓口径，避免同一页出现两个名字。
+- 关键取舍：认不出章节的阶段/揭晓一律按「还没发生」处理（宁可少显示，也不提前抖设定）；
+  不做自动合并同名（沿用渲染层别名归一 + 按人对归并）。
+- 验证：`npm run typecheck` 0；`npm run build` 0；`npx vitest run --maxWorkers=4` → 全绿（2451 用例）；
+  预览截图 `~/.capy/work/character-graph/graph-replay.png`（第 34 章进度：两条 stage 落在 34 章的边变色，
+  「紫衣男子」仍是代称）。
+- 未验证：真机 `prefers-reduced-motion`、触屏捏合；真实模型是否稳定产出 stages / reveal（需重跑一次记忆）。
+- 下一步第一条命令：`npx vitest run --maxWorkers=4`（复核），然后 `git log --oneline -4`。
+
 ## 人物关系图重做（2026-11-29，本轮完成）
 
 - 做到哪：分支 `feat/character-graph-r2`（从 master ed93055 拉出，3 个提交）。

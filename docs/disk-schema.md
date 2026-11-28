@@ -190,6 +190,14 @@
 
 对齐 `AiMemoryFile` v1。文件不存在时表示尚未生成新记忆；损坏时按无新记忆处理，不影响旧 `characters.json` 或阅读器启动。
 
+条目可以带章节坐标的可选字段，用来按阅读进度重放而不是只做全量展示：
+
+- `characters[].reveal = { alias, source }`：真名揭晓门。`source` 那一章之前，界面只显示 `alias`（代称）。
+- `relations[].stages = [{ type, chapterId, chapterTitle, paragraphIndex, excerpt }]`：关系演化阶段，按章节升序；
+  读到第 N 章时显示最后一段成立的 `type`，`relation` 字段只作为缺阶段时的兜底。
+
+两条旧字段（`uptoChapterId` / `coveredChapterIds`）只决定「哪些章整理过」，不参与显示。
+
 `uptoChapterId` 只是水位；`coveredChapterIds` 记录真正送过模型的章。增量更新按这份名单判断「哪几章还没整理」，
 所以跳读、中途失败留下的空洞会在下一次「更新记忆」时自动补上。老记忆没有这份名单时退回水位口径（只处理水位之后的章）。
 

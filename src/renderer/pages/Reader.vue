@@ -1696,6 +1696,32 @@ function openMemoryGraphAt(name: string): void {
   void nextTick(() => memoryGraphPanel.value?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
 }
 
+
+/**
+ * 记忆列表里的显示名：真名揭晓门在列表上同样生效。
+ *
+ * 图在「读到第 N 章」处用代称，列表却写真名的话，同一页会出现两个名字，
+ * 而且列表是最容易被顺手截图外传的地方——它必须和图用同一个口径。
+ */
+const memoryRevealNames = computed(() => {
+  const names = new Map<string, string>()
+  for (const item of memoryData.value?.characters ?? []) {
+    if (!item.reveal) continue
+    const revealIndex = book.value?.chapters?.find((chapter) => chapter.id === item.reveal!.source.chapterId)?.index
+    // 认不出揭晓章 = 证明不了可以显示真名，和图上口径一致。
+    if (revealIndex === undefined || revealIndex > memoryGraphUpto.value) names.set(item.name, item.reveal.alias)
+  }
+  return names
+})
+
+function memoryName(name: string): string {
+  return memoryRevealNames.value.get(name) ?? name
+}
+
+function memoryCharacterLabel(item: AiMemoryCharacter): string {
+  return memoryName(item.name)
+}
+
 async function jumpToAnnotation(a: Annotation) {
   if (!book.value) return
   const ch = chapters.value.find((c) => c.id === a.chapterId)
@@ -5372,7 +5398,7 @@ onUnmounted(() => {
                   <section v-if="visibleMemoryCharacters.length" class="memory-section is-characters">
                     <h3>人物</h3>
                     <details v-for="item in visibleMemoryCharacters" :key="item.id" class="memory-item">
-                      <summary><strong>{{ item.name }}</strong><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
+                      <summary><strong>{{ memoryCharacterLabel(item) }}</strong><span v-if="memoryRevealNames.has(item.name)" class="memory-reveal-tag">真名未揭晓</span><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
                       <p>{{ item.role }} · {{ item.status }}</p><p v-if="item.aliases.length">别名：{{ item.aliases.join('、') }}<span v-if="item.userEditedAliases">（用户修正）</span></p><p>{{ item.summary }}<span v-if="item.userEditedSummary">（用户修正）</span></p>
                       <button v-for="source in item.sources" :key="source.id" class="memory-source" type="button" :disabled="memorySourceJumping" @click="jumpToMemorySource(source)">{{ source.chapterTitle }} · 第 {{ source.paragraphIndex + 1 }} 段：{{ source.excerpt }} · 查看原文</button>
                       <div class="memory-item-actions">
@@ -5394,7 +5420,7 @@ onUnmounted(() => {
                   <section v-if="visibleMemoryRelations.length" class="memory-section is-relations">
                     <h3>关系</h3>
                     <details v-for="item in visibleMemoryRelations" :key="item.id" class="memory-item">
-                      <summary><strong>{{ item.from }} — {{ item.to }}：{{ item.relation }}</strong><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
+                      <summary><strong>{{ memoryName(item.from) }} — {{ memoryName(item.to) }}：{{ item.relation }}</strong><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
                       <p>{{ item.status }} · {{ item.summary }}<span v-if="item.userEditedSummary">（用户修正）</span></p>
                       <button v-for="source in item.sources" :key="source.id" class="memory-source" type="button" :disabled="memorySourceJumping" @click="jumpToMemorySource(source)">{{ source.chapterTitle }} · 第 {{ source.paragraphIndex + 1 }} 段：{{ source.excerpt }} · 查看原文</button>
                       <div class="memory-item-actions">
@@ -7890,6 +7916,18 @@ onUnmounted(() => {
 .wordbook-term:focus-visible {
   outline: 2px solid var(--r-focus);
   outline-offset: 2px;
+}
+
+/* 「真名未揭晓」是提示不是警告：用中性灰，别和存疑/待复核抢注意力。 */
+.memory-reveal-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(120, 128, 112, 0.14);
+  color: #6b7264;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .memory-accuracy-tag {

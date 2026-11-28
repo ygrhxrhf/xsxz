@@ -203,6 +203,61 @@ function crowdMemory(): AiMemoryFile {
 
 const CROWD_CHAPTERS = [{ id: 'c1', index: 1, title: '第1章' }]
 
+describe('MemoryGraph（按章重放与身份揭晓）', () => {
+  /** 顾清的真名第 3 章才揭晓；这条关系第 1 章陌生、第 2 章相识。 */
+  function stagedMemory(): AiMemoryFile {
+    return {
+      version: 1,
+      characters: [
+        {
+          id: 'c1', name: '顾清', aliases: [], role: '主角', status: '调查',
+          reveal: { alias: '黑衣人', source: citation('第3章') },
+          summary: '主角说明', sources: [citation('第1章')], accuracy: 'normal', updatedAt: '',
+        },
+        {
+          id: 'c2', name: '顾远', aliases: [], role: '父亲', status: '失踪',
+          summary: '', sources: [citation('第1章')], accuracy: 'normal', updatedAt: '',
+        },
+      ],
+      relations: [{
+        id: 'r1', from: '顾清', to: '顾远', relation: '相识', status: '持续',
+        stages: [{ ...citation('第1章'), type: '陌生' }, { ...citation('第2章'), type: '相识' }],
+        summary: '', sources: [citation('第1章')], accuracy: 'normal', updatedAt: '',
+      }],
+      foreshadows: [],
+      events: [],
+      updatedAt: '',
+    }
+  }
+
+  it('本章刚变的关系带 is-new，进度没变到那一章就不带', async () => {
+    const atTwo = await mountGraph(stagedMemory(), { chapters: CHAPTERS, uptoChapterIndex: 2 })
+    expect(document.querySelectorAll('.memory-graph-edge.is-new')).toHaveLength(1)
+    atTwo.app.unmount()
+    document.body.innerHTML = ''
+
+    const atOne = await mountGraph(stagedMemory(), { chapters: CHAPTERS, uptoChapterIndex: 1 })
+    expect(document.querySelectorAll('.memory-graph-edge.is-new')).toHaveLength(1)
+    // 关系词跟着进度走：第 1 章还是「陌生」。
+    expect(document.querySelector('.memory-graph-edge')?.getAttribute('data-relation')).toBe('陌生')
+    atOne.app.unmount()
+  })
+
+  it('揭晓前节点用代称，卡片标「真名未揭晓」并列出阶段', async () => {
+    const { app } = await mountGraph(stagedMemory(), { chapters: CHAPTERS, uptoChapterIndex: 2 })
+    // data-node-id 仍是归一后的主名，界面上看到的是代称。
+    expect(node('顾清')?.getAttribute('aria-label')).toBe('人物：黑衣人')
+    expect(node('黑衣人')).toBeNull()
+
+    click(node('顾清'))
+    await nextTick()
+    const detail = document.querySelector('.memory-graph-detail')
+    expect(detail?.textContent).toContain('真名未揭晓')
+    expect(detail?.querySelectorAll('.memory-graph-stage-list li')).toHaveLength(2)
+    app.unmount()
+  })
+})
+
 describe('MemoryGraph（按阅读进度切片）', () => {
   it('传 uptoChapterIndex 后节点与边都变少，没来源的关系也不显示', async () => {
     const full = await mountGraph(memory())
