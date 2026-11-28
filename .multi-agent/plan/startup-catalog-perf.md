@@ -109,3 +109,5 @@
       - 验：`npx vitest run` → 232 文件 / 2429 用例全绿
       - 验：真机 `spawn → 模块开始执行` 2721ms → **1845ms**；`spawn → 界面可点` 2111ms → **1673ms**
 - [ ] 待办：`@ghostery/adblocker`（冷载 1725ms）、`@modelcontextprotocol/sdk`（3120ms）、`@mariozechner/pi-agent-core`（1039ms）同样懒加载
+- [x] `@ghostery/adblocker` 同样懒加载（`src/main/adfilter` 用 `lazyRequire`），真机 spawn → 界面可点 **1673ms → 1364ms**
+- [ ] 待办：`@modelcontextprotocol/sdk`（3120ms）与 `@mariozechner/pi-*`（1039ms）在模块顶层就用 `Type` 构 schema，需要改造成工厂函数才能懒加载
