@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { access, mkdir, readFile, rm } from 'node:fs/promises'
+import { access, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Book, BookListItem, BookOverviewView, Settings } from '../shared/types'
 import { DEFAULT_AI_PREFS } from '../shared/types'
@@ -8,6 +8,7 @@ import type { AiQueue } from './aiScheduler'
 import { atomicWriteText, bookDir, getBook, listBooks, readChapter, recordAiUsage } from './library'
 import { getApiKey, getSettings, assertTrustedAiEndpoint, resolveEffectiveAiProvider } from './settings'
 import { isLibraryRestoring } from './libraryMaintenance'
+import { runLimited } from './concurrency'
 import { estimateAiTokens } from './aiBudget'
 import { monthlyBudgetStatus, reserveAutomaticTokens } from './aiMonthlyBudget'
 
@@ -87,23 +88,55 @@ function sanitizeReduceCache(value: unknown): Record<string, string> {
   return out
 }
 
+/**
+ * 已解析的概览文件，键是 mtime。
+ *
+ * 书库上千本时，列表装饰要给每本读一次 `ai/bookOverview.json`：实测 1047 本无上限并发
+ * 要 3.6s。改成先 stat 再按 mtime 命中缓存后，只有第一次要真正解析，
+ * 之后每次列表只花一次 stat 的钱。
+ */
+const overviewFileCache = new Map<string, { mtimeMs: number; file: OverviewFile }>()
+
+/** 缓存里的对象是共享的：调用方会就地改（生成流程改了再写盘），所以一律给副本。 */
+function cloneOverview(file: OverviewFile): OverviewFile {
+  return {
+    ...file,
+    chapterSummaries: { ...file.chapterSummaries },
+    reduceCache: file.reduceCache ? { ...file.reduceCache } : undefined,
+  }
+}
+
+const OVERVIEW_LIST_CONCURRENCY = 16
+
 async function readOverview(bookId: string): Promise<OverviewFile> {
+  let mtimeMs: number
+  try {
+    mtimeMs = (await stat(overviewPath(bookId))).mtimeMs
+  } catch {
+    overviewFileCache.delete(bookId) /* 没有概览：不占内存 */
+    return emptyFile()
+  }
+  const cached = overviewFileCache.get(bookId)
+  if (cached && cached.mtimeMs === mtimeMs) return cloneOverview(cached.file)
   try {
     const value: unknown = JSON.parse(await readFile(overviewPath(bookId), 'utf-8'))
     if (value && typeof value === 'object' && (value as OverviewFile).version === 1) {
       const file = value as OverviewFile
-      return {
+      const parsed: OverviewFile = {
         ...emptyFile(), ...file,
         text: typeof file.text === 'string' ? file.text : '',
         chapterSummaries: file.chapterSummaries && typeof file.chapterSummaries === 'object' ? file.chapterSummaries : {},
         reduceCache: sanitizeReduceCache(file.reduceCache),
       }
+      overviewFileCache.set(bookId, { mtimeMs, file: parsed })
+      return cloneOverview(parsed)
     }
   } catch { /* absent or damaged file: start safely */ }
   return emptyFile()
 }
 
 async function saveOverview(bookId: string, file: OverviewFile): Promise<void> {
+  overviewFileCache.delete(bookId)
   await mkdir(join(bookDir(bookId), 'ai'), { recursive: true })
   file.updatedAt = new Date().toISOString()
   await atomicWriteText(overviewPath(bookId), JSON.stringify(file, null, 2))
@@ -284,15 +317,24 @@ export class BookOverviewService {
    */
   private async adoptInterrupted(): Promise<void> {
     try {
-      for (const item of await listBooks()) {
-        try { await access(requestMarkerPath(item.id)) }
-        catch { continue }
+      const items = await listBooks()
+      // 上千本书逐个探测登记标记就是上千次串行 stat：并发探测，别把开机拖住。
+      const marked: string[] = []
+      await runLimited(items, OVERVIEW_LIST_CONCURRENCY, async (item) => {
+        try {
+          await access(requestMarkerPath(item.id))
+          marked.push(item.id)
+        } catch {
+          /* 没有登记标记：存量书，不碰 */
+        }
+      })
+      for (const id of marked) {
         // 有登记标记但已经写完的（标记没来得及清）直接回收。
-        if ((await readOverview(item.id)).text) {
-          await this.clearRequested(item.id)
+        if ((await readOverview(id)).text) {
+          await this.clearRequested(id)
           continue
         }
-        this.requested.add(item.id)
+        this.requested.add(id)
       }
     } catch (error) {
       console.warn('全书概览续做扫描失败：', error)
@@ -324,10 +366,15 @@ export class BookOverviewService {
   }
 
   async decorate(items: BookListItem[], settings: Settings): Promise<BookListItem[]> {
-    return Promise.all(items.map(async (item) => ({
-      ...item,
-      overview: await this.viewFor(targetOfListItem(item), settings),
-    })))
+    // 上千本书时不能一次并发读完：Windows 上 1047 个并发 readFile 要 3.6s，限成 16 路只要 0.9s，
+    // 而且不会把主进程的 I/O 队列堵满（列表返回前，别的 IPC 也要读盘）。
+    const decorated: BookListItem[] = new Array(items.length)
+    const indexes = items.map((_, index) => index)
+    await runLimited(indexes, OVERVIEW_LIST_CONCURRENCY, async (index) => {
+      const item = items[index]!
+      decorated[index] = { ...item, overview: await this.viewFor(targetOfListItem(item), settings) }
+    })
+    return decorated
   }
 
   private async viewFor(item: OverviewTarget, settings: Settings): Promise<BookOverviewView> {

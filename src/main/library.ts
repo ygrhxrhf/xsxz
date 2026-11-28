@@ -4,6 +4,7 @@ import { basename, extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { atomicWriteText, type AtomicWriteOptions } from './atomicFile'
 import { withLibraryWrite } from './libraryMaintenance'
+import { runLimited } from './concurrency'
 export { atomicWriteText } from './atomicFile'
 import type {
   AiBookUsage,
@@ -440,19 +441,6 @@ const INDEX_VERSION = 2
  * 上限压住是因为并发太高会让机械盘 / 杀软排队，反而更慢。
  */
 const LIBRARY_IO_CONCURRENCY = 32
-
-/** 有界并发跑一遍（保持结果与顺序无关，调用方自己收集）。 */
-async function runLimited<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
-  let next = 0
-  const runners = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
-    for (;;) {
-      const index = next++
-      if (index >= items.length) return
-      await worker(items[index]!)
-    }
-  })
-  await Promise.all(runners)
-}
 
 async function readIndex(): Promise<IndexData | null> {
   try {
