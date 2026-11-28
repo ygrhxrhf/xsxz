@@ -599,3 +599,28 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 规则市场面板的「已订阅来源」只记在本次会话内（契约里没有「列出订阅来源」的频道），
   重开应用后地址由主机的 `rule-market.json` 保留，重新订阅同址即可。
 
+
+## 只读检索改指向本地 Crafty（2026-11-29，本轮完成）
+
+- 做到哪：阅读 Agent 的笔记库检索不再连 `mcp.craft.do`，改连同一 Crafty 站点的 `POST /api/mcp`，
+  与「推送到 Crafty」共用一份地址 + 一枚写入令牌；`settings.craftMcpUrl` 这一格整体删掉
+  （settings 加密读写、shared types 三个字段、agentBridge 禁止键、Reader 侧栏面板改成跟随 Crafty 连接）。
+  1. `craftPush.ts`：`normalizeCraftEndpoint` 剥掉 `/api/mcp` 与 `/api/v1/import/markdown` 后缀，
+     新增 `craftMcpUrl(endpoint)`——读与写不可能指向两个站点。
+  2. `mcpClient/types.ts`：白名单换成 Crafty 的 `documents_list` / `documents_search` / `document_read`；
+     `isCraftyMcpUrl` 认 http/https 的 `/api/mcp`、拒带 userinfo 的 URL（本机自建常是 http://localhost:3000）。
+  3. `mcpClient/craftSession.ts`：会话带 `Authorization: Bearer`；SDK 建连后会再开一条 GET SSE 流，
+     Crafty 的 GET 是说明页，所以用自定义 `fetch` 把 GET 回成 405（规范允许服务端不提供该流）。
+  4. `mcpClient/index.ts`：目标从 `craft-push.json` 的地址 + 令牌同一次读取推导；地址或令牌变化即重建会话。
+  5. `agentTools.ts`：Crafty 回的是 `JSON.stringify`，引用改成按 id/标题/片段抽（`crafty:<id>`），
+     解析不出 JSON 才回退到原来的行启发式。
+  6. `craft.configure` 成功后主动 `disconnectCraft()`：同一份凭据，不能让旧连接还指着旧站点。
+- 验证：`npm run typecheck`（node + web）0；`npm run build` 0；`npx vitest run src/main/mcpClient` 7/7、
+  `craftPush` + `craftIpc` 21/21；全量 `npm test` 2436 通过（`aiEvidenceIndex` / `browseState` 两条
+  在满并发下超时，单独重跑 13/13、7/7 绿，属本文件已知负载假红）。
+  真机：本机 `next dev` + 自证令牌，`initialize`→`tools/list`→`tools/call` 三跳全通，
+  write 档令牌能读（该路由不校验档位）、坏令牌 401。
+- 未验证/边界：Electron 界面没有点开走一遍（面板沿用原结构，类型与构建通过）；外部引用暂不带可点击 URL
+  （Crafty 文档页路由本轮没核实）。
+- 下一步第一条命令：`git log --oneline -3` 复核；分支 `feat/crafty-mcp-read` 已开 PR，
+  等 CI 与评审后再合。建议二（Crafty 导出端点 → 阅读器）另开一轮。
