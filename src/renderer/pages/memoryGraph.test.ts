@@ -393,6 +393,78 @@ describe('sliceMemoryGraph（按阅读进度切片）', () => {
   })
 })
 
+describe('按章重放与身份揭晓门', () => {
+  const CHAPTERS_THREE = [
+    { id: 'c1', index: 1, title: '第1章' },
+    { id: 'c2', index: 2, title: '第2章' },
+    { id: 'c3', index: 3, title: '第3章' },
+  ]
+
+  function staged() {
+    return buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙')],
+      relations: [relation('甲', '乙', '反目', {
+        stages: [
+          { ...citation('第1章'), type: '陌生' },
+          { ...citation('第2章'), type: '师徒' },
+          { ...citation('第3章'), type: '反目' },
+        ],
+      })],
+    }))
+  }
+
+  it('读到第 N 章时关系显示的是当时那个说法，不是模型最后写的词', () => {
+    const graph = staged()
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 1).edges[0]?.relation).toBe('陌生')
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 2).edges[0]?.relation).toBe('师徒')
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 3).edges[0]?.relation).toBe('反目')
+    // 阶段本身就是「到这一章为止发生了什么」，所以进度不到的阶段不能出现。
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 2).edges[0]?.stages.map((stage) => stage.type))
+      .toEqual(['陌生', '师徒'])
+  })
+
+  it('只有「这一章正好发生」的阶段才算本章变化', () => {
+    expect(sliceMemoryGraph(staged(), CHAPTERS_THREE, 2).edges[0]?.changedNow).toBe(true)
+    // 阶段只落在第 1 章的线，读到第 2 章时没有新变化。
+    const once = buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙')],
+      relations: [relation('甲', '乙', '师徒', { stages: [{ ...citation('第1章'), type: '师徒' }] })],
+    }))
+    expect(sliceMemoryGraph(once, CHAPTERS_THREE, 1).edges[0]?.changedNow).toBe(true)
+    expect(sliceMemoryGraph(once, CHAPTERS_THREE, 2).edges[0]?.changedNow).toBe(false)
+  })
+
+  it('身份揭晓门：揭晓章之前标签用代称，连边上的名字一起换', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [
+        character('顾清', { reveal: { alias: '黑衣人', source: citation('第3章') } }),
+        character('顾远'),
+      ],
+      relations: [relation('顾清', '顾远', '父女')],
+    }))
+    const before = sliceMemoryGraph(graph, CHAPTERS_THREE, 2)
+    expect(before.nodes.find((node) => node.id === '顾清')?.name).toBe('黑衣人')
+    expect(before.edges[0]?.fromLabel).toBe('黑衣人')
+    expect(before.edges[0]?.toLabel).toBe('顾远')
+    const after = sliceMemoryGraph(graph, CHAPTERS_THREE, 3)
+    expect(after.nodes.find((node) => node.id === '顾清')?.name).toBe('顾清')
+    expect(after.edges[0]?.fromLabel).toBe('顾清')
+  })
+
+  it('同一对人物的新旧两条记录合成一条边，阶段并在一起', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙')],
+      relations: [
+        relation('甲', '乙', '师徒', { stages: [{ ...citation('第1章'), type: '师徒' }] }),
+        relation('乙', '甲', '反目', { stages: [{ ...citation('第3章'), type: '反目' }] }),
+      ],
+    }))
+    expect(graph.edges).toHaveLength(1)
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 1).edges[0]?.relation).toBe('师徒')
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 3).edges[0]?.relation).toBe('反目')
+  })
+})
+
 describe('layoutMemoryGraph', () => {
   function sampleGraph() {
     return buildMemoryGraph(memoryFile({

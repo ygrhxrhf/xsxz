@@ -34,6 +34,16 @@ export interface MemoryGraphNode {
   aliases: string[]
   summary: string
   accuracy: MemoryAccuracy
+  /**
+   * 真名揭晓门：`revealSource` 那一章之前，标签用 `revealAlias`（「黑衣人」）。
+   *
+   * 切片的返回图会把 `name` 直接换成当时可见的写法，所以组件只需读 name；
+   * 这两个字段留着给切片判断用，不必在界面上显示。
+   */
+  revealAlias?: string
+  revealSource?: AiCitation
+  /** 揭晓章的序号（annotateMemoryGraphChapters 填）；认不出时省略 = 无法证明可以显示真名。 */
+  revealChapterIndex?: number
 }
 
 export interface MemoryGraphEdge {
@@ -52,6 +62,25 @@ export interface MemoryGraphEdge {
   /** 最早/最晚来源落在第几章（由 annotateMemoryGraphChapters 填，认不出时省略）。 */
   firstChapterIndex?: number
   lastChapterIndex?: number
+  /**
+   * 到当前进度为止已经发生的演化阶段，按章节升序；`relation` 等于最后一段的说法。
+   * 阶段自带章节坐标，所以「读到第 N 章时它是什么关系」是可以逐段重放的。
+   */
+  stages: MemoryGraphStage[]
+  /** 本章（当前进度那一章）刚出现的阶段变化：界面用它高亮「这一章变了」。 */
+  changedNow: boolean
+  /** 显示用的两端名字（揭晓前是代称）；`from` / `to` 始终是归一后的主名，不拿来显示。 */
+  fromLabel: string
+  toLabel: string
+}
+
+/** 关系演化的一段：第 `chapterIndex` 章时它变成了 `type`。 */
+export interface MemoryGraphStage {
+  type: string
+  chapterTitle: string
+  chapterId?: string
+  /** 解析出的章序号；认不出时省略，切片时这一段不显示（认不出就当还没发生）。 */
+  chapterIndex?: number
 }
 
 export interface MemoryGraph {
@@ -211,6 +240,7 @@ interface MergedRelation {
   summary: string
   accuracy: MemoryAccuracy
   sources: AiCitation[]
+  stages: MemoryGraphStage[]
   /** 合并了几条原始关系：详情块里可以写「另有 2 次记载」。 */
   occurrences: number
 }
@@ -239,12 +269,19 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
     const to = canonical(item.to)
     // 端点为空的关系画不出来，也不该造出一个空名节点。
     if (!from || !to) continue
-    // 无向键：A—B 与 B—A 是同一层关系，关系词也归一，否则「师徒」「师父」会画出两条重叠的线。
+    // 无向键：A—B 与 B—A 是同一层关系；同一对人之间也只画一条边——
+    // 关系的演化（师徒 → 反目）由 stages 表达，不再靠多画一条线。
     const pair = from === to ? from : [from, to].sort(naturalCompare).join('\u0000')
-    const key = `${pair}\u0000${normalizeRelationWord(item.relation)}`
-    const existing = merged.get(key)
+    const stages = (item.stages ?? []).map((stage) => ({
+      type: stage.type,
+      chapterId: stage.chapterId,
+      chapterTitle: stage.chapterTitle,
+      paragraphIndex: stage.paragraphIndex,
+      excerpt: stage.excerpt,
+    }))
+    const existing = merged.get(pair)
     if (!existing) {
-      merged.set(key, {
+      merged.set(pair, {
         from,
         to,
         relation: item.relation.trim(),
@@ -252,6 +289,7 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
         summary: item.summary.trim(),
         accuracy: item.accuracy,
         sources: [...item.sources],
+        stages,
         occurrences: 1,
       })
       continue
@@ -260,6 +298,11 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
     existing.accuracy = existing.accuracy === 'normal' ? item.accuracy : existing.accuracy
     if (!existing.summary && item.summary.trim()) existing.summary = item.summary.trim()
     if (!existing.status && item.status.trim()) existing.status = item.status.trim()
+    for (const stage of stages) {
+      if (!existing.stages.some((known) => known.type === stage.type && known.chapterId === stage.chapterId)) {
+        existing.stages.push(stage)
+      }
+    }
     for (const source of item.sources) {
       if (!existing.sources.some((known) => known.id === source.id)) existing.sources.push(source)
     }
@@ -286,6 +329,9 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
         summary: character?.summary ?? '',
         // 没有人物卡就没有「准确度」可言，按正常处理；存疑只在卡片上标注。
         accuracy: character?.accuracy ?? ('normal' as MemoryAccuracy),
+        ...(character?.reveal
+          ? { revealAlias: character.reveal.alias, revealSource: character.reveal.source }
+          : {}),
       }
     })
     .sort(byDegreeThenName)
@@ -311,14 +357,24 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
 
   const edges: MemoryGraphEdge[] = ranked.map((item, index) => {
     const { first, last } = sourceExtremes(item.sources)
+    // 阶段按章节先后排好，当前说法就是最后一段：模型写的 relation 常常停在最初那个词上。
+    const stages = [...item.stages].sort((left, right) => naturalCompare(left.chapterTitle, right.chapterTitle))
     return {
       id: index,
       from: item.from,
       to: item.to,
-      relation: item.relation,
+      relation: stages.at(-1)?.type ?? item.relation,
       status: item.status,
       summary: item.summary,
       accuracy: item.accuracy,
+      stages: stages.map((stage) => ({
+        type: stage.type,
+        chapterTitle: stage.chapterTitle,
+        ...(stage.chapterId ? { chapterId: stage.chapterId } : {}),
+      })),
+      changedNow: false,
+      fromLabel: item.from,
+      toLabel: item.to,
       ...(first ? { firstSource: first } : {}),
       ...(last ? { lastSource: last } : {}),
     }
@@ -415,10 +471,11 @@ export function memoryGraphChapterIndex(
 }
 
 /**
- * 给边补上「最早 / 最晚来源在第几章」，返回新对象（不改入参）。
+ * 给边补上「最早 / 最晚来源在第几章」、给每个阶段和身份揭晓补上章序号，返回新对象（不改入参）。
  *
  * 组件拿它决定边的深浅（最近还在发生的关系更亮）与详情块的「第 N 章起」；
- * 切片也用它判断一条关系在读者当前进度上成不成立。认不出的章节不进字段。
+ * 切片用它判断一条关系在读者当前进度上成不成立、当前说法是哪一段。
+ * 认不出的章节不进字段——认不出就当「还没发生」，宁可少显示也不提前抖设定。
  */
 export function annotateMemoryGraphChapters(
   graph: MemoryGraph,
@@ -429,18 +486,36 @@ export function annotateMemoryGraphChapters(
   const edges = graph.edges.map((edge) => {
     const first = chapterIndexOfSource(edge.firstSource, byId, byTitle, list)
     const last = chapterIndexOfSource(edge.lastSource, byId, byTitle, list)
-    const { firstChapterIndex: _first, lastChapterIndex: _last, ...rest } = edge
+    const stages = edge.stages.map((stage) => {
+      const at = chapterIndexOfSource(
+        { id: '', chapterId: stage.chapterId ?? '', chapterTitle: stage.chapterTitle, paragraphIndex: 0, excerpt: '' },
+        byId, byTitle, list,
+      )
+      return { ...stage, ...(Number.isFinite(at) ? { chapterIndex: at } : {}) }
+    })
+    const { firstChapterIndex: _first, lastChapterIndex: _last, stages: _stages, ...rest } = edge
     return {
       ...rest,
+      stages,
       ...(Number.isFinite(first) ? { firstChapterIndex: first } : {}),
       ...(Number.isFinite(last) ? { lastChapterIndex: last } : {}),
     }
   })
-  return { ...graph, edges }
+  const nodes = graph.nodes.map((node) => {
+    const { revealChapterIndex: _old, ...rest } = node
+    if (!node.revealSource) return rest
+    const at = chapterIndexOfSource(node.revealSource, byId, byTitle, list)
+    return { ...rest, ...(Number.isFinite(at) ? { revealChapterIndex: at } : {}) }
+  })
+  return { nodes, edges }
 }
 
 /**
- * 按阅读进度切片：只留 uptoIndex 之前（含）成立的边，再按剩下的边重算 degree。
+ * 按阅读进度切片：只留 uptoIndex 之前（含）成立的边与阶段，再按剩下的边重算 degree。
+ *
+ * 这是「按章重放」而不是「按章过滤」：同一对人物的关系在 5 章是师徒、40 章反目，
+ * 画到第 20 章时它就该显示「师徒」，而不是模型最后一次写下的词。
+ * 身份揭晓门同理——真名在揭晓章之前一律换成当时的代称。
  *
  * 为什么不直接改 buildMemoryGraph：切片是「视图」问题，跟记忆本身无关。
  * 记忆永远是全量的（纠错、搜索、时间线都要全量），只是这张图一次只看一段。
@@ -457,15 +532,37 @@ export function sliceMemoryGraph(
   if (!chapters?.length || !Number.isFinite(uptoIndex)) return graph
 
   const annotated = annotateMemoryGraphChapters(graph, chapters)
+  // 先定显示名：两侧的边标签、详情块、布局都得用同一个名字，否则会出现
+  // 「这里是黑衣人、边上写着顾清」这种把真名漏出去的情况。
+  const shownNames = new Map<string, string>()
+  for (const node of annotated.nodes) {
+    const revealAt = node.revealChapterIndex
+    // 认不出揭晓章（undefined）同样按「还没揭晓」处理：证明不了，就不要显示。
+    const hidden = node.revealAlias !== undefined && (revealAt === undefined || revealAt > uptoIndex)
+    shownNames.set(node.id, hidden ? node.revealAlias! : node.name)
+  }
+
   const edges: MemoryGraphEdge[] = []
   for (const edge of annotated.edges) {
     const at = edge.firstChapterIndex ?? Infinity
     if (at > uptoIndex) continue
     // 最晚出处也不能超过读者进度：颜色深浅只描述「已经看到的部分」。
     const last = edge.lastChapterIndex === undefined ? undefined : Math.min(edge.lastChapterIndex, uptoIndex)
+    const stages = edge.stages.filter((stage) => (stage.chapterIndex ?? Infinity) <= uptoIndex)
+    // 有阶段但一段都还没发生：这条线的「说法」此时还不可知，给一个中性词，而不是未来那个词。
+    const relation = stages.at(-1)?.type ?? (edge.stages.length ? '关系' : edge.relation)
     // id 必须是新数组的下标：neighborhoodOf 返回的是下标，组件又拿 edge.id 去比，
     // 过滤后不重编号，点一个人就不会高亮任何线。
-    edges.push({ ...edge, id: edges.length, ...(last === undefined ? {} : { lastChapterIndex: last }) })
+    edges.push({
+      ...edge,
+      id: edges.length,
+      stages,
+      relation,
+      changedNow: stages.some((stage) => stage.chapterIndex === uptoIndex),
+      fromLabel: shownNames.get(edge.from) ?? edge.from,
+      toLabel: shownNames.get(edge.to) ?? edge.to,
+      ...(last === undefined ? {} : { lastChapterIndex: last }),
+    })
   }
 
   // 自环只算一条关联，与 buildMemoryGraph 的口径一致。
@@ -475,17 +572,20 @@ export function sliceMemoryGraph(
     if (edge.to !== edge.from) degree.set(edge.to, (degree.get(edge.to) ?? 0) + 1)
   }
 
-  const nodes = graph.nodes
+  const nodes = annotated.nodes
     // 边被切掉的人不该以孤点形式留在图上：孤点没有信息，只占位置。
     // 自环节点这里自然会被保住（自环自身算一条关联），不会误删。
     .filter((node) => (degree.get(node.id) ?? 0) > 0)
-    .map((node) => ({ ...node, degree: degree.get(node.id) ?? 0 }))
+    .map((node) => ({
+      ...node,
+      name: shownNames.get(node.id) ?? node.name,
+      degree: degree.get(node.id) ?? 0,
+    }))
     // 还原「degree 降序」不变量：切完度数会变，圆环布局与标签取舍都靠这个顺序。
     .sort(byDegreeThenName)
 
   return { nodes, edges }
 }
-
 
 /** 保留一位小数，顺便把 -0 归一成 0：-0 会让深比较和快照对不上。 */
 function round1(value: number): number {
