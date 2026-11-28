@@ -6,6 +6,8 @@ import type {
   AiMemoryFile,
   AiMemoryForeshadow,
   AiMemoryRelation,
+  AiMemoryRelationStage,
+  AiMemoryReveal,
 } from '../shared/types'
 import { renderedParagraphs } from '../shared/aiText'
 import { stableAiMemoryId } from './library'
@@ -155,6 +157,40 @@ function fallbackSummary(collection: MemoryCollection, raw: Record<string, unkno
   return join(stringValue(raw.title), stringValue(raw.result)) || ''
 }
 
+
+/**
+ * 关系阶段：每一段都带自己的证据引用。
+ *
+ * 只认能落到候选证据上的阶段——阶段是「第 N 章它变成了什么」，没有章节坐标的阶段
+ * 在按章重放时无处安放，留着只会让界面显示一个不知何时发生的说法。
+ */
+function parseStages(value: unknown, candidates: ReadonlyMap<string, AiMemoryCandidate>): AiMemoryRelationStage[] | null {
+  if (!Array.isArray(value)) return null
+  const seen = new Set<string>()
+  const stages: AiMemoryRelationStage[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    const type = stringValue(entry.type)
+    const sources = sourcesFromIds([entry.citationId], candidates)
+    if (!type || !sources?.length) continue
+    const citation = sources[0]!
+    const key = `${type}\u0000${citation.chapterId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    stages.push({ ...citation, type })
+  }
+  return stages.length ? stages : null
+}
+
+/** 身份揭晓门：别名 + 揭晓那一章的出处，两者缺一不可。 */
+function parseReveal(value: unknown, candidates: ReadonlyMap<string, AiMemoryCandidate>): AiMemoryReveal | null {
+  if (!isRecord(value)) return null
+  const alias = stringValue(value.alias)
+  const sources = sourcesFromIds([value.citationId], candidates)
+  if (!alias || !sources?.length) return null
+  return { alias, source: sources[0]! }
+}
+
 function parseItem(
   collection: MemoryCollection,
   raw: unknown,
@@ -181,14 +217,18 @@ function parseItem(
     const aliases = stringArray(raw.aliases) ?? []
     const role = stringValue(raw.role) ?? ''
     const status = stringValue(raw.status) ?? ''
-    return name ? { ...base, name, aliases, role, status } : null
+    const reveal = parseReveal(raw.reveal, candidates)
+    return name ? { ...base, name, aliases, role, status, ...(reveal ? { reveal } : {}) } : null
   }
   if (collection === 'relations') {
     const from = stringValue(raw.from)
     const to = stringValue(raw.to)
-    const relation = stringValue(raw.relation)
     const status = stringValue(raw.status) ?? ''
-    return from && to && relation ? { ...base, from, to, relation, status } : null
+    const stages = parseStages(raw.stages, candidates)
+    // 有阶段时当前说法取最后一段：模型写的 relation 常常还是最初那个词，
+    // 而 stages 才是按章节演进过的事实。
+    const relation = stages?.at(-1)?.type ?? stringValue(raw.relation)
+    return from && to && relation ? { ...base, from, to, relation, status, ...(stages ? { stages } : {}) } : null
   }
   if (collection === 'foreshadows') {
     const desc = stringValue(raw.desc)
@@ -216,6 +256,36 @@ function itemSignature(item: Record<string, unknown> & AiMemoryBase): string {
   return JSON.stringify(semantic)
 }
 
+/**
+ * 阶段合并：同一段（说法 + 章节）只留一条，先出现的排前面。
+ *
+ * 阶段是「某章它变成了什么」，同一个说法在不同章重复出现各算一段——
+ * 这正是读者要的演化线（第 5 章相识、第 40 章反目）。
+ */
+function mergeStages(
+  current: AiMemoryRelationStage[] | undefined,
+  incoming: AiMemoryRelationStage[] | undefined,
+): AiMemoryRelationStage[] | undefined {
+  if (!current?.length && !incoming?.length) return undefined
+  const seen = new Set<string>()
+  const merged: AiMemoryRelationStage[] = []
+  for (const stage of [...(current ?? []), ...(incoming ?? [])]) {
+    const key = `${stage.type}\u0000${stage.chapterId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(stage)
+  }
+  return merged
+}
+
+/** 一条关系的「哪两个人」键：无向，排序后归一。 */
+function relationPairKey(item: Record<string, unknown>): string | null {
+  const from = stringValue(item.from)
+  const to = stringValue(item.to)
+  if (!from || !to) return null
+  return [from, to].map(normalizedKey).sort().join('')
+}
+
 function mergeItem(
   memory: AiMemoryFile,
   collection: MemoryCollection,
@@ -224,7 +294,27 @@ function mergeItem(
 ): { id: string; changed: boolean } {
   const target = memory[collection] as unknown as Array<Record<string, unknown> & AiMemoryBase>
   const key = itemKey(collection, incoming as unknown as Record<string, unknown>)!
-  const existing = target.find((item) => sameKey(collection, item, key))
+  let existing = target.find((item) => sameKey(collection, item, key))
+  if (collection === 'relations') {
+    // 关系的身份是「哪两个人」，不是「当前这个词」：说法会随章节演进，
+    // 按词匹配会让同一对人物每变一次说法就长出一条新关系。
+    // 顺带清掉旧数据里按「人 + 词」存下的同一对重复条（原记忆就是这么存的）。
+    const pair = relationPairKey(incoming as unknown as Record<string, unknown>)
+    const siblings = pair ? target.filter((item) => relationPairKey(item) === pair) : []
+    if (siblings.length) {
+      const primary = siblings[0]!
+      for (const duplicate of siblings.slice(1)) {
+        const merged = mergeStages(
+          (primary as unknown as AiMemoryRelation).stages,
+          (duplicate as unknown as AiMemoryRelation).stages,
+        )
+        if (merged) (primary as unknown as AiMemoryRelation).stages = merged
+        primary.sources = mergeSources(primary.sources, duplicate.sources)
+        target.splice(target.indexOf(duplicate), 1)
+      }
+      existing = primary
+    }
+  }
   if (!existing) {
     target.push(incoming as unknown as Record<string, unknown> & AiMemoryBase)
     return { id: incoming.id, changed: true }
@@ -234,11 +324,24 @@ function mergeItem(
   const conservativeAccuracy = existing.accuracy === 'normal' ? incoming.accuracy : existing.accuracy
   const id = existing.id
   const sources = mergeSources(existing.sources, incoming.sources)
-  const extra = collection === 'characters'
+  const extra: Record<string, unknown> = collection === 'characters'
     ? { aliases: [...new Set([...(existing.aliases as string[]), ...(incoming as AiMemoryCharacter).aliases])] }
     : collection === 'events'
       ? { participants: [...new Set([...(existing.participants as string[]), ...(incoming as AiMemoryEvent).participants])] }
       : {}
+  if (collection === 'relations') {
+    const stages = mergeStages(
+      (existing as unknown as AiMemoryRelation).stages,
+      (incoming as AiMemoryRelation).stages,
+    )
+    if (stages) extra.stages = stages
+  }
+  // 模型这一轮没再提「真名揭晓」时，别把上一轮已经确定的揭晓门抹掉。
+  if (collection === 'characters'
+    && (existing as unknown as AiMemoryCharacter).reveal
+    && !(incoming as AiMemoryCharacter).reveal) {
+    extra.reveal = (existing as unknown as AiMemoryCharacter).reveal
+  }
   Object.assign(existing, incoming, extra, { id, sources, accuracy: conservativeAccuracy })
   const changed = itemSignature(existing) !== before
   existing.updatedAt = changed ? updatedAt : previousUpdatedAt

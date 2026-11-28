@@ -112,6 +112,63 @@ describe('strict memory extraction whitelist and merge', () => {
     expect(loose.memory.relations[0]?.summary).toBe('王林 · 王浩 · 同门')
   })
 
+  it('关系阶段按章节落成 stages，当前说法取最后一段', () => {
+    const result = applyAiMemoryExtraction(null, raw({
+      relations: [{
+        from: '顾清', to: '顾远', relation: '陌生', status: '持续',
+        stages: [
+          { type: '陌生', citationId: first.id },
+          { type: '父女', citationId: second.id },
+        ],
+        summary: '两人关系从陌生到确认父女。', citationIds: [first.id, second.id],
+      }],
+    }), candidates)
+    const relation = result.memory.relations[0]!
+    expect(relation.relation).toBe('父女')
+    expect(relation.stages?.map((stage) => stage.type)).toEqual(['陌生', '父女'])
+    expect(relation.stages?.[0]?.chapterId).toBe('c0001')
+    // 阶段是章节安全的：每段都带自己的出处，界面才能按进度重放。
+    expect(relation.stages?.every((stage) => stage.id && stage.excerpt)).toBe(true)
+    expect(isAiMemoryFile(result.memory)).toBe(true)
+  })
+
+  it('阶段里引用无效的那一段被跳过，其余照常收下', () => {
+    const result = applyAiMemoryExtraction(null, raw({
+      relations: [{
+        from: '顾清', to: '顾远', relation: '父女', status: '持续',
+        stages: [{ type: '陌生', citationId: 'ev-fake' }, { type: '父女', citationId: first.id }],
+        summary: '', citationIds: [first.id],
+      }],
+    }), candidates)
+    expect(result.memory.relations[0]?.stages?.map((stage) => stage.type)).toEqual(['父女'])
+  })
+
+  it('人物真名揭晓门：解析成功、缺证据时丢弃但保留人物', () => {
+    const result = applyAiMemoryExtraction(null, raw({
+      characters: [
+        { name: '顾清', aliases: [], role: '主角', status: '调查', reveal: { alias: '黑衣人', citationId: first.id }, citationIds: [first.id] },
+        { name: '顾远', aliases: [], role: '父亲', status: '失踪', reveal: { alias: '蒙面人', citationId: 'ev-fake' }, citationIds: [second.id] },
+      ],
+    }), candidates)
+    expect(result.memory.characters[0]?.reveal).toMatchObject({ alias: '黑衣人', source: { chapterId: 'c0001' } })
+    expect(result.memory.characters[1]?.reveal).toBeUndefined()
+    expect(result.memory.characters[1]?.name).toBe('顾远')
+    expect(isAiMemoryFile(result.memory)).toBe(true)
+  })
+
+  it('两轮抽取的阶段取并集去重，已确定的揭晓门不被空轮次抹掉', () => {
+    const firstRound = applyAiMemoryExtraction(null, raw({
+      characters: [{ name: '顾清', aliases: [], role: '主角', status: '调查', reveal: { alias: '黑衣人', citationId: first.id }, citationIds: [first.id] }],
+      relations: [{ from: '顾清', to: '顾远', relation: '陌生', status: '持续', stages: [{ type: '陌生', citationId: first.id }], summary: '', citationIds: [first.id] }],
+    }), candidates, { updatedAt: '2026-01-01T00:00:00.000Z' })
+    const secondRound = applyAiMemoryExtraction(firstRound.memory, raw({
+      characters: [{ name: '顾清', aliases: [], role: '主角', status: '调查', summary: '补充说明。', citationIds: [second.id] }],
+      relations: [{ from: '顾清', to: '顾远', relation: '父女', status: '持续', stages: [{ type: '父女', citationId: second.id }], summary: '确认父女。', citationIds: [second.id] }],
+    }), candidates, { updatedAt: '2026-01-02T00:00:00.000Z' })
+    expect(secondRound.memory.characters[0]?.reveal?.alias).toBe('黑衣人')
+    expect(secondRound.memory.relations[0]?.stages?.map((stage) => stage.type)).toEqual(['陌生', '父女'])
+  })
+
   it('merges same-key duplicates locally, preserves the first stable id and unions real sources', () => {
     const result = applyAiMemoryExtraction(null, raw({
       characters: [

@@ -1748,14 +1748,20 @@ export function isAiMemoryFile(value: unknown): value is AiMemoryFile {
   if (value.uptoChapterId !== undefined && typeof value.uptoChapterId !== 'string') return false
   if (value.coveredChapterIds !== undefined &&
     (!Array.isArray(value.coveredChapterIds) || !value.coveredChapterIds.every((id) => typeof id === 'string'))) return false
+  const isReveal = (reveal: unknown): boolean => reveal === undefined
+    || (isRecord(reveal) && typeof reveal.alias === 'string' && isAiCitation(reveal.source))
   if (!Array.isArray(value.characters) || !value.characters.every((item) =>
     isAiMemoryBase(item) && typeof item.name === 'string' && Array.isArray(item.aliases) &&
     (item.userEditedAliases === undefined || typeof item.userEditedAliases === 'boolean') &&
     item.aliases.every((alias) => typeof alias === 'string') && typeof item.role === 'string' &&
-    typeof item.status === 'string')) return false
+    typeof item.status === 'string' && isReveal(item.reveal))) return false
+  const isStages = (stages: unknown): boolean => stages === undefined
+    || (Array.isArray(stages) && stages.every((stage) =>
+      isRecord(stage) && typeof stage.type === 'string' && isAiCitation(stage)))
   if (!Array.isArray(value.relations) || !value.relations.every((item) =>
     isAiMemoryBase(item) && typeof item.from === 'string' && typeof item.to === 'string' &&
-    typeof item.relation === 'string' && typeof item.status === 'string')) return false
+    typeof item.relation === 'string' && typeof item.status === 'string' &&
+    isStages(item.stages))) return false
   if (!Array.isArray(value.foreshadows) || !value.foreshadows.every((item) =>
     isAiMemoryBase(item) && typeof item.desc === 'string' &&
     (item.status === 'open' || item.status === 'resolved' || item.status === 'uncertain'))) return false
