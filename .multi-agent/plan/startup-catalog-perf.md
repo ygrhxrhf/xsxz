@@ -74,3 +74,11 @@
       - 验：同一签名第二次 decorate **1ms**（原 2723ms）
 - [x] 全量验证
       - 验：`npm run typecheck` → exit 0；`npx vitest run` → 232 文件 / 2429 用例全绿
+
+## 第六轮（翻页不再重解析整本 book.json）
+
+- [x] `readChapter` 用进程内章节索引（按 book.json 的 mtime 失效），不再每章 `loadBook`（`library.ts`）
+      - 验：`npx vitest run src/main/library.test.ts` → 71 用例全绿
+      - 验：6928 章的书连读 100 章 **2001ms → 85ms**（20.01ms/章 → 0.85ms/章）
+- [x] 全量验证
+      - 验：`npm run typecheck` → exit 0；`npx vitest run` → 232 文件 / 2429 用例全绿

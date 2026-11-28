@@ -932,9 +932,26 @@ export async function readChapterCharStats(bookId: string): Promise<ChapterCharS
   return stats
 }
 
+/**
+ * 章节元数据的进程内索引：章节 id → 章节目录项。
+ *
+ * 读一章原本要 `loadBook` 一次，也就是把整本 book.json（6928 章约 1MB）重新解析一遍，
+ * 实测每章 20ms。翻页、预取邻章都走这里，book.json 的 mtime 没变就复用同一张表。
+ */
+const chapterMetaCache = new Map<string, { bookMtimeMs: number | null; byId: Map<string, ChapterMeta> }>()
+
+async function chapterMetaFor(bookId: string, chapterId: string): Promise<ChapterMeta | undefined> {
+  const bookMtimeMs = await bookJsonMtime(bookId)
+  const cached = chapterMetaCache.get(bookId)
+  if (cached && bookMtimeMs !== null && cached.bookMtimeMs === bookMtimeMs) return cached.byId.get(chapterId)
+  const book = await loadBookUnlocked(bookId)
+  const byId = new Map(book.chapters.map((chapter) => [chapter.id, chapter]))
+  chapterMetaCache.set(bookId, { bookMtimeMs, byId })
+  return byId.get(chapterId)
+}
+
 export async function readChapter(bookId: string, chapterId: string): Promise<ChapterFile> {
-  const book = await loadBook(bookId)
-  const meta = book.chapters.find((c) => c.id === chapterId)
+  const meta = await chapterMetaFor(bookId, chapterId)
   if (!meta) throw new Error(`章节 ${chapterId} 不存在`)
   try {
     const raw = await readFile(chapterPath(bookId, meta.file), 'utf-8')
