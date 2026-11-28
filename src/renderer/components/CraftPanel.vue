@@ -102,6 +102,9 @@ async function save() {
     }
     state.value = res.state
     token.value = ''
+    // 第一次填完地址与令牌时，文档列表还没拉过：不补这一下，「拉到书库」会一直空着，
+    // 要关掉面板再进来才有东西可选。
+    if (res.state.configured) void loadDocs()
     message.success(res.state.configured ? '已保存，可以推送了' : '已保存，还差令牌或地址')
   } catch (e) {
     message.error(userFacingError(e, '保存失败'))

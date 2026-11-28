@@ -156,9 +156,12 @@ export async function pullCraftDocument(deps: CraftPullDeps, input: CraftPullInp
 
   const bookId = craftBookId(input.endpoint, docId)
   const at = deps.now?.() ?? new Date().toISOString()
-  const created = !(await bookExists(bookId))
+  let created = false
 
   await withPullLock(bookId, async () => {
+    // 存在性判定必须在锁内：连点两次「拉到书库」时，锁外的判定对两次都成立，
+    // 第二次会再跑一遍 createBookFromBootstrap，把第一次刚写好、刚建立进度的书推平。
+    created = !(await bookExists(bookId))
     if (created) {
       await createBookFromBootstrap({
         bookId,
