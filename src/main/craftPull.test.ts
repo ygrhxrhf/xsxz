@@ -136,6 +136,19 @@ describe('把 Crafty 文档拉成一本书', () => {
     await expect(readFile(join(dir, first.bookId, 'chapters', '0003.json'), 'utf-8')).rejects.toThrow()
   })
 
+  it('连点两次拉到书库只建一本，第二次按更新走', async () => {
+    const [a, b] = await Promise.all([
+      pullCraftDocument(deps(payload(DOC)), { endpoint: ENDPOINT, token: 'tk', docId: 'doc_1' }),
+      pullCraftDocument(deps(payload(DOC)), { endpoint: ENDPOINT, token: 'tk', docId: 'doc_1' }),
+    ])
+    expect([a.created, b.created].sort()).toEqual([false, true])
+    expect(a.bookId).toBe(b.bookId)
+
+    const book = await getBook(a.bookId)
+    expect(book.chapters.map((chapter) => chapter.title)).toEqual(['第一章 归来', '第二章 夜色'])
+    expect(book.chapters.every((chapter) => chapter.status === 'ready')).toBe(true)
+  })
+
   it('稿子变短但读到的那章还在，进度保留', async () => {
     const first = await pullCraftDocument(deps(payload(DOC)), { endpoint: ENDPOINT, token: 'tk', docId: 'doc_1' })
     await setProgress(first.bookId, { chapterId: 'c0002', scrollRatio: 0.5, updatedAt: '2026-11-29T02:00:00.000Z' })
