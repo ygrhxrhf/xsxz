@@ -9,7 +9,11 @@
  * 1. 取数工具只读「已读前沿」以内（`readChapter` 调的是主进程夹好的正文），未读正文不进模型。
  * 2. 引用的段落坐标由检索工具算出并回传给界面，模型不能自己编坐标。
  */
-import { Agent, type AgentTool } from '@mariozechner/pi-agent-core'
+import type { AgentTool } from '@mariozechner/pi-agent-core'
+import { lazyRequire } from './lazyRequire'
+
+/** agent 内核首次 require 实测 1039ms，只在真的发问时才需要。 */
+const piAgent = () => lazyRequire<typeof import('@mariozechner/pi-agent-core')>('@mariozechner/pi-agent-core')
 import { Type } from '@mariozechner/pi-ai'
 import type { AiCitation, AiMemoryFile, ExternalSource } from '../shared/types'
 
@@ -330,6 +334,7 @@ export async function runReaderAgent(options: RunReaderAgentOptions): Promise<Ag
     },
   }))
 
+  const Agent = piAgent().Agent
   const agent = new Agent({
     initialState: {
       systemPrompt: options.systemPrompt,

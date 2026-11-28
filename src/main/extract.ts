@@ -5,7 +5,7 @@
  * 不写站点插件；失败返回 FailCode。
  */
 import { Readability } from '@mozilla/readability'
-import { JSDOM } from 'jsdom'
+import { JSDOM } from './jsdomLazy'
 import type { CatalogChapter, ExtractBootstrap, FailCode, PageKind, SiteRule, UnlockMethod } from '../shared/types'
 import { FAIL_CODE_ZH } from '../shared/types'
 import { canonicalizeUrl, isPathLikeHash } from '../shared/urlHash'
