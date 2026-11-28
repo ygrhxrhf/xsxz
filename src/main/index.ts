@@ -1882,6 +1882,7 @@ function registerIpc(): void {
         existing?.uptoChapterId,
         mode === 'update' ? 'update' : 'rebuild',
         settings.ai?.followMaxChaptersPerRun ?? DEFAULT_AI_PREFS.followMaxChaptersPerRun,
+        existing?.coveredChapterIds,
       )
       if (mode === 'rebuildFrom') {
         const fromId = (payload as import('./aiMemoryIpcValidation').MemoryRebuildFromPayload).fromChapterId

@@ -192,7 +192,7 @@ describe('Reader 记忆页签的关系图接线', () => {
       // 第1章只成立「林小满 — 陈七」，苏三这时还没出场。
       expect(panel.querySelectorAll('[data-node-id]')).toHaveLength(2)
       expect(panel.querySelector('[data-node-id="苏三"]')).toBeNull()
-      expect(panel.querySelectorAll('.memory-graph-edges line')).toHaveLength(1)
+      expect(panel.querySelectorAll('.memory-graph-edge')).toHaveLength(1)
       expect(panel.querySelector('summary')?.textContent?.trim()).toBe('人物关系图 · 2 人 / 1 条关系')
       expect(panel.querySelector('.memory-graph-progress-label')?.textContent?.trim())
         .toBe('只看读到第 1 章为止')

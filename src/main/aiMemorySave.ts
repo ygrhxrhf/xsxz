@@ -19,10 +19,14 @@ export async function finalizeMemoryUpdate(
   const remainingHint = memoryUpdate.remainingChapters > 0
     ? `剩余 ${memoryUpdate.remainingChapters} 章未处理。`
     : ''
+  // 被丢掉的条目要明说：否则读者只会觉得「模型抽得好少」，不知道是格式没过关。
+  const rejectedHint = memoryUpdate.rejectedItems > 0
+    ? `另有 ${memoryUpdate.rejectedItems} 条因缺证据或字段不全被丢弃。`
+    : ''
   const event: Extract<AiDoneEvent, { ok: true }> = {
     jobId,
     ok: true,
-    text: `本次处理 ${memoryUpdate.processedChapters} 章，新增或更新 ${memoryUpdate.changedItems} 条记忆。${remainingHint}`,
+    text: `本次处理 ${memoryUpdate.processedChapters} 章，新增或更新 ${memoryUpdate.changedItems} 条记忆。${remainingHint}${rejectedHint}`,
     memoryUpdate,
     ...(usage ? { usage } : {}),
   }

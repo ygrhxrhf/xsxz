@@ -61,6 +61,30 @@ describe('memory chapter selection', () => {
     })
   })
 
+  it('有覆盖名单时补跳读漏掉的章，而不是只看水位', () => {
+    // 水位在 c0010，但 c0004、c0005 从没送过模型（跳读/中途失败留下的空洞）。
+    const covered = ['c0001', 'c0002', 'c0003', 'c0006', 'c0007', 'c0008', 'c0009', 'c0010']
+    const selected = selectMemoryChapterBatches(chapters(10), 'c0010', 'c0010', 'c0010', 'update', 12, covered)
+    expect(selected.batches.flat().map((item) => item.id)).toEqual(['c0004', 'c0005'])
+    // 全被覆盖过时就什么都不用跑。
+    const all = chapters(3).map((chapter) => chapter.id)
+    expect(selectMemoryChapterBatches(chapters(3), 'c0003', 'c0003', 'c0003', 'update', 12, all).batches).toEqual([])
+  })
+
+  it('跑完一批就把这批章节记进覆盖名单', async () => {
+    const update = await executeMemoryOrchestration(
+      '测试书',
+      null,
+      [chapters(2)],
+      0,
+      '更新记忆',
+      async () => rawCharacter(buildAiMemoryCandidates('c0001', '第1章', chapters(1)[0]!.body!)[0]!.id),
+    )
+    expect(update.memory.coveredChapterIds).toEqual(['c0001', 'c0002'])
+    // 覆盖名单要能过磁盘校验，否则下次启动读回来整本书的记忆都会被当成无效文件。
+    expect(isAiMemoryFile(update.memory)).toBe(true)
+  })
+
   it('章数上限只约束增量更新，重建一次跑完整个已读窗口', () => {
     const selected = selectMemoryChapterBatches(chapters(12), 'c0012', 'c0012', 'c0008', 'rebuild', 5)
     expect(selected.batches.map((batch) => batch.length)).toEqual([5, 5, 2])

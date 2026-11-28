@@ -1011,6 +1011,7 @@ const SEL_ACTION_ICON: Record<import('./readerSelection').SelectionActionId, str
   who: 'M12 5.2a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6Z M5.5 20c0-3.4 2.9-5.6 6.5-5.6s6.5 2.2 6.5 5.6',
   backstory: 'M4 12a8 8 0 1 0 2.6-5.9 M4 4.5V10h5.5',
   chat: 'M3.5 7.5a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8l-4.5 3.5Z',
+  relations: 'M7.5 7.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z M16.5 4a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z M16.5 15a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z M9.6 11.2l5-4.4M9.7 12.8l5 3.4',
 }
 
 /** 需要品牌色标记的 AI 动作；文档类动作保持单色。 */
@@ -1164,6 +1165,7 @@ function runSelectionAction(id: import('./readerSelection').SelectionActionId) {
     case 'translate': void translateSelectedText(); return
     case 'who': void askSelectedText('person'); return
     case 'backstory': void askSelectedText('backstory'); return
+    case 'relations': openMemoryGraphAt(selectedExcerpt.value); return
     case 'chat': void askSelectionInAgent(); return
   }
 }
@@ -1660,6 +1662,65 @@ const memoryGraphCounts = computed(() => {
   const shown = sliceMemoryGraph(graph, book.value?.chapters, memoryGraphUpto.value)
   return { people: shown.nodes.length, edges: shown.edges.length }
 })
+
+/**
+ * 关系图的展开状态与「看谁」。
+ *
+ * 入口有三个（人物条目、关系行、正文划词），最后都要落到同一个人身上，
+ * 所以只留一份 focus：谁最近点了谁，图就以谁为中心。
+ */
+const memoryGraphOpen = ref(false)
+const memoryGraphFocus = ref<string | null>(null)
+const memoryGraphPanel = ref<HTMLDetailsElement | null>(null)
+
+/** 选区里出现的最长人名/别名；一个都没命中就取前 12 个字，图会退回默认中心。 */
+function graphNameFromText(text: string): string {
+  const hay = text.trim()
+  if (!hay) return ''
+  let best = ''
+  for (const item of memoryData.value?.characters ?? []) {
+    for (const candidate of [item.name, ...item.aliases]) {
+      const name = candidate.trim()
+      if (name && name.length > best.length && hay.includes(name)) best = name
+    }
+  }
+  return best || Array.from(hay).slice(0, 12).join('')
+}
+
+/** 打开记忆页，并让关系图以某人为中心。 */
+function openMemoryGraphAt(name: string): void {
+  aiAssistantTab.value = 'memory'
+  showAiAssistant.value = true
+  memoryGraphFocus.value = graphNameFromText(name) || null
+  memoryGraphOpen.value = true
+  void nextTick(() => memoryGraphPanel.value?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+}
+
+
+/**
+ * 记忆列表里的显示名：真名揭晓门在列表上同样生效。
+ *
+ * 图在「读到第 N 章」处用代称，列表却写真名的话，同一页会出现两个名字，
+ * 而且列表是最容易被顺手截图外传的地方——它必须和图用同一个口径。
+ */
+const memoryRevealNames = computed(() => {
+  const names = new Map<string, string>()
+  for (const item of memoryData.value?.characters ?? []) {
+    if (!item.reveal) continue
+    const revealIndex = book.value?.chapters?.find((chapter) => chapter.id === item.reveal!.source.chapterId)?.index
+    // 认不出揭晓章 = 证明不了可以显示真名，和图上口径一致。
+    if (revealIndex === undefined || revealIndex > memoryGraphUpto.value) names.set(item.name, item.reveal.alias)
+  }
+  return names
+})
+
+function memoryName(name: string): string {
+  return memoryRevealNames.value.get(name) ?? name
+}
+
+function memoryCharacterLabel(item: AiMemoryCharacter): string {
+  return memoryName(item.name)
+}
 
 async function jumpToAnnotation(a: Annotation) {
   if (!book.value) return
@@ -4401,6 +4462,9 @@ onMounted(async () => {
           : `本次处理 ${event.memoryUpdate.processedChapters} 章，新增或更新 ${event.memoryUpdate.changedItems} 条记忆。`
             + (event.memoryUpdate.remainingChapters > 0
               ? `剩余 ${event.memoryUpdate.remainingChapters} 章未处理。`
+              : '')
+            + (event.memoryUpdate.rejectedItems > 0
+              ? `另有 ${event.memoryUpdate.rejectedItems} 条因缺证据或字段不全被丢弃。`
               : ''))
       } else if (!event.ok) {
         message.error(event.message)
@@ -5259,7 +5323,13 @@ onUnmounted(() => {
                   图放在这里只是第二个入口，不该让每次进记忆页都要滚过一张画。
                   只有真的有 relations 才渲染，空记忆不该占一个折叠标题。
                 -->
-                <details v-if="memoryData?.relations?.length" class="memory-graph-panel">
+                <details
+                  v-if="memoryData?.relations?.length"
+                  ref="memoryGraphPanel"
+                  class="memory-graph-panel"
+                  :open="memoryGraphOpen"
+                  @toggle="memoryGraphOpen = ($event.target as HTMLDetailsElement).open"
+                >
                   <summary class="memory-graph-panel-summary">人物关系图 · {{ memoryGraphCounts.people }} 人 / {{ memoryGraphCounts.edges }} 条关系</summary>
                   <!--
                     进度控制：默认停在当前章，图里只有读者已经读到的关系。
@@ -5283,6 +5353,7 @@ onUnmounted(() => {
                     :memory="memoryData"
                     :chapters="book?.chapters"
                     :upto-chapter-index="memoryGraphUpto"
+                    :focus="memoryGraphFocus"
                     @jump="jumpToMemorySource"
                   />
                 </details>
@@ -5327,12 +5398,13 @@ onUnmounted(() => {
                   <section v-if="visibleMemoryCharacters.length" class="memory-section is-characters">
                     <h3>人物</h3>
                     <details v-for="item in visibleMemoryCharacters" :key="item.id" class="memory-item">
-                      <summary><strong>{{ item.name }}</strong><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
+                      <summary><strong>{{ memoryCharacterLabel(item) }}</strong><span v-if="memoryRevealNames.has(item.name)" class="memory-reveal-tag">真名未揭晓</span><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
                       <p>{{ item.role }} · {{ item.status }}</p><p v-if="item.aliases.length">别名：{{ item.aliases.join('、') }}<span v-if="item.userEditedAliases">（用户修正）</span></p><p>{{ item.summary }}<span v-if="item.userEditedSummary">（用户修正）</span></p>
                       <button v-for="source in item.sources" :key="source.id" class="memory-source" type="button" :disabled="memorySourceJumping" @click="jumpToMemorySource(source)">{{ source.chapterTitle }} · 第 {{ source.paragraphIndex + 1 }} 段：{{ source.excerpt }} · 查看原文</button>
                       <div class="memory-item-actions">
                         <button class="chat-chip" type="button" @click="editingMemoryId = editingMemoryId === item.id ? '' : item.id">{{ editingMemoryId === item.id ? '收起修正' : '修正' }}</button>
                         <n-button v-if="item.accuracy === 'normal'" text type="warning" :disabled="assistantSaveRetrying" @click="markMemoryItem('character', item)">标记不准确</n-button>
+                        <button class="chat-chip" type="button" @click="openMemoryGraphAt(item.name)">在图中查看</button>
                       </div>
                       <div v-if="editingMemoryId === item.id" class="memory-edit-form">
                       <n-input :value="aliasDrafts[item.id] ?? item.aliases.join('、')" size="small" placeholder="纠正别名，用顿号分隔" @update:value="(value: string) => { aliasDrafts[item.id] = value }" />
@@ -5348,12 +5420,13 @@ onUnmounted(() => {
                   <section v-if="visibleMemoryRelations.length" class="memory-section is-relations">
                     <h3>关系</h3>
                     <details v-for="item in visibleMemoryRelations" :key="item.id" class="memory-item">
-                      <summary><strong>{{ item.from }} — {{ item.to }}：{{ item.relation }}</strong><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
+                      <summary><strong>{{ memoryName(item.from) }} — {{ memoryName(item.to) }}：{{ item.relation }}</strong><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
                       <p>{{ item.status }} · {{ item.summary }}<span v-if="item.userEditedSummary">（用户修正）</span></p>
                       <button v-for="source in item.sources" :key="source.id" class="memory-source" type="button" :disabled="memorySourceJumping" @click="jumpToMemorySource(source)">{{ source.chapterTitle }} · 第 {{ source.paragraphIndex + 1 }} 段：{{ source.excerpt }} · 查看原文</button>
                       <div class="memory-item-actions">
                         <button class="chat-chip" type="button" @click="editingMemoryId = editingMemoryId === item.id ? '' : item.id">{{ editingMemoryId === item.id ? '收起修正' : '修正' }}</button>
                         <n-button v-if="item.accuracy === 'normal'" text type="warning" :disabled="assistantSaveRetrying" @click="markMemoryItem('relation', item)">标记不准确</n-button>
+                        <button class="chat-chip" type="button" @click="openMemoryGraphAt(item.from)">在图中查看</button>
                       </div>
                       <div v-if="editingMemoryId === item.id" class="memory-edit-form">
                       <n-input v-model:value="summaryDrafts[item.id]" type="textarea" :rows="2" placeholder="修正这条记忆的说明" />
@@ -7843,6 +7916,18 @@ onUnmounted(() => {
 .wordbook-term:focus-visible {
   outline: 2px solid var(--r-focus);
   outline-offset: 2px;
+}
+
+/* 「真名未揭晓」是提示不是警告：用中性灰，别和存疑/待复核抢注意力。 */
+.memory-reveal-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(120, 128, 112, 0.14);
+  color: #6b7264;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .memory-accuracy-tag {

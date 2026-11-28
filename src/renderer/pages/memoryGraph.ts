@@ -3,7 +3,8 @@
  *
  * 小说记忆里本来就有 `characters` / `relations`，但只有列表这一种出口：读者要顺着
  * 「谁和谁有什么关系」把剧情串起来时，只能一条条读文字。这里把关系表压成图，
- * 只做三件可测的事——筛（谁上图）、排（圆环坐标）、邻（高亮谁）。
+ * 只做四件可测的事——归（别名折到主名）、并（同一对人物的同一类关系只留一条边）、
+ * 排（按与中心人物的距离分层）、邻（高亮谁）。
  *
  * 刻意不 import Vue、DOM 或 IPC：布局是纯函数，同样的输入必须给出逐字节相同的坐标，
  * 这样才能在无浏览器环境里断言「确定性」，组件也只负责监听事件与画 SVG。
@@ -13,7 +14,7 @@ import type { AiCitation, AiMemoryBase, AiMemoryCharacter, AiMemoryFile } from '
 export type MemoryAccuracy = AiMemoryBase['accuracy']
 
 export interface MemoryGraphNode {
-  /** 人物名，同时是高亮、布局与 SVG data 属性的键。 */
+  /** 归一后的主名，同时是高亮、布局与 SVG data 属性的键。 */
   id: string
   name: string
   /** characters 里有没有这张人物卡；false 表示只在关系里被提到。 */
@@ -33,6 +34,20 @@ export interface MemoryGraphNode {
   aliases: string[]
   summary: string
   accuracy: MemoryAccuracy
+  /**
+   * 真名揭晓门：`revealSource` 那一章之前，标签用 `revealAlias`（「黑衣人」）。
+   *
+   * 切片的返回图会把 `name` 直接换成当时可见的写法，所以组件只需读 name；
+   * 这两个字段留着给切片判断用，不必在界面上显示。
+   */
+  revealAlias?: string
+  revealSource?: AiCitation
+  /** 揭晓章的序号（annotateMemoryGraphChapters 填）；认不出时省略 = 无法证明可以显示真名。 */
+  revealChapterIndex?: number
+  /** 当前进度下所属势力（空串表示未写明或还没成立）；切片时按章重放。 */
+  faction: string
+  factionSource?: AiCitation
+  factionChapterIndex?: number
 }
 
 export interface MemoryGraphEdge {
@@ -44,8 +59,32 @@ export interface MemoryGraphEdge {
   status: string
   summary: string
   accuracy: MemoryAccuracy
-  /** 该关系 sources 里最早的一条；没有可用的来源时省略（详情块就不出按钮）。 */
+  /** 该关系所有来源里最早的一条；没有可用的来源时省略（详情块就不出按钮）。 */
   firstSource?: AiCitation
+  /** 该关系所有来源里最晚的一条：读者靠它判断「这条关系现在还成不成立」。 */
+  lastSource?: AiCitation
+  /** 最早/最晚来源落在第几章（由 annotateMemoryGraphChapters 填，认不出时省略）。 */
+  firstChapterIndex?: number
+  lastChapterIndex?: number
+  /**
+   * 到当前进度为止已经发生的演化阶段，按章节升序；`relation` 等于最后一段的说法。
+   * 阶段自带章节坐标，所以「读到第 N 章时它是什么关系」是可以逐段重放的。
+   */
+  stages: MemoryGraphStage[]
+  /** 本章（当前进度那一章）刚出现的阶段变化：界面用它高亮「这一章变了」。 */
+  changedNow: boolean
+  /** 显示用的两端名字（揭晓前是代称）；`from` / `to` 始终是归一后的主名，不拿来显示。 */
+  fromLabel: string
+  toLabel: string
+}
+
+/** 关系演化的一段：第 `chapterIndex` 章时它变成了 `type`。 */
+export interface MemoryGraphStage {
+  type: string
+  chapterTitle: string
+  chapterId?: string
+  /** 解析出的章序号；认不出时省略，切片时这一段不显示（认不出就当还没发生）。 */
+  chapterIndex?: number
 }
 
 export interface MemoryGraph {
@@ -72,12 +111,19 @@ export interface MemoryLayoutOptions {
   width: number
   height: number
   padding: number
+  /**
+   * 中心人物：他在正中，一度邻居在第一圈，其余人排在外圈。
+   * 认不出来（或没传）时退化成「度数最高的人当中心」。
+   */
+  center?: string | null
 }
 
 export interface MemoryLayoutNode extends MemoryGraphNode {
   x: number
   y: number
   radius: number
+  /** 与中心人物的距离：0 = 中心，1 = 直接相关，2+ = 再隔一层。 */
+  distance: number
 }
 
 export interface MemoryLayoutEdge extends MemoryGraphEdge {
@@ -87,9 +133,25 @@ export interface MemoryLayoutEdge extends MemoryGraphEdge {
   y2: number
 }
 
+/**
+ * 同一势力的人在外圈上连成一段弧：人多的时候，靠调布局解决毛线不如靠分组。
+ * 角度用弧度，`startAngle` 到 `endAngle` 顺时针增大。
+ */
+export interface MemoryLayoutSector {
+  faction: string
+  ring: number
+  startAngle: number
+  endAngle: number
+  radiusX: number
+  radiusY: number
+  labelX: number
+  labelY: number
+}
+
 export interface MemoryGraphLayout {
   nodes: MemoryLayoutNode[]
   edges: MemoryLayoutEdge[]
+  sectors: MemoryLayoutSector[]
 }
 
 /**
@@ -118,26 +180,89 @@ function naturalCompare(left: string, right: string): number {
   return leftParts.length - rightParts.length
 }
 
-/** 关系来源里最早的一条：先比章节标题，再比段落下标，最后按原有顺序兜底。 */
-function earliestSource(sources: readonly AiCitation[] | undefined): AiCitation | undefined {
-  if (!sources?.length) return undefined
-  let bestIndex = 0
+/**
+ * 来源里最早、最晚的一条：先比章节标题，再比段落下标，最后按原有顺序兜底。
+ *
+ * 两条都算，是因为它们回答两个不同的问题——「什么时候开始有这层关系」和
+ * 「现在还成不成立」；只有 earliest 的时候，去年就散伙的师徒和这一章刚发生的交易
+ * 在图上长得一模一样。
+ */
+function sourceExtremes(sources: readonly AiCitation[] | undefined): {
+  first?: AiCitation
+  last?: AiCitation
+} {
+  if (!sources?.length) return {}
+  let firstIndex = 0
+  let lastIndex = 0
   for (let index = 1; index < sources.length; index += 1) {
     const current = sources[index]!
-    const best = sources[bestIndex]!
-    const byTitle = naturalCompare(current.chapterTitle, best.chapterTitle)
-    if (byTitle < 0) {
-      bestIndex = index
-      continue
-    }
-    if (byTitle === 0 && current.paragraphIndex < best.paragraphIndex) bestIndex = index
+    const first = sources[firstIndex]!
+    const byTitle = naturalCompare(current.chapterTitle, first.chapterTitle)
+    if (byTitle < 0 || (byTitle === 0 && current.paragraphIndex < first.paragraphIndex)) firstIndex = index
+    const last = sources[lastIndex]!
+    const lastByTitle = naturalCompare(current.chapterTitle, last.chapterTitle)
+    if (lastByTitle > 0 || (lastByTitle === 0 && current.paragraphIndex > last.paragraphIndex)) lastIndex = index
   }
-  return sources[bestIndex]
+  return { first: sources[firstIndex], last: sources[lastIndex] }
 }
 
 function byDegreeThenName(left: MemoryGraphNode, right: MemoryGraphNode): number {
   if (left.degree !== right.degree) return right.degree - left.degree
   return naturalCompare(left.name, right.name)
+}
+
+/** 关系词比较用的归一形式：模型会把「师徒」「师徒关系」「师父」写成同一件事的不同说法。 */
+function normalizeRelationWord(word: string): string {
+  return word.normalize('NFKC').trim().toLocaleLowerCase('zh-CN').replace(/\s+/gu, '')
+}
+
+/**
+ * 姓名归一表。
+ *
+ * 模型抽出来的关系里，同一个人常常换着写法出现（「王林」「小林子」「林哥」），
+ * 记忆里虽然收集了 aliases 却只拿去显示，于是同一个人被拆成几个孤点、degree 也被摊薄。
+ * 这里把「人物卡名 → 自己」「别名 → 主名」两张表摊平：
+ * 别名与某张人物卡的正名撞车时，正名优先——那是另一个人，不是别名。
+ */
+function characterLookup(characters: readonly AiMemoryCharacter[]): Map<string, AiMemoryCharacter> {
+  const byName = new Map<string, AiMemoryCharacter>()
+  for (const item of characters) {
+    const name = item.name.trim()
+    // 同名只认第一张卡：后面的多半是模型重复生成的同一个人。
+    if (name && !byName.has(name)) byName.set(name, item)
+  }
+  return byName
+}
+
+function aliasIndex(
+  characters: readonly AiMemoryCharacter[],
+  byName: ReadonlyMap<string, AiMemoryCharacter>,
+): Map<string, string> {
+  const alias = new Map<string, string>()
+  for (const item of characters) {
+    const name = item.name.trim()
+    if (!name) continue
+    for (const raw of item.aliases) {
+      const candidate = raw.trim()
+      // 别名等于别人正名时让位：用它会把两个人焊成一个。
+      if (!candidate || candidate === name || byName.has(candidate) || alias.has(candidate)) continue
+      alias.set(candidate, name)
+    }
+  }
+  return alias
+}
+
+interface MergedRelation {
+  from: string
+  to: string
+  relation: string
+  status: string
+  summary: string
+  accuracy: MemoryAccuracy
+  sources: AiCitation[]
+  stages: MemoryGraphStage[]
+  /** 合并了几条原始关系：详情块里可以写「另有 2 次记载」。 */
+  occurrences: number
 }
 
 /**
@@ -148,33 +273,71 @@ function byDegreeThenName(left: MemoryGraphNode, right: MemoryGraphNode): number
  * （`known: false`），否则图里会出现一条指向虚空的边。
  */
 export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): MemoryGraph {
-  const characters = new Map<string, AiMemoryCharacter>()
-  for (const item of memory?.characters ?? []) {
-    const name = item.name.trim()
-    // 同名只认第一张卡：后面的多半是模型重复生成的同一个人。
-    if (name && !characters.has(name)) characters.set(name, item)
+  const characters = memory?.characters ?? []
+  const byName = characterLookup(characters)
+  const aliases = aliasIndex(characters, byName)
+  const canonical = (raw: string): string => {
+    const name = raw.trim()
+    if (!name) return ''
+    if (byName.has(name)) return name
+    return aliases.get(name) ?? name
+  }
+
+  const merged = new Map<string, MergedRelation>()
+  for (const item of memory?.relations ?? []) {
+    const from = canonical(item.from)
+    const to = canonical(item.to)
+    // 端点为空的关系画不出来，也不该造出一个空名节点。
+    if (!from || !to) continue
+    // 无向键：A—B 与 B—A 是同一层关系；同一对人之间也只画一条边——
+    // 关系的演化（师徒 → 反目）由 stages 表达，不再靠多画一条线。
+    const pair = from === to ? from : [from, to].sort(naturalCompare).join('\u0000')
+    const stages = (item.stages ?? []).map((stage) => ({
+      type: stage.type,
+      chapterId: stage.chapterId,
+      chapterTitle: stage.chapterTitle,
+      paragraphIndex: stage.paragraphIndex,
+      excerpt: stage.excerpt,
+    }))
+    const existing = merged.get(pair)
+    if (!existing) {
+      merged.set(pair, {
+        from,
+        to,
+        relation: item.relation.trim(),
+        status: item.status.trim(),
+        summary: item.summary.trim(),
+        accuracy: item.accuracy,
+        sources: [...item.sources],
+        stages,
+        occurrences: 1,
+      })
+      continue
+    }
+    existing.occurrences += 1
+    existing.accuracy = existing.accuracy === 'normal' ? item.accuracy : existing.accuracy
+    if (!existing.summary && item.summary.trim()) existing.summary = item.summary.trim()
+    if (!existing.status && item.status.trim()) existing.status = item.status.trim()
+    for (const stage of stages) {
+      if (!existing.stages.some((known) => known.type === stage.type && known.chapterId === stage.chapterId)) {
+        existing.stages.push(stage)
+      }
+    }
+    for (const source of item.sources) {
+      if (!existing.sources.some((known) => known.id === source.id)) existing.sources.push(source)
+    }
   }
 
   const degree = new Map<string, number>()
-  const relations: Array<{ from: string; to: string; relation: AiMemoryFile['relations'][number] }> = []
-  for (const item of memory?.relations ?? []) {
-    const from = item.from.trim()
-    const to = item.to.trim()
-    // 端点为空的关系画不出来，也不该造出一个空名节点。
-    if (!from || !to) continue
-    relations.push({ from, to, relation: item })
-    if (from === to) {
-      // 自环只算一条关联边：它确实是这个人身上的关系，但不是两条。
-      degree.set(from, (degree.get(from) ?? 0) + 1)
-      continue
-    }
-    degree.set(from, (degree.get(from) ?? 0) + 1)
-    degree.set(to, (degree.get(to) ?? 0) + 1)
+  for (const item of merged.values()) {
+    // 自环只算一条关联边：它确实是这个人身上的关系，但不是两条。
+    degree.set(item.from, (degree.get(item.from) ?? 0) + 1)
+    if (item.to !== item.from) degree.set(item.to, (degree.get(item.to) ?? 0) + 1)
   }
 
   const nodes: MemoryGraphNode[] = [...degree.keys()]
     .map((name) => {
-      const character = characters.get(name)
+      const character = byName.get(name)
       return {
         id: name,
         name,
@@ -186,6 +349,11 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
         summary: character?.summary ?? '',
         // 没有人物卡就没有「准确度」可言，按正常处理；存疑只在卡片上标注。
         accuracy: character?.accuracy ?? ('normal' as MemoryAccuracy),
+        ...(character?.reveal
+          ? { revealAlias: character.reveal.alias, revealSource: character.reveal.source }
+          : {}),
+        faction: character?.faction?.name ?? '',
+        ...(character?.faction ? { factionSource: character.faction.source } : {}),
       }
     })
     .sort(byDegreeThenName)
@@ -193,9 +361,9 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
 
   const kept = new Set(nodes.map((node) => node.id))
   // 边的排序也用截断前的 degree，理由见 MemoryGraphNode.degree 的注释。
-  const ranked = relations
-    .map((item, index) => ({ ...item, index }))
+  const ranked = [...merged.values()]
     .filter((item) => kept.has(item.from) && kept.has(item.to))
+    .map((item, index) => ({ ...item, index }))
     .sort((left, right) => {
       const leftWeight = (degree.get(left.from) ?? 0) + (degree.get(left.to) ?? 0)
       const rightWeight = (degree.get(right.from) ?? 0) + (degree.get(right.to) ?? 0)
@@ -210,16 +378,27 @@ export function buildMemoryGraph(memory: AiMemoryFile | null | undefined): Memor
     .slice(0, MAX_GRAPH_EDGES)
 
   const edges: MemoryGraphEdge[] = ranked.map((item, index) => {
-    const source = earliestSource(item.relation.sources)
+    const { first, last } = sourceExtremes(item.sources)
+    // 阶段按章节先后排好，当前说法就是最后一段：模型写的 relation 常常停在最初那个词上。
+    const stages = [...item.stages].sort((left, right) => naturalCompare(left.chapterTitle, right.chapterTitle))
     return {
       id: index,
       from: item.from,
       to: item.to,
-      relation: item.relation.relation,
-      status: item.relation.status,
-      summary: item.relation.summary,
-      accuracy: item.relation.accuracy,
-      ...(source ? { firstSource: source } : {}),
+      relation: stages.at(-1)?.type ?? item.relation,
+      status: item.status,
+      summary: item.summary,
+      accuracy: item.accuracy,
+      stages: stages.map((stage) => ({
+        type: stage.type,
+        chapterTitle: stage.chapterTitle,
+        ...(stage.chapterId ? { chapterId: stage.chapterId } : {}),
+      })),
+      changedNow: false,
+      fromLabel: item.from,
+      toLabel: item.to,
+      ...(first ? { firstSource: first } : {}),
+      ...(last ? { lastSource: last } : {}),
     }
   })
 
@@ -236,7 +415,7 @@ function normalizeChapterTitle(title: string): string {
 }
 
 /**
- * 一条边「最早成立」的章节 index，未知是 Infinity。
+ * 一条来源「落在」的章节 index，未知是 Infinity。
  *
  * 先认 chapterId（唯一可靠），再退一步按标题比（老记忆里的引用可能没写 chapterId，
  * 或者书籍重新导入后章节 id 变了，标题却还是那个标题），都认不出来就是 Infinity。
@@ -274,6 +453,24 @@ function chapterIndexOfSource(
   return matched
 }
 
+function chapterLookups(chapters: readonly MemoryGraphChapterRef[] | null | undefined): {
+  byId: Map<string, number>
+  byTitle: Map<string, number>
+  list: readonly MemoryGraphChapterRef[]
+} {
+  const byId = new Map<string, number>()
+  const byTitle = new Map<string, number>()
+  const list = chapters ?? []
+  for (const chapter of list) {
+    // 同一个 id / 标题重复出现时只认第一个：章节表里重复本身就是脏数据，
+    // 取哪一个都不影响切片正确性，固定取第一个才能可测。
+    if (chapter.id && !byId.has(chapter.id)) byId.set(chapter.id, chapter.index)
+    const title = normalizeChapterTitle(chapter.title)
+    if (title && !byTitle.has(title)) byTitle.set(title, chapter.index)
+  }
+  return { byId, byTitle, list }
+}
+
 /**
  * 每条边最早成立的章节序号（Map：边 id → 章节 index）。
  *
@@ -287,25 +484,64 @@ export function memoryGraphChapterIndex(
   edges: readonly MemoryGraphEdge[],
   chapters: readonly MemoryGraphChapterRef[] | null | undefined,
 ): Map<number, number> {
-  const byId = new Map<string, number>()
-  const byTitle = new Map<string, number>()
-  for (const chapter of chapters ?? []) {
-    // 同一个 id / 标题重复出现时只认第一个：章节表里重复本身就是脏数据，
-    // 取哪一个都不影响切片正确性，固定取第一个才能可测。
-    if (chapter.id && !byId.has(chapter.id)) byId.set(chapter.id, chapter.index)
-    const title = normalizeChapterTitle(chapter.title)
-    if (title && !byTitle.has(title)) byTitle.set(title, chapter.index)
-  }
-
+  const { byId, byTitle, list } = chapterLookups(chapters)
   const result = new Map<number, number>()
   for (const edge of edges) {
-    result.set(edge.id, chapterIndexOfSource(edge.firstSource, byId, byTitle, chapters ?? []))
+    result.set(edge.id, chapterIndexOfSource(edge.firstSource, byId, byTitle, list))
   }
   return result
 }
 
 /**
- * 按阅读进度切片：只留 uptoIndex 之前（含）成立的边，再按剩下的边重算 degree。
+ * 给边补上「最早 / 最晚来源在第几章」、给每个阶段和身份揭晓补上章序号，返回新对象（不改入参）。
+ *
+ * 组件拿它决定边的深浅（最近还在发生的关系更亮）与详情块的「第 N 章起」；
+ * 切片用它判断一条关系在读者当前进度上成不成立、当前说法是哪一段。
+ * 认不出的章节不进字段——认不出就当「还没发生」，宁可少显示也不提前抖设定。
+ */
+export function annotateMemoryGraphChapters(
+  graph: MemoryGraph,
+  chapters: readonly MemoryGraphChapterRef[] | null | undefined,
+): MemoryGraph {
+  const { byId, byTitle, list } = chapterLookups(chapters)
+  if (!list.length) return graph
+  const edges = graph.edges.map((edge) => {
+    const first = chapterIndexOfSource(edge.firstSource, byId, byTitle, list)
+    const last = chapterIndexOfSource(edge.lastSource, byId, byTitle, list)
+    const stages = edge.stages.map((stage) => {
+      const at = chapterIndexOfSource(
+        { id: '', chapterId: stage.chapterId ?? '', chapterTitle: stage.chapterTitle, paragraphIndex: 0, excerpt: '' },
+        byId, byTitle, list,
+      )
+      return { ...stage, ...(Number.isFinite(at) ? { chapterIndex: at } : {}) }
+    })
+    const { firstChapterIndex: _first, lastChapterIndex: _last, stages: _stages, ...rest } = edge
+    return {
+      ...rest,
+      stages,
+      ...(Number.isFinite(first) ? { firstChapterIndex: first } : {}),
+      ...(Number.isFinite(last) ? { lastChapterIndex: last } : {}),
+    }
+  })
+  const nodes = graph.nodes.map((node) => {
+    const { revealChapterIndex: _old, factionChapterIndex: _faction, ...rest } = node
+    const revealAt = node.revealSource ? chapterIndexOfSource(node.revealSource, byId, byTitle, list) : Infinity
+    const factionAt = node.factionSource ? chapterIndexOfSource(node.factionSource, byId, byTitle, list) : Infinity
+    return {
+      ...rest,
+      ...(Number.isFinite(revealAt) ? { revealChapterIndex: revealAt } : {}),
+      ...(Number.isFinite(factionAt) ? { factionChapterIndex: factionAt } : {}),
+    }
+  })
+  return { nodes, edges }
+}
+
+/**
+ * 按阅读进度切片：只留 uptoIndex 之前（含）成立的边与阶段，再按剩下的边重算 degree。
+ *
+ * 这是「按章重放」而不是「按章过滤」：同一对人物的关系在 5 章是师徒、40 章反目，
+ * 画到第 20 章时它就该显示「师徒」，而不是模型最后一次写下的词。
+ * 身份揭晓门同理——真名在揭晓章之前一律换成当时的代称。
  *
  * 为什么不直接改 buildMemoryGraph：切片是「视图」问题，跟记忆本身无关。
  * 记忆永远是全量的（纠错、搜索、时间线都要全量），只是这张图一次只看一段。
@@ -321,14 +557,38 @@ export function sliceMemoryGraph(
   // 宁可多显示，也不能因为缺数据把整张图抹成空白（那看起来就像记忆坏了）。
   if (!chapters?.length || !Number.isFinite(uptoIndex)) return graph
 
-  const edgeChapter = memoryGraphChapterIndex(graph.edges, chapters)
+  const annotated = annotateMemoryGraphChapters(graph, chapters)
+  // 先定显示名：两侧的边标签、详情块、布局都得用同一个名字，否则会出现
+  // 「这里是黑衣人、边上写着顾清」这种把真名漏出去的情况。
+  const shownNames = new Map<string, string>()
+  for (const node of annotated.nodes) {
+    const revealAt = node.revealChapterIndex
+    // 认不出揭晓章（undefined）同样按「还没揭晓」处理：证明不了，就不要显示。
+    const hidden = node.revealAlias !== undefined && (revealAt === undefined || revealAt > uptoIndex)
+    shownNames.set(node.id, hidden ? node.revealAlias! : node.name)
+  }
+
   const edges: MemoryGraphEdge[] = []
-  for (const edge of graph.edges) {
-    const at = edgeChapter.get(edge.id) ?? Infinity
+  for (const edge of annotated.edges) {
+    const at = edge.firstChapterIndex ?? Infinity
     if (at > uptoIndex) continue
+    // 最晚出处也不能超过读者进度：颜色深浅只描述「已经看到的部分」。
+    const last = edge.lastChapterIndex === undefined ? undefined : Math.min(edge.lastChapterIndex, uptoIndex)
+    const stages = edge.stages.filter((stage) => (stage.chapterIndex ?? Infinity) <= uptoIndex)
+    // 有阶段但一段都还没发生：这条线的「说法」此时还不可知，给一个中性词，而不是未来那个词。
+    const relation = stages.at(-1)?.type ?? (edge.stages.length ? '关系' : edge.relation)
     // id 必须是新数组的下标：neighborhoodOf 返回的是下标，组件又拿 edge.id 去比，
     // 过滤后不重编号，点一个人就不会高亮任何线。
-    edges.push({ ...edge, id: edges.length })
+    edges.push({
+      ...edge,
+      id: edges.length,
+      stages,
+      relation,
+      changedNow: stages.some((stage) => stage.chapterIndex === uptoIndex),
+      fromLabel: shownNames.get(edge.from) ?? edge.from,
+      toLabel: shownNames.get(edge.to) ?? edge.to,
+      ...(last === undefined ? {} : { lastChapterIndex: last }),
+    })
   }
 
   // 自环只算一条关联，与 buildMemoryGraph 的口径一致。
@@ -338,17 +598,22 @@ export function sliceMemoryGraph(
     if (edge.to !== edge.from) degree.set(edge.to, (degree.get(edge.to) ?? 0) + 1)
   }
 
-  const nodes = graph.nodes
+  const nodes = annotated.nodes
     // 边被切掉的人不该以孤点形式留在图上：孤点没有信息，只占位置。
     // 自环节点这里自然会被保住（自环自身算一条关联），不会误删。
     .filter((node) => (degree.get(node.id) ?? 0) > 0)
-    .map((node) => ({ ...node, degree: degree.get(node.id) ?? 0 }))
+    .map((node) => ({
+      ...node,
+      name: shownNames.get(node.id) ?? node.name,
+      degree: degree.get(node.id) ?? 0,
+      // 加入势力的那一章还没读到，就不该出现在「门派」分组里。
+      faction: (node.factionChapterIndex ?? Infinity) <= uptoIndex ? node.faction : '',
+    }))
     // 还原「degree 降序」不变量：切完度数会变，圆环布局与标签取舍都靠这个顺序。
     .sort(byDegreeThenName)
 
   return { nodes, edges }
 }
-
 
 /** 保留一位小数，顺便把 -0 归一成 0：-0 会让深比较和快照对不上。 */
 function round1(value: number): number {
@@ -356,21 +621,76 @@ function round1(value: number): number {
   return rounded === 0 ? 0 : rounded
 }
 
-/** 度数决定点的粗细：社交中心明显一点，龙套小一点。 */
+/**
+ * 度数决定点的粗细：社交中心明显一点，龙套小一点。
+ *
+ * 下限与上限都比「能看见就行」更粗一档：抽屉里画布宽 300 出头，20 个人分一圈时
+ * 半径 5px 的点看着像散落的灰尘，读者先感到「空」而不是「有关系」。
+ */
 function nodeRadius(degree: number): number {
-  return round1(Math.min(12, 5 + degree * 1.2))
+  return round1(Math.min(16, 7 + degree * 1.6))
 }
 
 /**
- * 确定性圆环布局。
+ * 默认看谁：传了中心且这人还在图上就用他，否则取度数最高的那个人。
  *
- * 为什么是圆环：力导向布局要迭代、要随机种子，同样的记忆两次打开会画出两张不同的图，
- * 既没法测、读者也会失去空间记忆。圆环只要「按 degree 排好序」就唯一确定，
- * 度数高的固定落在 12 点方向开始顺时针的靠前位置，同一个人的位置下次还在那儿。
+ * 读者一进记忆页，最想知道的通常是主角/主要角色身边有谁；度数最高的人几乎总是他。
+ * nodes 恒为 degree 降序（buildMemoryGraph 与 sliceMemoryGraph 都排过），取第一个即可。
+ */
+export function pickMemoryGraphCenter(graph: MemoryGraph, preferred?: string | null): string | null {
+  if (preferred) {
+    const hit = graph.nodes.find((node) => node.id === preferred)
+      // 读者可能点的是别名（「小林子」），归一到主名再找。
+      ?? graph.nodes.find((node) => node.aliases.some((alias) => alias.trim() === preferred))
+    if (hit) return hit.id
+  }
+  return graph.nodes[0]?.id ?? null
+}
+
+/**
+ * 以「中心人物」为原点的分层布局。
+ *
+ * 为什么不是力导向：它要迭代、要随机种子，同样的记忆两次打开会画出两张不同的图，
+ * 既没法测、读者也会失去空间记忆。分层布局只依赖「谁离中心几跳」，唯一确定：
+ * 中心固定在正中，一度邻居均匀落在内圈，其余人排在外圈。
+ *
+ * 为什么不是全员圆环：圆环把每个人当成平等的点，读者看不出「这是谁的圈子」。
+ * 关系图真正要回答的问题是「王林现在身边有谁」，所以中心必须只有一个。
  */
 export function layoutMemoryGraph(graph: MemoryGraph, options: MemoryLayoutOptions): MemoryGraphLayout {
   const ordered = [...graph.nodes].sort(byDegreeThenName)
-  if (!ordered.length) return { nodes: [], edges: [] }
+  if (!ordered.length) return { nodes: [], edges: [], sectors: [] }
+
+  const centerId = pickMemoryGraphCenter({ nodes: ordered, edges: graph.edges }, options.center)
+  const neighbors = new Map<string, Set<string>>()
+  for (const edge of graph.edges) {
+    if (!neighbors.has(edge.from)) neighbors.set(edge.from, new Set())
+    if (!neighbors.has(edge.to)) neighbors.set(edge.to, new Set())
+    if (edge.from !== edge.to) {
+      neighbors.get(edge.from)!.add(edge.to)
+      neighbors.get(edge.to)!.add(edge.from)
+    }
+  }
+
+  // BFS：距离只在图上算一次，之后所有坐标都只是「第几圈 + 圈内第几个」。
+  const distance = new Map<string, number>()
+  if (centerId) {
+    distance.set(centerId, 0)
+    let frontier = [centerId]
+    while (frontier.length) {
+      const next: string[] = []
+      for (const id of frontier) {
+        const step = (distance.get(id) ?? 0) + 1
+        for (const other of neighbors.get(id) ?? []) {
+          if (distance.has(other)) continue
+          distance.set(other, step)
+          next.push(other)
+        }
+      }
+      frontier = next
+    }
+  }
+  for (const node of ordered) if (!distance.has(node.id)) distance.set(node.id, 2)
 
   const width = Math.max(1, options.width)
   const height = Math.max(1, options.height)
@@ -385,22 +705,64 @@ export function layoutMemoryGraph(graph: MemoryGraph, options: MemoryLayoutOptio
   const radiusX = (highX - lowX) / 2
   const radiusY = (highY - lowY) / 2
 
-  const nodes: MemoryLayoutNode[] = ordered.map((node, index) => {
-    if (ordered.length === 1) {
-      // 单人物（常见于只有一条自环关系）放正中间，比在 12 点方向的弧上好看。
-      return { ...node, x: round1(centerX), y: round1(centerY), radius: nodeRadius(node.degree) }
+  // 圈半径：内圈 0.62、外圈 1.0。两层就够——三层以上在 340px 宽里已经分不清。
+  const rings = new Map<number, MemoryGraphNode[]>()
+  for (const node of ordered) {
+    const step = Math.min(2, distance.get(node.id) ?? 2)
+    if (!rings.has(step)) rings.set(step, [])
+    rings.get(step)!.push(node)
+  }
+
+  const nodes: MemoryLayoutNode[] = []
+  const place = (node: MemoryGraphNode, step: number, angle: number): void => {
+    if (step === 0) {
+      nodes.push({ ...node, x: round1(centerX), y: round1(centerY), radius: round1(nodeRadius(node.degree) + 2), distance: 0 })
+      return
     }
-    // 从 12 点开始顺时针均分；起始角固定，不随机、不随插入顺序变。
-    const angle = -Math.PI / 2 + (index * Math.PI * 2) / ordered.length
-    const x = centerX + Math.cos(angle) * radiusX
-    const y = centerY + Math.sin(angle) * radiusY
-    return {
+    const scale = step === 1 ? INNER_RING_SCALE : 1
+    const x = centerX + Math.cos(angle) * radiusX * scale
+    const y = centerY + Math.sin(angle) * radiusY * scale
+    nodes.push({
       ...node,
       x: round1(Math.min(highX, Math.max(lowX, x))),
       y: round1(Math.min(highY, Math.max(lowY, y))),
       radius: nodeRadius(node.degree),
+      distance: step,
+    })
+  }
+
+  const sectors: MemoryLayoutSector[] = []
+  for (const [step, ring] of [...rings.entries()].sort((left, right) => left[0] - right[0])) {
+    if (step === 0) {
+      place(ring[0]!, 0, 0)
+      continue
     }
-  })
+    // 从 12 点开始顺时针均分；起始角固定，不随机、不随插入顺序变。
+    const start = -Math.PI / 2
+    const stepAngle = (Math.PI * 2) / ring.length
+    const scale = step === 1 ? INNER_RING_SCALE : 1
+    let index = 0
+    for (const group of groupRingByFaction(ring)) {
+      const from = index
+      group.nodes.forEach((node) => {
+        place(node, step, start + index * stepAngle)
+        index += 1
+      })
+      // 只有同势力两人以上才画扇区：一个点连成一段弧反而像噪声。
+      if (!group.faction || group.nodes.length < 2) continue
+      const midAngle = start + ((from + index - 1) / 2) * stepAngle
+      sectors.push({
+        faction: group.faction,
+        ring: step,
+        startAngle: round3(start + (from - 0.5) * stepAngle),
+        endAngle: round3(start + (index - 0.5) * stepAngle),
+        radiusX: round1(radiusX * scale),
+        radiusY: round1(radiusY * scale),
+        labelX: round1(Math.min(highX, Math.max(lowX, centerX + Math.cos(midAngle) * radiusX * scale * 1.08))),
+        labelY: round1(Math.min(highY, Math.max(lowY, centerY + Math.sin(midAngle) * radiusY * scale * 1.08))),
+      })
+    }
+  }
 
   const positions = new Map(nodes.map((node) => [node.id, node]))
   const edges: MemoryLayoutEdge[] = []
@@ -411,7 +773,103 @@ export function layoutMemoryGraph(graph: MemoryGraph, options: MemoryLayoutOptio
     edges.push({ ...edge, x1: from.x, y1: from.y, x2: to.x, y2: to.y })
   }
 
-  return { nodes, edges }
+  return { nodes, edges, sectors }
+}
+
+/** 内圈半径系数：与中心留出标签与柔光的余量，又不至于和外圈挤在一起。 */
+const INNER_RING_SCALE = 0.62
+
+/** 弧坐标保留三位小数：两位在半径 200px 时会有肉眼可见的折角。 */
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000
+}
+
+/**
+ * 同一圈里把同势力的人排在一起。
+ *
+ * 排序依据是「组里最活跃的那个人」，因此大势力的扇区先出现、位置稳定；
+ * 没有势力的散人统一排在末尾，不会被夹在门派中间割裂扇区。
+ */
+function groupRingByFaction(ring: readonly MemoryGraphNode[]): Array<{ faction: string; nodes: MemoryGraphNode[] }> {
+  const groups = new Map<string, MemoryGraphNode[]>()
+  for (const node of ring) {
+    const key = node.faction
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(node)
+  }
+  return [...groups.entries()]
+    .sort((left, right) => {
+      if (!left[0] || !right[0]) {
+        if (!left[0] && !right[0]) return 0
+        return left[0] ? -1 : 1
+      }
+      const leftBest = Math.max(...left[1].map((node) => node.degree))
+      const rightBest = Math.max(...right[1].map((node) => node.degree))
+      if (leftBest !== rightBest) return rightBest - leftBest
+      return naturalCompare(left[0], right[0])
+    })
+    .map(([faction, nodes]) => ({ faction, nodes }))
+}
+
+export interface MemoryGraphPath {
+  /** 依次经过的人物 id。 */
+  nodes: string[]
+  /** 依次经过的边 id。 */
+  edges: number[]
+}
+
+/**
+ * 两个人是怎么扯上关系的：无权最短路（BFS），只走当前进度上已经成立的边。
+ *
+ * 图上「顺藤摸瓜」是读者最常问的问题（王林和王卓到底怎么认识的），
+ * 而关系图本身只能回答一跳；两跳以上的链条必须算出来。
+ * 邻居按边的顺序遍历，所以同样的图每次给出同一条路径，不会两次打开两个答案。
+ */
+export function relationPath(graph: MemoryGraph, from: string, to: string): MemoryGraphPath | null {
+  const known = new Set(graph.nodes.map((node) => node.id))
+  if (!known.has(from) || !known.has(to)) return null
+  if (from === to) return { nodes: [from], edges: [] }
+
+  const adjacency = new Map<string, Array<{ node: string; edge: number }>>()
+  const link = (fromId: string, toId: string, edge: number): void => {
+    if (!adjacency.has(fromId)) adjacency.set(fromId, [])
+    adjacency.get(fromId)!.push({ node: toId, edge })
+  }
+  for (const edge of graph.edges) {
+    // 自环不能帮人走到别人，只会在路径里插一段空转。
+    if (edge.from === edge.to) continue
+    link(edge.from, edge.to, edge.id)
+    link(edge.to, edge.from, edge.id)
+  }
+
+  const cameFrom = new Map<string, { node: string; edge: number }>()
+  const seen = new Set([from])
+  let frontier = [from]
+  while (frontier.length) {
+    const next: string[] = []
+    for (const id of frontier) {
+      for (const step of adjacency.get(id) ?? []) {
+        if (seen.has(step.node)) continue
+        seen.add(step.node)
+        cameFrom.set(step.node, { node: id, edge: step.edge })
+        if (step.node === to) {
+          const nodes = [to]
+          const edges: number[] = []
+          let cursor = to
+          while (cursor !== from) {
+            const back = cameFrom.get(cursor)!
+            edges.unshift(back.edge)
+            nodes.unshift(back.node)
+            cursor = back.node
+          }
+          return { nodes, edges }
+        }
+        next.push(step.node)
+      }
+    }
+    frontier = next
+  }
+  return null
 }
 
 /**

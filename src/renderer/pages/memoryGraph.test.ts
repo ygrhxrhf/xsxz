@@ -7,6 +7,7 @@ import {
   layoutMemoryGraph,
   memoryGraphChapterIndex,
   neighborhoodOf,
+  relationPath,
   sliceMemoryGraph,
   statusPaintSlot,
   type MemoryGraphChapterRef,
@@ -138,6 +139,33 @@ describe('buildMemoryGraph', () => {
     // 甲 degree 最高排第一；丙/乙 同 degree，按码点 丙 在前。两次输入顺序不同，结果相同。
     expect(forward.nodes.map((node) => node.name)).toEqual(['甲', '丙', '乙'])
     expect(backward.nodes.map((node) => node.name)).toEqual(['甲', '丙', '乙'])
+  })
+
+  it('别名折到主名：同一个人换个写法不会画成两个点', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('王林', { aliases: ['小林子'] }), character('王浩')],
+      relations: [relation('小林子', '王浩', '同门'), relation('王林', '王浩', '同门')],
+    }))
+    expect(graph.nodes.map((node) => node.name).sort()).toEqual(['王浩', '王林'].sort())
+    expect(graph.nodes.find((node) => node.name === '王林')?.degree).toBe(1)
+    // 两条原始关系（一条用别名写的）合成了一条边。
+    expect(graph.edges).toHaveLength(1)
+  })
+
+  it('同一对人物的同一类关系：正反写法合成一条边，来源并在一起', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙')],
+      relations: [
+        relation('甲', '乙', '师徒', { sources: [citation('第1章')] }),
+        relation('乙', '甲', '师徒', { sources: [citation('第9章')] }),
+        relation('甲', '乙', ' 师徒 ', { sources: [citation('第3章')] }),
+      ],
+    }))
+    expect(graph.edges).toHaveLength(1)
+    expect(graph.nodes.every((node) => node.degree === 1)).toBe(true)
+    // 最早 / 最近各取一条：读者要能分清「什么时候开始」和「现在还成不成立」。
+    expect(graph.edges[0]?.firstSource?.chapterTitle).toBe('第1章')
+    expect(graph.edges[0]?.lastSource?.chapterTitle).toBe('第9章')
   })
 
   it('边带 firstSource：取章节最靠前的一条，没有来源就省略', () => {
@@ -366,6 +394,125 @@ describe('sliceMemoryGraph（按阅读进度切片）', () => {
   })
 })
 
+describe('势力分组', () => {
+  const threeChapters = [
+    { id: 'c1', index: 1, title: '第1章' },
+    { id: 'c2', index: 2, title: '第2章' },
+    { id: 'c3', index: 3, title: '第3章' },
+  ]
+
+  function clan() {
+    return buildMemoryGraph(memoryFile({
+      characters: [
+        character('甲', { faction: { name: '灵溪宗', source: citation('第1章') } }),
+        character('乙', { faction: { name: '灵溪宗', source: citation('第1章') } }),
+        character('戊', { faction: { name: '灵溪宗', source: citation('第1章') } }),
+        character('丙', { faction: { name: '血河教', source: citation('第2章') } }),
+        character('丁'),
+      ],
+      relations: [
+        relation('甲', '乙', '同门'),
+        relation('甲', '戊', '同门'),
+        relation('甲', '丙', '敌对'),
+        relation('甲', '丁', '相识'),
+      ],
+    }))
+  }
+
+  it('加入势力的那一章没读到，就不进分组', () => {
+    const graph = clan()
+    expect(sliceMemoryGraph(graph, threeChapters, 1).nodes.find((node) => node.id === '丙')?.faction).toBe('')
+    expect(sliceMemoryGraph(graph, threeChapters, 2).nodes.find((node) => node.id === '丙')?.faction).toBe('血河教')
+  })
+
+  it('同势力的人在圈上连成一段弧，扇区带势力名', () => {
+    const layout = layoutMemoryGraph(sliceMemoryGraph(clan(), threeChapters, 3), LAYOUT)
+    const sectors = layout.sectors.map((sector) => sector.faction).sort()
+    expect(sectors).toEqual(['灵溪宗'])
+    // 段内两人的角度必须在同一段连续弧上。
+    const members = layout.nodes.filter((node) => node.faction === '灵溪宗' && node.distance === 1)
+    expect(members).toHaveLength(2)
+    const sector = layout.sectors[0]!
+    for (const node of members) {
+      const angle = Math.atan2(node.y - LAYOUT.height / 2, node.x - LAYOUT.width / 2)
+      expect(angle).toBeGreaterThanOrEqual(sector.startAngle - 0.7)
+      expect(angle).toBeLessThanOrEqual(sector.endAngle + 0.7)
+    }
+  })
+})
+
+describe('按章重放与身份揭晓门', () => {
+  const CHAPTERS_THREE = [
+    { id: 'c1', index: 1, title: '第1章' },
+    { id: 'c2', index: 2, title: '第2章' },
+    { id: 'c3', index: 3, title: '第3章' },
+  ]
+
+  function staged() {
+    return buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙')],
+      relations: [relation('甲', '乙', '反目', {
+        stages: [
+          { ...citation('第1章'), type: '陌生' },
+          { ...citation('第2章'), type: '师徒' },
+          { ...citation('第3章'), type: '反目' },
+        ],
+      })],
+    }))
+  }
+
+  it('读到第 N 章时关系显示的是当时那个说法，不是模型最后写的词', () => {
+    const graph = staged()
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 1).edges[0]?.relation).toBe('陌生')
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 2).edges[0]?.relation).toBe('师徒')
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 3).edges[0]?.relation).toBe('反目')
+    // 阶段本身就是「到这一章为止发生了什么」，所以进度不到的阶段不能出现。
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 2).edges[0]?.stages.map((stage) => stage.type))
+      .toEqual(['陌生', '师徒'])
+  })
+
+  it('只有「这一章正好发生」的阶段才算本章变化', () => {
+    expect(sliceMemoryGraph(staged(), CHAPTERS_THREE, 2).edges[0]?.changedNow).toBe(true)
+    // 阶段只落在第 1 章的线，读到第 2 章时没有新变化。
+    const once = buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙')],
+      relations: [relation('甲', '乙', '师徒', { stages: [{ ...citation('第1章'), type: '师徒' }] })],
+    }))
+    expect(sliceMemoryGraph(once, CHAPTERS_THREE, 1).edges[0]?.changedNow).toBe(true)
+    expect(sliceMemoryGraph(once, CHAPTERS_THREE, 2).edges[0]?.changedNow).toBe(false)
+  })
+
+  it('身份揭晓门：揭晓章之前标签用代称，连边上的名字一起换', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [
+        character('顾清', { reveal: { alias: '黑衣人', source: citation('第3章') } }),
+        character('顾远'),
+      ],
+      relations: [relation('顾清', '顾远', '父女')],
+    }))
+    const before = sliceMemoryGraph(graph, CHAPTERS_THREE, 2)
+    expect(before.nodes.find((node) => node.id === '顾清')?.name).toBe('黑衣人')
+    expect(before.edges[0]?.fromLabel).toBe('黑衣人')
+    expect(before.edges[0]?.toLabel).toBe('顾远')
+    const after = sliceMemoryGraph(graph, CHAPTERS_THREE, 3)
+    expect(after.nodes.find((node) => node.id === '顾清')?.name).toBe('顾清')
+    expect(after.edges[0]?.fromLabel).toBe('顾清')
+  })
+
+  it('同一对人物的新旧两条记录合成一条边，阶段并在一起', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙')],
+      relations: [
+        relation('甲', '乙', '师徒', { stages: [{ ...citation('第1章'), type: '师徒' }] }),
+        relation('乙', '甲', '反目', { stages: [{ ...citation('第3章'), type: '反目' }] }),
+      ],
+    }))
+    expect(graph.edges).toHaveLength(1)
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 1).edges[0]?.relation).toBe('师徒')
+    expect(sliceMemoryGraph(graph, CHAPTERS_THREE, 3).edges[0]?.relation).toBe('反目')
+  })
+})
+
 describe('layoutMemoryGraph', () => {
   function sampleGraph() {
     return buildMemoryGraph(memoryFile({
@@ -405,12 +552,30 @@ describe('layoutMemoryGraph', () => {
     }
   })
 
-  it('按 degree 降序、同 degree 按名字落在圆环上：度数最高的人在最上面', () => {
+  it('以度数最高的人为中心分层：中心在正中，邻居落在内圈', () => {
     const layout = layoutMemoryGraph(sampleGraph(), LAYOUT)
-    // 三个人的 degree 都是 2，按名字码点排：丙、乙、甲；第一个落在 12 点方向。
+    // 三个人的 degree 都是 2，按名字码点排：丙、乙、甲；第一个就是默认中心。
     expect(layout.nodes.map((node) => node.name)).toEqual(['丙', '乙', '甲'])
-    expect(layout.nodes[0]?.x).toBe(LAYOUT.width / 2)
-    expect(layout.nodes[0]?.y).toBe(LAYOUT.padding)
+    const center = layout.nodes[0]!
+    expect(center.distance).toBe(0)
+    expect([center.x, center.y]).toEqual([LAYOUT.width / 2, LAYOUT.height / 2])
+    // 其余两人与中心直接相连 → 距离 1，落在内圈而不是正中。
+    for (const node of layout.nodes.slice(1)) {
+      expect(node.distance).toBe(1)
+      expect(node.x === center.x && node.y === center.y).toBe(false)
+    }
+  })
+
+  it('传了中心就换人当中心，认别名也认', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲', { aliases: ['小甲'] }), character('乙'), character('丙')],
+      relations: [relation('甲', '乙', '同门'), relation('乙', '丙', '师徒')],
+    }))
+    const byAlias = layoutMemoryGraph(graph, { ...LAYOUT, center: '小甲' })
+    expect(byAlias.nodes.find((node) => node.distance === 0)?.id).toBe('甲')
+    // 甲—乙相连、甲不认识丙，所以丙只能落在更外一圈。
+    expect(byAlias.nodes.find((node) => node.id === '乙')?.distance).toBe(1)
+    expect(byAlias.nodes.find((node) => node.id === '丙')?.distance).toBe(2)
   })
 
   it('单节点放中心，空图返回空数组', () => {
@@ -425,7 +590,41 @@ describe('layoutMemoryGraph', () => {
     expect(layout.edges).toHaveLength(1)
     expect(layout.edges[0]).toMatchObject({ x1: layout.nodes[0]!.x, x2: layout.nodes[0]!.x })
 
-    expect(layoutMemoryGraph({ nodes: [], edges: [] }, LAYOUT)).toEqual({ nodes: [], edges: [] })
+    expect(layoutMemoryGraph({ nodes: [], edges: [] }, LAYOUT)).toEqual({ nodes: [], edges: [], sectors: [] })
+  })
+})
+
+describe('relationPath', () => {
+  function chain() {
+    return buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙'), character('丙'), character('丁')],
+      relations: [
+        relation('甲', '乙', '同门'),
+        relation('乙', '丙', '师徒'),
+        relation('丙', '丁', '敌对'),
+      ],
+    }))
+  }
+
+  it('给出最短的一串关系，端点对调也走同一条链', () => {
+    const graph = chain()
+    const forward = relationPath(graph, '甲', '丙')!
+    expect(forward.nodes).toEqual(['甲', '乙', '丙'])
+    expect(forward.edges).toHaveLength(2)
+    // 端点对调走同一条链，方向反过来。
+    const backward = relationPath(graph, '丙', '甲')!
+    expect(backward.nodes).toEqual(['丙', '乙', '甲'])
+    expect([...backward.edges].reverse()).toEqual(forward.edges)
+    expect(relationPath(graph, '甲', '甲')).toEqual({ nodes: ['甲'], edges: [] })
+  })
+
+  it('走不到的人、图上没有的人都返回 null', () => {
+    const graph = buildMemoryGraph(memoryFile({
+      characters: [character('甲'), character('乙'), character('孤')],
+      relations: [relation('甲', '乙', '同门'), relation('孤', '孤', '执念')],
+    }))
+    expect(relationPath(graph, '甲', '孤')).toBeNull()
+    expect(relationPath(graph, '甲', '无名')).toBeNull()
   })
 })
 

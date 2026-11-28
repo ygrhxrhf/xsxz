@@ -86,6 +86,10 @@ export function seedMemoryBeforeChapter(
   return {
     ...memory,
     ...(priorReady ? { uptoChapterId: priorReady.id } : { uptoChapterId: undefined }),
+    // 覆盖名单也要跟着裁：重新分析的章节必须回到「没覆盖」，否则增量更新会跳过它。
+    ...(memory.coveredChapterIds
+      ? { coveredChapterIds: memory.coveredChapterIds.filter((chapterId) => earlier.has(chapterId)) }
+      : {}),
     characters: keep(memory.characters),
     relations: keep(memory.relations),
     foreshadows: keep(memory.foreshadows),
@@ -141,7 +145,8 @@ export function preserveUserMemoryCorrections(generated: AiMemoryFile, previous:
       item.userEditedAliases = true
     }
   })
-  overlay(generated.relations, previous.relations, (item) => `${item.from}\0${item.to}\0${item.relation}`)
+  // 关系的身份是「哪两个人」：说法会随章节演进，按旧词匹配会让读者的修正对不上新说法。
+  overlay(generated.relations, previous.relations, (item) => [item.from, item.to].sort().join('\u0001'))
   overlay(generated.foreshadows, previous.foreshadows, (item) => item.desc)
   overlay(generated.events, previous.events, (item) => item.title)
   return generated

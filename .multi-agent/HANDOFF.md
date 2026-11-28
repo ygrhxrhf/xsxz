@@ -1,5 +1,64 @@
 # HANDOFF
 
+## 势力分组与关系链（2026-11-29，本轮完成）
+
+- 做到哪（P1 + P2，2 个提交）：
+  ① `AiMemoryCharacter.faction = { name, source }`（带章节），抽取 schema/提示词同步要求；
+  ② 图数据层按章重放势力（加入门派那一章没读到就不进分组），布局把同势力的人排在相邻弧上并输出
+  `MemoryLayoutSector`（含弧线坐标与势力名位置）；
+  ③ 组件：同势力 ≥2 人画一段弧 + 势力名，工具条加「全部势力」筛选（选了就压暗别人、保留中心）；
+  ④ `relationPath()`：两个人物之间的无权最短路（只在当前进度已成立的边上走），
+  工具条「关系链」面板选两端，列出「谁 — 关系 → 谁（第几章）」并把链外的人压暗。
+- 关键取舍：势力只存「当前归属 + 章节」，不做完整势力实体（领头人/总部/势力间关系）——
+  那需要另一轮抽取契约，收益主要在世界观页而不是关系图；最短路不带权重（带权重就得解释权重从哪来）。
+- 验证：`npm run typecheck` 0；`npm run build` 0；全量 vitest 全绿（新增 9 条：势力重放/扇区/筛选、最短路、链面板）；
+  预览截图 `~/.capy/work/character-graph/graph-factions.png`（三条势力弧 + 关系链面板）。
+- 未验证：真机触屏；势力/关系链在 24 人上限边缘的表现（扇区可能被截断）。
+- 下一步第一条命令：`npx vitest run --maxWorkers=4`。
+
+## 关系按章重放 + 身份揭晓门（2026-11-29，本轮完成）
+
+- 做到哪：在 `feat/character-graph-r2` 上继续 3 个提交（契约/图数据层/组件接线）。
+  ① 契约：`AiMemoryRelation.stages`（每段带自己的 citation）、`AiMemoryCharacter.reveal = { alias, source }`；
+  关系的身份从「人 + 词」改成「哪两个人」，同一对人物的关系演进收进 stages。
+  ② 抽取：schema 与内置提示词同步要求 stages / reveal；阶段里引用无效的那段跳过，其余照收。
+  ③ 图数据层：`annotateMemoryGraphChapters` 解析阶段与揭晓的章序号，`sliceMemoryGraph` 变成「按章重放」——
+  关系词取当前进度最后成立的阶段，`changedNow` 标出「这一章刚变」，揭晓前节点名与边标签都换成代称。
+  ④ 组件：本章变化的关系用琥珀色高亮 + 图例；卡片里列出阶段时间线、标「真名未揭晓」；
+  记忆列表（Reader 侧）用同一套揭晓口径，避免同一页出现两个名字。
+- 关键取舍：认不出章节的阶段/揭晓一律按「还没发生」处理（宁可少显示，也不提前抖设定）；
+  不做自动合并同名（沿用渲染层别名归一 + 按人对归并）。
+- 验证：`npm run typecheck` 0；`npm run build` 0；`npx vitest run --maxWorkers=4` → 全绿（2451 用例）；
+  预览截图 `~/.capy/work/character-graph/graph-replay.png`（第 34 章进度：两条 stage 落在 34 章的边变色，
+  「紫衣男子」仍是代称）。
+- 未验证：真机 `prefers-reduced-motion`、触屏捏合；真实模型是否稳定产出 stages / reveal（需重跑一次记忆）。
+- 下一步第一条命令：`npx vitest run --maxWorkers=4`（复核），然后 `git log --oneline -4`。
+
+## 人物关系图重做（2026-11-29，本轮完成）
+
+- 做到哪：分支 `feat/character-graph-r2`（从 master ed93055 拉出，3 个提交）。
+  ① 数据层（`memoryGraph.ts`）：别名折到主名、关系按「人-人对 + 关系词」无向归并、边同时带
+  `firstSource`/`lastSource` 与首末章节 index、布局从「全员圆环」改成「以一个人为中心的分层」，
+  新增 `pickMemoryGraphCenter` / `annotateMemoryGraphChapters`。
+  ② 组件（`MemoryGraph.vue`）：中心人物下拉 + 点节点换中心、外圈淡出、关系箭头、
+  按最近一次出现上色（fresh/warm/cool/cold）、滚轮缩放与拖动、全屏（Esc 只退全屏）、
+  详情块加「最早出处 / 最近一次 / 以他为中心」。
+  ③ 入口：正文划词「看人物关系」、人物条目与关系行「在图中查看」，三者共用 `openMemoryGraphAt`。
+  ④ 抽取质量（`aiPrompts.ts`/`aiMemory.ts`/`aiMemoryOrchestrator.ts`）：关系提示词改写成
+  「有互动就记一条、relation 四字以内、summary 不许空」；已知人物名单进提示；缺 summary/aliases/role
+  不再丢条（用自身字段兜底）；`rejectedItems` 从「只算不报」改成写进结果文案。
+  ⑤ 补漏章：`AiMemoryFile.coveredChapterIds` 记录真正送过模型的章，增量更新按名单补空洞，
+  老记忆没有名单时退回 `uptoChapterId` 水位。
+- 关键取舍：不做力导向（位置不可复现、破坏读者的空间记忆）；不在抽取阶段自动合并别名（只在渲染层归一）。
+- 验证：`npm run typecheck` 0；`npm run build` 0；`npx vitest run --maxWorkers=4` → **232 文件 / 2436 用例全绿**。
+  预览截图（真实《仙逆》34 章数据 + 抽全后的合成数据）在 `~/.capy/work/character-graph/preview.png`，
+  几何自检：节点全部在 padding 内、估计标签零重叠、中心在正中。
+- 未验证：真机全屏/缩放手感只走 jsdom 与几何自检；Electron 打包版未重装冒烟；抽取提示词的效果要真跑一次
+  「更新记忆」才看得到（建议先对《仙逆》点一次，34 章约 7 次调用）。
+- 下一步第一条命令：`git log --oneline -3` 复核，然后在主检出 `git merge --ff-only feat/character-graph-r2`（需用户点头）。
+- 注意：`npm run plan:status` 仍会因 `.multi-agent/plan/startup-catalog-perf.md` 里 3 条前人留下的
+  `[ ] 待办` 而失败，与本轮无关。
+
 ## 死代码与死类型清理（2026-11-23，本轮完成）
 
 - 做到哪：全仓没有任何引用的代码清掉，并收窄了模块导出面。合计 107 文件、+268 / −1004 行（净减 736）。

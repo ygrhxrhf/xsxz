@@ -1262,6 +1262,18 @@ export interface AiMemoryBase {
   updatedAt: string
 }
 
+/**
+ * 身份揭晓门：`name` 是真名，但在 `source` 那一章之前，读者看到的只是 `alias`（「黑衣人」）。
+ *
+ * 没有这一层，防剧透会在最容易漏的地方漏——真名本身就是一个大剧透，
+ * 而且这类角色在网文里极多（黑袍人、紫衣男子、蒙面人）。
+ */
+export interface AiMemoryReveal {
+  alias: string
+  /** 真名被说破的那一章及其原文片段。 */
+  source: AiCitation
+}
+
 export interface AiMemoryCharacter extends AiMemoryBase {
   name: string
   aliases: string[]
@@ -1269,13 +1281,35 @@ export interface AiMemoryCharacter extends AiMemoryBase {
   userEditedAliases?: boolean
   role: string
   status: string
+  /** 真名揭晓门；缺省表示一开始就叫这个名字。 */
+  reveal?: AiMemoryReveal
+  /**
+   * 所属势力（宗门 / 家族 / 国家 …），带它成立的章节。
+   *
+   * 人物会换门派，所以它和 reveal 一样带坐标：画到第 N 章时看到的必须是当时的势力。
+   */
+  faction?: AiMemoryFactionRef
+}
+
+export interface AiMemoryFactionRef {
+  name: string
+  source: AiCitation
+}
+
+/** 关系演化的一个阶段：第 N 章时这层关系变成了什么（陌生 → 相识 → 敌对）。 */
+export interface AiMemoryRelationStage extends AiCitation {
+  /** 该阶段的关系词，如「陌生」「师徒」「反目」。 */
+  type: string
 }
 
 export interface AiMemoryRelation extends AiMemoryBase {
   from: string
   to: string
+  /** 当前（最后一次）的关系词；`stages` 不缺时由最后一段决定。 */
   relation: string
   status: string
+  /** 按章节升序的演化阶段；缺省表示这层关系从出现到最近都没变过说法。 */
+  stages?: AiMemoryRelationStage[]
 }
 
 export interface AiMemoryForeshadow extends AiMemoryBase {
@@ -1293,6 +1327,13 @@ export interface AiMemoryEvent extends AiMemoryBase {
 export interface AiMemoryFile {
   version: 1
   uptoChapterId?: string
+  /**
+   * 已经送去分析过的章节 id。
+   *
+   * uptoChapterId 只是水位：跳读、少读一章、中途失败都会让水位之前的章里有空洞，
+   * 而水位只会往后走，空洞永远补不回来。记一份覆盖名单才知道「哪些章真的看过」。
+   */
+  coveredChapterIds?: string[]
   characters: AiMemoryCharacter[]
   relations: AiMemoryRelation[]
   foreshadows: AiMemoryForeshadow[]
@@ -1305,6 +1346,8 @@ export interface AiMemoryUpdateResult {
   /** 本次实际送模型的章节数。 */
   processedChapters: number
   changedItems: number
+  /** 模型返回但被校验丢弃的条目数（缺证据、字段不全）。0 表示这一轮没丢东西。 */
+  rejectedItems: number
   /** 受 followMaxChaptersPerRun 截断后仍未处理的已读章节数；重建恒为 0。 */
   remainingChapters: number
 }
