@@ -450,15 +450,24 @@ async function probeThroughSession(url: string): Promise<number | undefined> {
  * 把已保存的代理应用到共用会话。启动时调一次，设置改动后再调一次。
  * 失败不阻断启动：直连也能用，只是访问不了需要代理的站。
  */
-async function applySavedProxy(): Promise<void> {
+/**
+ * 应用保存的代理设置。
+ *
+ * `settleMs` 只在「开机」这一处显式传 0：那时一条连接都还没有，等「settle 之后再断连」
+ * 那 300ms × 2 个 session 纯属白等（实测占掉开窗前 60% 的时间）。改设置时仍然保留默认等待，
+ * 因为那时确实有在途连接，断得太急会把 network service 弄崩。
+ */
+async function applySavedProxy(options: { settleMs?: number } = {}): Promise<void> {
   try {
     const settings = await getSettings()
     const prefs = settings.proxy
     if (!prefs) return
-    const res = await applyProxyToSession(novelSession(), prefs)
+    const [res, defaultRes] = await Promise.all([
+      applyProxyToSession(novelSession(), prefs, options),
+      // AI / 向量 / TTS 走主进程 net.fetch，认 defaultSession 的代理；与浏览共用同一份设置。
+      applyProxyToSession(session.defaultSession, prefs, options),
+    ])
     if (!res.ok) console.warn(`代理未应用：${res.message}`)
-    // AI / 向量 / TTS 走主进程 net.fetch，认 defaultSession 的代理；与浏览共用同一份设置。
-    const defaultRes = await applyProxyToSession(session.defaultSession, prefs)
     if (!defaultRes.ok) console.warn(`AI 请求代理未应用：${defaultRes.message}`)
   } catch (e) {
     console.warn('应用代理设置失败：', e)
@@ -3398,7 +3407,7 @@ app.whenReady().then(async () => {
   installProxyAuth()
   browserAdRequestFilter.install(novelSession())
   // 代理必须在开窗口之前落地：浏览页第一跳就要走对出口。
-  await applySavedProxy()
+  await applySavedProxy({ settleMs: 0 })
   // agent 桥接：先装注册表（让 ipcMain.handle 同时登记给桥接），注册完再开命名管道。
   installAgentRegistry()
   // 去掉 Electron 自动生成的默认菜单栏（File/Edit/View/Window）：业务入口都在界面里，
