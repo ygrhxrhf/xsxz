@@ -384,6 +384,30 @@ describe('normalizeReaderPrefs', () => {
     expect(normalizeReaderPrefs({ dim: Number.NaN }).dim).toBe(0)
     expect(normalizeReaderPrefs({ dim: 'x' }).dim).toBe(0)
   })
+
+  it('真实书籍字号/行距独立夹紧到 12–40 / 1.2–2.5，缺省落 22 / 1.5', () => {
+    expect(normalizeReaderPrefs({}).realBookFontSize).toBe(22)
+    expect(normalizeReaderPrefs({}).realBookLineHeight).toBe(1.5)
+    expect(normalizeReaderPrefs({ realBookFontSize: 8, realBookLineHeight: 0.5 })).toMatchObject({
+      realBookFontSize: 12,
+      realBookLineHeight: 1.2,
+    })
+    expect(normalizeReaderPrefs({ realBookFontSize: 80, realBookLineHeight: 9 })).toMatchObject({
+      realBookFontSize: 40,
+      realBookLineHeight: 2.5,
+    })
+    expect(normalizeReaderPrefs({ realBookFontSize: Number.NaN, realBookLineHeight: 'x' })).toMatchObject({
+      realBookFontSize: 22,
+      realBookLineHeight: 1.5,
+    })
+    // 独立持久化：改真实书籍字号/行距不动经典模式的 fontSize/lineHeight。
+    expect(normalizeReaderPrefs({ realBookFontSize: 30, realBookLineHeight: 2, fontSize: 14, lineHeight: 1.6 })).toMatchObject({
+      realBookFontSize: 30,
+      realBookLineHeight: 2,
+      fontSize: 14,
+      lineHeight: 1.6,
+    })
+  })
 })
 
 describe('normalizeSkin', () => {

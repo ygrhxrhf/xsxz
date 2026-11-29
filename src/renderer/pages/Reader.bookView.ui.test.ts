@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick } from 'vue'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NMessageProvider } from 'naive-ui'
 import Reader from './Reader.vue'
 
@@ -23,6 +23,7 @@ Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
 
 afterEach(() => {
   // 选区是全局的：残留的选区会让后续用例的「点纸面翻页」全部失灵（选字时本就不该翻页）。
+  vi.restoreAllMocks()
   window.getSelection()?.removeAllRanges()
   document.body.innerHTML = ''
 })
@@ -84,6 +85,7 @@ function installReaderApi(initialBookView?: BookView, initialHandwritingFont: Ha
       download: { onProgress: () => () => {} },
       ai: {
         onChunk: () => () => {}, onStage: () => () => {}, onBudget: () => () => {}, onDone: () => () => {},
+        onExternalSources: () => () => {},
         getMaterialCoverage: async () => ({ ok: true, coverage: null }),
         getUsage: async () => ({ ok: true, usage: { calls: 0 } }),
         chapterFinished: async () => ({ ok: false, message: '测试桩：不追剧' }),
@@ -107,13 +109,11 @@ async function openFontPanel() {
   if (direct) {
     direct.click()
   } else {
-    // 真实书籍不摆应用顶栏：字体面板从底栏「更多」进来。
+    // 阅读界面切换属于「更多 → 阅读方式」，排版由「外观」直接进入。
     document.querySelector<HTMLElement>('.real-book-dock')?.click()
     await nextTick()
     document.querySelector<HTMLElement>('.reader-bottombar [aria-label="更多"]')?.click()
     await nextTick()
-    ;[...document.querySelectorAll<HTMLElement>('.bottom-panel button')]
-      .find((button) => (button.textContent ?? '').trim() === '字体 / 排版')?.click()
   }
   await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
 }
@@ -137,11 +137,11 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     await openFontPanel()
 
     const buttons = modeButtons()
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['经典模式', '书页模式', '真实书籍'])
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['经典阅读', '真实书籍'])
     expect(buttons[0]?.getAttribute('aria-pressed')).toBe('true')
     expect(buttons[1]?.getAttribute('aria-pressed')).toBe('false')
-    expect(buttons[2]?.getAttribute('aria-pressed')).toBe('false')
-    // 单/双栏只在书页模式下有意义，经典模式不出现这组选项。
+    expect(buttons).toHaveLength(2)
+    // 滚动阅读不出现分页栏数。
     expect(columnButtons()).toEqual([])
     expect(document.querySelector('[role="status"]')).toBeNull()
     app.unmount()
@@ -152,11 +152,12 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     const app = await mountReader()
     await openFontPanel()
 
-    modeButtons()[2]?.click()
+    modeButtons()[1]?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
+    await openFontPanel()
 
     const buttons = modeButtons()
-    expect(buttons[2]?.getAttribute('aria-pressed')).toBe('true')
+    expect(buttons[1]?.getAttribute('aria-pressed')).toBe('true')
     expect(buttons[0]?.getAttribute('aria-pressed')).toBe('false')
     // 真实书籍已接入渲染层：经典正文容器让位给双页书台。
     expect(document.querySelector('.real-book-stage')).not.toBeNull()
@@ -205,7 +206,7 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     await openFontPanel()
 
     const buttons = modeButtons()
-    expect(buttons[2]?.getAttribute('aria-pressed')).toBe('true')
+    expect(buttons[1]?.getAttribute('aria-pressed')).toBe('true')
     expect(buttons[0]?.getAttribute('aria-pressed')).toBe('false')
     expect(document.querySelector('.real-book-stage')).not.toBeNull()
     app.unmount()
@@ -217,7 +218,7 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     await openFontPanel()
 
     const buttons = modeButtons()
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['经典模式', '书页模式', '真实书籍'])
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['经典阅读', '真实书籍'])
     expect(buttons[0]?.getAttribute('aria-pressed')).toBe('true')
     expect(buttons[1]?.getAttribute('aria-pressed')).toBe('false')
     // 默认不再分页：正文直接进滚动容器，不做书页舞台
@@ -231,14 +232,15 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     const app = await mountReader()
     await openFontPanel()
 
-    modeButtons()[1]?.click()
+    document.querySelector<HTMLElement>('[aria-label="阅读方式"] button:nth-child(2)')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(modeButtons()[1]?.getAttribute('aria-pressed')).toBe('true')
+    expect(modeButtons()[0]?.getAttribute('aria-pressed')).toBe('true')
     expect(document.querySelector('.reader-content')).toBeNull()
     const stage = document.querySelector<HTMLElement>('.real-book-stage')
     expect(stage).not.toBeNull()
     expect(stage?.classList.contains('is-sheet')).toBe(true)
+    expect(document.querySelector('.real-book-book')).toBeNull()
     // 缺省双栏：舞台按两栏下发栏数
     expect(stage?.getAttribute('style')).toContain('--rb-columns: 2')
     // 正文确实落在书页里（段落仍在 DOM 上，划线与选区照旧可用）
@@ -256,7 +258,7 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
 
     await new Promise((resolve) => setTimeout(resolve, 400))
     expect(settingsWrites.some((patch) => patch.reader?.sheetColumns === 'single')).toBe(true)
-    expect(settingsWrites.some((patch) => patch.reader?.bookView === 'sheet')).toBe(true)
+    expect(settingsWrites.some((patch) => patch.reader?.bookView === 'classic')).toBe(true)
     app.unmount()
   })
 
@@ -354,6 +356,68 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     app.unmount()
   })
 
+  it('旧书页偏好迁移为经典分页，重开与保存不再使用 sheet 界面', async () => {
+    const { settingsWrites } = installReaderApi('sheet')
+    const app = await mountReader()
+    await openFontPanel()
+    expect(modeButtons().map((b) => b.textContent?.trim())).toEqual(['经典阅读', '真实书籍'])
+    expect(modeButtons()[0]?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('.reader-wrap.is-classic .rb-sheet')).not.toBeNull()
+    expect(document.querySelector('[aria-label="阅读方式"] button:nth-child(2)')?.getAttribute('aria-pressed')).toBe('true')
+    columnButtons()[0]?.click()
+    await nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(settingsWrites.some((p) => p.reader?.bookView === 'classic')).toBe(true)
+    expect(settingsWrites.every((p) => p.reader?.bookView !== 'sheet')).toBe(true)
+    app.unmount()
+  })
+
+  it('经典分页：窄窗口自动单栏，变宽恢复双栏偏好', async () => {
+    const width = window.innerWidth
+    installReaderApi('sheet', 'none', LONG_BODY)
+    const app = await mountReader()
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 700 })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick(); await nextTick()
+    expect(document.querySelector('.real-book-stage')?.getAttribute('style')).toContain('--rb-columns: 1')
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick(); await nextTick()
+    expect(document.querySelector('.real-book-stage')?.getAttribute('style')).toContain('--rb-columns: 2')
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+    app.unmount()
+  })
+
+  it('经典分页：翻页后切滚动再切回，恢复段落而非回到第一页', async () => {
+    installReaderApi('sheet', 'none', LONG_BODY)
+    const app = await mountReader()
+    const paper = document.querySelector<HTMLElement>('.rb-sheet')!
+    Object.defineProperty(paper, 'clientWidth', { configurable: true, value: 600 })
+    paper.getBoundingClientRect = () => ({ left: 0, width: 600 } as DOMRect)
+    paper.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 500 }))
+    await nextTick(); await nextTick()
+    const before = document.querySelector('.rb-sheet .real-book-para')?.getAttribute('data-p')
+    expect(Number(before)).toBeGreaterThan(0)
+    // jsdom 没有布局，给滚动正文提供可测量的段落与字符位置。
+    const rect = (index: number) => {
+      const scroll = document.querySelector('.reader-content')?.scrollTop ?? 0
+      return { top: index * 40 - scroll, bottom: index * 40 + 36 - scroll, height: 36 } as DOMRect
+    }
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.matches('.reader-content [data-p]') ? rect(Number(this.dataset.p)) : { top: 0, bottom: 600, height: 600 } as DOMRect
+    })
+    vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function (this: Range) {
+      return rect(Number(this.startContainer.parentElement?.closest('[data-p]')?.getAttribute('data-p') ?? 0))
+    })
+    document.querySelector<HTMLElement>('.classic-rail-mode')?.click()
+    await nextTick(); await nextTick()
+    expect(document.querySelector('.reader-content')).not.toBeNull()
+    await vi.waitFor(() => expect(document.querySelector('.reader-content')!.scrollTop).toBeGreaterThan(0))
+    document.querySelector<HTMLElement>('.classic-rail-mode')?.click()
+    await vi.waitFor(() => expect(document.querySelector('.rb-sheet .real-book-para')?.getAttribute('data-p')).toBe(before))
+    app.unmount()
+  })
+
   it('经典模式：启用微信读书式顶栏章名与右侧悬浮栏快捷切换（翻页/夜间）', async () => {
     installReaderApi('classic')
     const app = await mountReader()
@@ -381,6 +445,9 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     expect(themeBtn?.getAttribute('aria-pressed')).toBe('false')
     expect(document.querySelector('.reader-wrap.is-classic.is-night')).toBeNull()
 
+    // 回到滚动阅读后仍使用经典正文布局。
+    modeBtn?.click()
+    await nextTick()
     // 默认启用微信读书式波浪线划线样式，右侧悬浮栏支持单/双栏一键切换
     expect(document.querySelector('.reader-content.classic-mark-wavy')).not.toBeNull()
     const columnsBtn = document.querySelector<HTMLButtonElement>('.classic-rail-columns')

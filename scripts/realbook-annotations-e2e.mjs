@@ -199,10 +199,19 @@ try {
   await sleep(1800)
 
   check('真实书籍书台出现', await openFixtureBook(app))
-  const initial = await ev(`return {
+  const initial = await ev(`
+    document.querySelector('.real-book-dock')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    document.querySelector('[data-rb-action="font"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    document.querySelector('[data-appearance-tab="notes"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const pressed = document.querySelector('[aria-label="显示页内批注"]')?.getAttribute('aria-checked') || '';
+    document.querySelector('.bottom-panel [aria-label="关闭面板"]')?.click();
+    return {
     card: document.querySelector('.real-book-note[data-note-id="anno-1"]')?.textContent || '',
     highlight: document.querySelector('.real-book-stage mark.hl-mark')?.textContent || '',
-    pressed: document.querySelector('.real-book-note-toggle')?.getAttribute('aria-pressed') || '',
+    pressed,
     handwriting: document.querySelector('.real-book-note[data-note-id="anno-1"]')?.className || '',
     anchor: Boolean(document.querySelector('.real-book-note-anchor[data-note-anchor-id="anno-1"]')),
     tag: document.querySelector('.real-book-note[data-note-id="anno-1"] .real-book-note-tag')?.textContent || '',
@@ -261,10 +270,12 @@ try {
       document.querySelector('.real-book-dock')?.click();
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    const toggle = document.querySelector('.bottom-button[aria-label="背景"]');
-    if (!toggle) return { error: 'no background button' };
+    const toggle = document.querySelector('[data-rb-action="font"]');
+    if (!toggle) return { error: 'no appearance button' };
     toggle.click();
     await new Promise((resolve) => setTimeout(resolve, 200));
+    document.querySelector('[data-appearance-tab="paper"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
     const target = [...document.querySelectorAll('.bottom-panel .option-grid button')]
       .find((button) => button.textContent.trim() === ${JSON.stringify(label)});
     if (!target) return { error: 'no theme option' };
@@ -283,12 +294,18 @@ try {
 
   // 关闭批注模式 → 卡片消失、划线保留 → 等设置落盘
   const closed = await ev(`
-    const toggle = document.querySelector('.real-book-note-toggle');
+    document.querySelector('.real-book-dock')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    document.querySelector('[data-rb-action="font"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    document.querySelector('[data-appearance-tab="notes"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const toggle = document.querySelector('[aria-label="显示页内批注"]');
     if (!toggle) return { error: 'no note toggle' };
     toggle.click();
     await new Promise((resolve) => setTimeout(resolve, 600));
     return {
-      pressed: toggle.getAttribute('aria-pressed'),
+      pressed: toggle.getAttribute('aria-checked'),
       card: Boolean(document.querySelector('.real-book-note[data-note-id="anno-1"]')),
       highlight: Boolean(document.querySelector('.real-book-stage mark.hl-mark')),
     };
@@ -309,8 +326,15 @@ try {
   const app2 = await connect()
   ws = app2.ws
   check('重启后真实书籍书台仍可打开', await openFixtureBook(app2))
-  const afterRestart = await app2.ev(`return {
-    pressed: document.querySelector('.real-book-note-toggle')?.getAttribute('aria-pressed') || '',
+  const afterRestart = await app2.ev(`
+    document.querySelector('.real-book-dock')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    document.querySelector('[data-rb-action="font"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    document.querySelector('[data-appearance-tab="notes"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return {
+    pressed: document.querySelector('[aria-label="显示页内批注"]')?.getAttribute('aria-checked') || '',
     card: Boolean(document.querySelector('.real-book-note[data-note-id="anno-1"]')),
     highlight: Boolean(document.querySelector('.real-book-stage mark.hl-mark')),
   };`)

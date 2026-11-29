@@ -5,6 +5,9 @@
 export interface AiMindmapNode {
   text: string
   children: AiMindmapNode[]
+  /** 仅由主进程核对逐字摘录后填写；旧缓存可以没有来源。 */
+  paragraphIndex?: number
+  paragraphOffset?: number
 }
 
 export interface AiMindmapResult {

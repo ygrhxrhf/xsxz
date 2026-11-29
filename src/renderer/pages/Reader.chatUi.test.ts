@@ -104,6 +104,7 @@ async function mountReader(options: {
       onStage: (fn: (event: AiStageEvent) => void) => { handlers.stage = fn; return () => { handlers.stage = undefined } },
       onBudget: () => () => {},
       onDone: (fn: (event: AiDoneEvent) => void) => { handlers.done = fn; return () => { handlers.done = undefined } },
+      onExternalSources: () => () => {},
       agentChat: async (_bookId: string, _chapterId: string, messages: AiEvidenceChatMessage[], threadId?: string) => {
         starts.count += 1
         options.chatCalls?.push({ mode: 'agent', messages, threadId })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch, nextTick, computed } from 'vue'
-import { NButton, NConfigProvider, NDrawer, NDrawerContent, NEmpty, NInput, NList, NListItem, NModal, NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSlider, NSpace, NSwitch, NTabPane, NTabs, NTag, darkTheme, useMessage } from 'naive-ui'
+import { NButton, NColorPicker, NConfigProvider, NDrawer, NDrawerContent, NEmpty, NInput, NList, NListItem, NModal, NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSlider, NSpace, NSwitch, NTabPane, NTabs, NTag, darkTheme, useMessage } from 'naive-ui'
 import { DEFAULT_READER_PREFS, FAIL_CODE_ZH } from '@shared/types'
 import { READER_THEME_COLORS } from '@shared/readerTheme'
 import { ReaderMarkdown } from './readerMarkdown'
@@ -76,7 +76,6 @@ import {
   snapScrollTopToParagraph,
   visualPageCount,
   visualPageIndex,
-  visualPageLabel,
   windowBoundsFor,
 } from './readerPager'
 import type { ReaderParagraphSpan } from './readerPager'
@@ -137,6 +136,7 @@ import { useReaderAssistant, fetchCachedChapterMindmap, requestChapterAiMindmap 
 import { selectionRangeOffsets } from './selectionOffsets'
 import type { Annotation, BookSearchHit } from '@shared/types'
 import AiBudgetConfirm from '../components/AiBudgetConfirm.vue'
+import RealBookToolbar from '../components/RealBookToolbar.vue'
 import ReaderMindmap from '../components/ReaderMindmap.vue'
 import MemoryGraph from '../components/MemoryGraph.vue'
 import MarkdownBlock from '../components/MarkdownBlock.vue'
@@ -164,15 +164,27 @@ import { createChapterPrefetch } from './readerPrefetch'
 import { createReaderProgressWriter } from './readerProgressWriter'
 import type { CapturedProgressWrite } from './readerProgressWriter'
 import { autoScrollSpeedPx, createAutoScroll } from './readingAutoScroll'
+
 import { buildMindmapTree, convertAiMindmapTree, type MindmapAnchor } from './readerMindmap'
 import type { AiMindmapResult } from '@shared/mindmap'
 
-const props = defineProps<{ bookId?: string; appSkin?: string }>()
+const props = defineProps<{ bookId?: string; appSkin?: string; active?: boolean }>()
 const emit = defineEmits<{
   (e: 'back'): void
   (e: 'go-browse', url?: string): void
   (e: 'go-settings'): void
 }>()
+
+/**
+ * 本页此刻是否可见。
+ *
+ * App 用 v-show 让四个页签常驻，所以「不可见」不等于「卸载」：不把可见性传进来，
+ * 真实书籍的 WebGL 场景和命中层帧循环会在书库/设置页背后一直跑，
+ * 渲染进程常年占着一个核，按钮就跟着变卡。
+ *
+ * 缺省 true：直接挂 Reader 的地方（测试、独立预览）行为不变。
+ */
+const readerActive = computed(() => props.active !== false)
 const message = useMessage()
 
 const book = ref<Book | null>(null)
@@ -217,13 +229,17 @@ watch(() => props.appSkin, (s) => {
 const fontFamily = ref<ReaderFontFamily>(DEFAULT_READER_PREFS.fontFamily)
 /** 真实书籍的书页字体；参考站默认霞鹜文楷，与经典模式的正文字体分开存。 */
 const bookFontFamily = ref<ReaderFontFamily>(DEFAULT_READER_PREFS.bookFontFamily ?? 'wenkai')
+/** 真实书籍模式的字号/行距：与经典模式的 fontSize/lineHeight 独立存，切模式不互相覆盖。 */
+const realBookFontSize = ref(DEFAULT_READER_PREFS.realBookFontSize ?? 22)
+const realBookLineHeight = ref(DEFAULT_READER_PREFS.realBookLineHeight ?? 1.5)
 const contentWidth = ref<ReaderContentWidth>(DEFAULT_READER_PREFS.contentWidth)
 const paragraphSpacing = ref<ReaderParagraphSpacing>(DEFAULT_READER_PREFS.paragraphSpacing)
 const paragraphIndent = ref(DEFAULT_READER_PREFS.paragraphIndent)
 const focusMode = ref<ReaderFocusMode>(DEFAULT_READER_PREFS.focusMode)
 const readingMode = ref<ReaderReadingMode>(DEFAULT_READER_PREFS.readingMode)
 // 阅读界面与批注手写体偏好已持久化；真实书籍渲染层是 M2 的独立组件，数据层与经典模式共用。
-const bookView = ref<ReaderBookView>(DEFAULT_READER_PREFS.bookView ?? 'classic')
+// sheet 仅用于兼容旧设置；界面统一为 classic / realbook。
+const bookView = ref<ReaderBookView>('classic')
 /** 经典阅读模式：采用微信读书式顶部简洁栏 + 右侧垂直圆形悬浮工具栏 + 清爽纸面排版。 */
 const isClassic = computed(() => bookView.value === 'classic')
 /** 记录上次浅色主题，供右侧悬浮栏一键日/夜切换时恢复。 */
@@ -244,6 +260,10 @@ const classicDoubleColumn = ref<boolean>((() => {
   try { return localStorage.getItem('xsxz.classic.columns') === 'double' } catch { return false }
 })())
 function toggleClassicColumns() {
+  if (pagedView.value) {
+    sheetColumns.value = sheetColumns.value === 'double' ? 'single' : 'double'
+    return
+  }
   const host = contentRef.value
   let anchorPara = viewportCenterPara.value >= 0 ? viewportCenterPara.value : -1
   if (host && anchorPara < 0) {
@@ -301,7 +321,11 @@ const realBookPitchPresets = [
 ]
 const sheetColumns = ref<ReaderSheetColumns>(DEFAULT_READER_PREFS.sheetColumns ?? 'double')
 /** 分页渲染层：书页模式与真实书籍共用同一套页表舞台，分支点集中在这一个判据上。 */
-const pagedView = computed(() => bookView.value === 'sheet' || bookView.value === 'realbook')
+const pagedView = computed(() => isRealBook.value || (isClassic.value && readingMode.value === 'screen'))
+const readerViewportWidth = ref(window.innerWidth)
+// 窄窗口只排单栏，保留用户的双栏偏好，窗口变宽后自动恢复。
+const effectiveSheetColumns = computed(() => readerViewportWidth.value < 900 ? 1 : sheetColumns.value === 'double' ? 2 : 1)
+const classicColumnsActive = computed(() => pagedView.value ? effectiveSheetColumns.value === 2 : classicDoubleColumn.value)
 const handwritingFont = ref<ReaderHandwritingFont>(DEFAULT_READER_PREFS.handwritingFont ?? 'none')
 const handwritingNoteClass = computed(() => `handwriting-${handwritingFont.value}`)
 const showInlineNotes = ref(DEFAULT_READER_PREFS.showInlineNotes ?? true)
@@ -344,7 +368,20 @@ const temporaryToolReveal = ref(false)
 const pointerInToolbar = ref(false)
 const activeToolPanel = ref<'tts' | 'shortcuts' | null>(null)
 const editingMemoryId = ref('')
-const activeBottomPanel = ref<'catalog' | 'progress' | 'background' | 'font' | 'more' | null>(null)
+type BottomPanel = 'catalog' | 'progress' | 'background' | 'font' | 'view' | 'more'
+const activeBottomPanel = ref<BottomPanel | null>(null)
+const realBookAppearanceTab = ref<'layout' | 'paper' | 'notes'>('layout')
+const realBookAppearanceTabs = [
+  { id: 'layout', label: '排版' }, { id: 'paper', label: '纸面' }, { id: 'notes', label: '批注' },
+] as const
+let realBookPanelTrigger = 'font'
+const realBookActiveTool = computed(() => {
+  if (showDrawer.value) return 'catalog'
+  if (showSearch.value) return 'search'
+  if (showMarks.value) return 'marks'
+  if (showAiAssistant.value) return 'ai'
+  return activeToolPanel.value ?? activeBottomPanel.value
+})
 
 /**
  * 目录 / 标记抽屉与参考站左侧面板一致：暗底奶油白字。
@@ -1449,20 +1486,26 @@ function realBookRatio(): number {
  */
 const positionRatio = computed(() => (pagedView.value ? realBookRatio() : scrollRatioView.value))
 
-watch(bookView, (view, previous) => {
-  const wasPaged = previous === 'sheet' || previous === 'realbook'
-  if (view === 'sheet' || view === 'realbook') {
-    // 切进分页渲染层：从经典模式过来先记下当前落点；书页 ↔ 真实书籍之间沿用舞台自己的锚点。
+watch([bookView, pagedView], ([, paged], [, wasPaged]) => {
+  if (paged) {
+    // 在旧正文卸载前记住段落位置；平面分页与真实书籍之间沿用舞台锚点。
     realBookRestoreAnchor.value = wasPaged ? realBookAnchor.value : classicViewportAnchor()
     classicAnchorSnapshot.value = realBookRestoreAnchor.value
     realBookRestoreToken.value += 1
     stopAutoScroll()
     return
   }
-  // 切回来：用分页页码比例落回经典模式，误差不超过一页。
+  if (!wasPaged) return
+  const anchor = realBookAnchor.value
   const ratio = realBookRatio()
   void nextTick(() => {
     if (!contentRef.value) return
+    if (anchor && currentChapter.value && scrollToParagraphAnchor({
+      chapterId: currentChapter.value.id,
+      scrollRatio: ratio,
+      paragraphIndex: anchor.paragraph,
+      paragraphOffset: anchor.offset,
+    })) return
     scrollToRatio(ratio)
   })
 })
@@ -1800,6 +1843,18 @@ function stopReaderVisibilityWatch() {
   readerOnScreen = null
 }
 
+/**
+ * 切出本页：自动滚屏这类帧循环必须停。
+ *
+ * Reader 在 App 里是 v-show 常驻的，不主动停的话切到书库/设置页后
+ * 滚屏仍在背后跑 requestAnimationFrame，渲染进程一直占着 CPU。
+ * 阅读位置、沉浸模式、面板状态全部保留，切回不会丢进度。
+ */
+watch(readerActive, (active) => {
+  if (active) return
+  stopAutoScroll()
+})
+
 function revealTools(temporary = false) {
   toolsVisible.value = true
   temporaryToolReveal.value = temporary
@@ -1838,6 +1893,10 @@ function toggleReaderTools() {
     clearToolHideTimer()
     // 面板是底栏的子浮层：底栏要收进横条，面板不能跟着一起消失在半空。
     closeBottomPanel()
+    if (isRealBook.value) {
+      activeToolPanel.value = null
+      void nextTick(() => readerRootRef.value?.querySelector<HTMLButtonElement>('.real-book-dock')?.focus())
+    }
     // 手动收起也算表过态：下载 running 期间不再被自动逻辑顶回来。
     if (downloading) downloadToolsIntent.value = 'collapsed'
     return
@@ -1941,11 +2000,13 @@ function onToolbarLeave() {
   scheduleToolHide()
 }
 
-function onReaderFocusIn() {
+function onReaderFocusIn(e: FocusEvent) {
+  if ((e.target as HTMLElement | null)?.closest('.real-book-dock')) return
   revealTools(immersiveMode.value === 'locked')
 }
 
 function toggleToolPanel(panel: 'tts' | 'shortcuts') {
+  if (isRealBook.value) realBookPanelTrigger = panel === 'tts' ? 'tts' : 'more'
   activeToolPanel.value = activeToolPanel.value === panel ? null : panel
   if (activeToolPanel.value) activeBottomPanel.value = null
   revealTools(immersiveMode.value === 'locked')
@@ -1959,16 +2020,58 @@ function toggleAiAssistant() {
   else void openAiAssistant('qa')
 }
 
-function toggleBottomPanel(panel: 'catalog' | 'progress' | 'background' | 'font' | 'more') {
+function toggleBottomPanel(panel: BottomPanel) {
+  if (isRealBook.value) realBookPanelTrigger = panel === 'background' ? 'font' : panel
+  if (panel === 'catalog') {
+    activeBottomPanel.value = null
+    activeToolPanel.value = null
+    showDrawer.value = !showDrawer.value
+    revealTools(immersiveMode.value === 'locked')
+    return
+  }
   const next = activeBottomPanel.value === panel ? null : panel
   if (next) {
     activeBottomPanel.value = next
     activeToolPanel.value = null
-    if (panel === 'catalog') showDrawer.value = true
   } else {
     closeBottomPanel()
   }
   revealTools(immersiveMode.value === 'locked')
+}
+
+function restoreRealBookToolFocus() {
+  if (!isRealBook.value) return
+  void nextTick(() => readerRootRef.value?.querySelector<HTMLButtonElement>(`[data-rb-action="${realBookPanelTrigger}"]`)?.focus())
+}
+
+function closeRealBookPanel() {
+  activeBottomPanel.value = null
+  activeToolPanel.value = null
+  restoreRealBookToolFocus()
+}
+
+function onRealBookToolbarAction(action: string) {
+  if (action === 'prev') { realBookStageRef.value?.prevPage(); return }
+  if (action === 'next') { realBookStageRef.value?.nextPage(); return }
+  if (action === 'library') { emit('back'); return }
+  if (action === 'collapse') { toggleReaderTools(); return }
+  realBookPanelTrigger = action
+  if (action === 'catalog') toggleBottomPanel('catalog')
+  else if (action === 'search') { closeBottomPanel(); activeToolPanel.value = null; openSearch() }
+  else if (action === 'marks') { closeBottomPanel(); activeToolPanel.value = null; showMarks.value = !showMarks.value }
+  else if (action === 'tts') toggleToolPanel('tts')
+  else if (action === 'ai') toggleAiAssistant()
+  else if (action === 'font' || action === 'view' || action === 'more' || action === 'progress') toggleBottomPanel(action)
+}
+
+function onRealBookAppearanceKeydown(e: KeyboardEvent) {
+  const index = realBookAppearanceTabs.findIndex((tab) => tab.id === realBookAppearanceTab.value)
+  const next = e.key === 'ArrowRight' ? (index + 1) % 3 : e.key === 'ArrowLeft' ? (index + 2) % 3 : e.key === 'Home' ? 0 : e.key === 'End' ? 2 : -1
+  if (next < 0) return
+  e.preventDefault()
+  e.stopPropagation()
+  realBookAppearanceTab.value = realBookAppearanceTabs[next]!.id
+  void nextTick(() => readerRootRef.value?.querySelector<HTMLButtonElement>(`[data-appearance-tab="${realBookAppearanceTab.value}"]`)?.focus())
 }
 
 function toggleImmersiveLock() {
@@ -1990,6 +2093,7 @@ function closeTopReaderOverlay() {
   else if (showDrawer.value) showDrawer.value = false
   else if (activeBottomPanel.value) activeBottomPanel.value = null
   else if (activeToolPanel.value) activeToolPanel.value = null
+  restoreRealBookToolFocus()
 }
 
 /**
@@ -2000,6 +2104,8 @@ function closeTopReaderOverlay() {
  */
 function onOverlayEscapeCapture(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
+  // 导图全屏时 Esc 归导图自己处理（退出全屏），抽屉不能跟着一起关
+  if (mindmapFullscreen.value) return
   if (!anyDrawerOpen()) return
   e.preventDefault()
   e.stopPropagation()
@@ -2008,6 +2114,10 @@ function onOverlayEscapeCapture(e: KeyboardEvent) {
 }
 
 function toggleTtsFromShortcut() {
+  if (isRealBook.value) {
+    activeBottomPanel.value = null
+    realBookPanelTrigger = 'tts'
+  }
   activeToolPanel.value = 'tts'
   revealTools(immersiveMode.value === 'locked')
   if (!ttsSupported) return
@@ -2090,6 +2200,7 @@ function snapToVisualPage() {
 }
 
 function onReaderResize() {
+  readerViewportWidth.value = window.innerWidth
   if (selectionOpen()) closeSelectionTools()
   snapToVisualPage()
 }
@@ -2277,6 +2388,7 @@ function onReaderKeydown(e: KeyboardEvent) {
       toolsVisible.value = false
       temporaryToolReveal.value = false
       clearToolHideTimer()
+      if (isRealBook.value) void nextTick(() => readerRootRef.value?.querySelector<HTMLButtonElement>('.real-book-dock')?.focus())
     }
     return
   }
@@ -2310,7 +2422,7 @@ function onReaderKeydown(e: KeyboardEvent) {
   }
   // 参考站的 fit-book：0 把整本书收进视口。复原回到的是 90% 的默认构图，
   // 比整书略推近——两者是不同的动作，别把 0 做成第二个复原。
-  if (!isTextEntry && !(e.ctrlKey || e.metaKey) && !e.shiftKey && isRealBook.value && e.key === '0' && !anyDrawerOpen()) {
+  if (!isTextEntry && !(e.ctrlKey || e.metaKey) && !e.shiftKey && isRealBook.value && e.key === '0' && (!anyDrawerOpen() || activeBottomPanel.value === 'view')) {
     e.preventDefault()
     realBookStageRef.value?.fitBook?.()
     return
@@ -2402,11 +2514,9 @@ const fontStacks: Record<ReaderFontFamily, string> = {
 }
 /**
  * 真实书籍的页面排印：参考站是 22px / 行距 1.5 的 640×920 版心。
- * 阅读偏好仍是 18px / 1.8 的经典模式默认值，这里按比例换算，
- * 用户调字号/行距时书页仍跟着变，只是落在参考站的尺度上。
+ * 字号/行距走独立的 realBookFontSize / realBookLineHeight 偏好，
+ * 与经典模式的 fontSize / lineHeight 各自持有、切换模式不互相覆盖。
  */
-const realBookFontSize = computed(() => Math.max(12, Math.min(40, Math.round(fontSize.value * (22 / 18)))))
-const realBookLineHeight = computed(() => Math.max(1.2, Math.round(lineHeight.value * (1.5 / 1.8) * 100) / 100))
 const realBookFontFamilyStack = computed(() => fontStacks[bookFontFamily.value])
 const widthValues: Record<ReaderContentWidth, string> = { narrow: '32em', medium: '38em', wide: '46em' }
 const spacingValues: Record<ReaderParagraphSpacing, string> = { compact: '0.2em', normal: '0.45em', relaxed: '0.8em' }
@@ -2484,6 +2594,11 @@ async function generateChapterAiMindmap(force: boolean): Promise<void> {
     }
   }
 }
+
+/** 导图全屏时抽屉不能响应 Esc，否则一按 Esc 连抽屉一起关掉。 */
+const mindmapFullscreen = ref(false)
+
+watch(showDrawer, (open) => { if (!open) mindmapFullscreen.value = false })
 
 watch(
   [() => drawerTab.value, () => book.value?.id, () => currentChapter.value?.id],
@@ -2863,7 +2978,15 @@ function jumpToTextAnchor(anchor: MindmapAnchor): void {
   showDrawer.value = false
   showMap.value = false
   if (pagedView.value) {
-    const target: RealBookAnchor = { paragraph: anchor.paragraphIndex, offset: anchor.paragraphOffset }
+    const paragraph = realBookContinuousActive.value
+      ? realBookVisibleParas.value.indexOf(anchor.paragraphIndex)
+      : anchor.paragraphIndex
+    if (paragraph < 0) return
+    const target: RealBookAnchor = {
+      paragraph,
+      offset: anchor.paragraphOffset,
+      chapterId: currentChapter.value?.id,
+    }
     // 书台已挂载就翻到那一页；切模式途中还没挂载时登记恢复请求，页表就绪后再落位。
     if (realBookStageRef.value) realBookStageRef.value.goToAnchor(target)
     else realBookRestoreAnchor.value = target
@@ -3245,6 +3368,10 @@ function cancelProgressScrub() {
 const rbProgressRef = ref<HTMLElement | null>(null)
 const rbScrub = ref<number | null>(null)
 const rbPercent = computed(() => Math.round((rbScrub.value ?? bookProgressRatio.value) * 100))
+const rbScrubLabel = computed(() => {
+  const target = rbScrub.value === null ? null : progressScrubTarget(chapters.value, rbScrub.value)
+  return target ? progressScrubLabel(target.chapter, target.index) : bookProgressDetail.value
+})
 let rbPointerId: number | null = null
 
 function rbRatioFrom(clientX: number): number {
@@ -3326,6 +3453,8 @@ function currentReaderPrefs(): ReaderPrefs {
     theme: theme.value,
     fontFamily: fontFamily.value,
     bookFontFamily: bookFontFamily.value,
+    realBookFontSize: realBookFontSize.value,
+    realBookLineHeight: realBookLineHeight.value,
     contentWidth: contentWidth.value,
     paragraphSpacing: paragraphSpacing.value,
     paragraphIndent: paragraphIndent.value,
@@ -3387,6 +3516,8 @@ function restoreDefaultReaderPrefs() {
   theme.value = DEFAULT_READER_PREFS.theme
   fontFamily.value = DEFAULT_READER_PREFS.fontFamily
   bookFontFamily.value = DEFAULT_READER_PREFS.bookFontFamily ?? 'wenkai'
+  realBookFontSize.value = DEFAULT_READER_PREFS.realBookFontSize ?? 22
+  realBookLineHeight.value = DEFAULT_READER_PREFS.realBookLineHeight ?? 1.5
   contentWidth.value = DEFAULT_READER_PREFS.contentWidth
   paragraphSpacing.value = DEFAULT_READER_PREFS.paragraphSpacing
   paragraphIndent.value = DEFAULT_READER_PREFS.paragraphIndent
@@ -3421,12 +3552,15 @@ async function loadPrefs() {
   theme.value = s.reader.theme
   fontFamily.value = s.reader.fontFamily
   bookFontFamily.value = s.reader.bookFontFamily ?? 'wenkai'
+  realBookFontSize.value = s.reader.realBookFontSize ?? 22
+  realBookLineHeight.value = s.reader.realBookLineHeight ?? 1.5
   contentWidth.value = s.reader.contentWidth
   paragraphSpacing.value = s.reader.paragraphSpacing
   paragraphIndent.value = s.reader.paragraphIndent
   focusMode.value = s.reader.focusMode
-  readingMode.value = s.reader.readingMode
-  bookView.value = s.reader.bookView ?? 'classic'
+  // 旧书页界面迁移为经典分页，栏数与进度继续使用原字段。
+  readingMode.value = s.reader.bookView === 'sheet' ? 'screen' : s.reader.readingMode
+  bookView.value = s.reader.bookView === 'realbook' ? 'realbook' : 'classic'
   sheetColumns.value = s.reader.sheetColumns ?? 'double'
   handwritingFont.value = s.reader.handwritingFont ?? 'none'
   showInlineNotes.value = s.reader.showInlineNotes ?? true
@@ -4057,7 +4191,7 @@ watch(
 )
 
 watch(
-  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, contentWidth, paragraphSpacing, paragraphIndent, focusMode, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity],
+  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, realBookFontSize, realBookLineHeight, contentWidth, paragraphSpacing, paragraphIndent, focusMode, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity],
   () => {
     if (!prefsReady.value) return
     scheduleReaderPrefsSave()
@@ -4111,6 +4245,11 @@ watch(renderedCount, (count) => {
 })
 watch(showDrawer, (open) => { if (open && drawerTab.value === 'catalog') void scrollCatalogToCurrent() })
 watch(drawerTab, (tab) => { if (tab === 'catalog' && showDrawer.value) void scrollCatalogToCurrent() })
+watch([showDrawer, showMap, showAiAssistant, showSearch, showMarks], (open) => {
+  if (!isRealBook.value || !open.some(Boolean)) return
+  activeBottomPanel.value = null
+  activeToolPanel.value = null
+})
 watch(showAiAssistant, (open) => { if (open) void loadResumeCard() })
 watch(
   [showDrawer, showMap, showAiAssistant, showSearch, showMarks, showSelPopup, inlineNoteEditor, activeToolPanel, activeBottomPanel],
@@ -4336,7 +4475,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="readerRootRef" :class="['reader-wrap', { 'immersive-locked': immersiveMode === 'locked', 'drawer-open': showDrawer, 'is-classic': isClassic, 'is-night': theme === 'night' }]" :style="readerThemeStyle" @focusin="onReaderFocusIn">
+  <div ref="readerRootRef" :class="['reader-wrap', { 'immersive-locked': immersiveMode === 'locked', 'drawer-open': showDrawer, 'is-classic': isClassic, 'is-classic-paged': isClassic && pagedView, 'is-night': theme === 'night' }]" :style="readerThemeStyle" @focusin="onReaderFocusIn">
     <!-- No book selected -->
     <div v-if="!book" class="page placeholder">
       <h2>阅读</h2>
@@ -4366,8 +4505,6 @@ onUnmounted(() => {
         <button class="tool-button tool-icon-text" title="书中地图" aria-label="书中地图" @click="showMap = true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg><span>地图</span></button>
         <button class="tool-button tool-icon-text" title="朗读" aria-label="朗读" @click="toggleToolPanel('tts')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h4l5 4V6L9 10zM18 9a5 5 0 0 1 0 6"/></svg><span>朗读</span></button>
         <button class="tool-button tool-icon-text" title="AI 助手" aria-label="AI" :class="{ active: showAiAssistant }" @click="toggleAiAssistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 9.8 8.8 4 11l5.8 2.2L12 19l2.2-5.8L20 11l-5.8-2.2z"/></svg><span>AI</span></button>
-        <button v-if="isRealBook" class="tool-button bottom-button" type="button" title="字体" aria-label="字体" :class="{ active: activeBottomPanel === 'font' }" @click="toggleBottomPanel('font')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg></button>
-        <button v-if="isRealBook" class="tool-button bottom-button real-book-btn" type="button" title="平放" aria-label="平放" @click="realBookStageRef?.resetPitch()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/><path d="M7 12V8h10v4"/></svg></button>
         <button
           v-if="backgroundAiLabel"
           class="tool-button tool-text"
@@ -4388,7 +4525,9 @@ onUnmounted(() => {
         <button class="tool-button" :title="immersiveMode === 'locked' ? '退出沉浸模式' : '沉浸模式'" :aria-label="immersiveMode === 'locked' ? '退出沉浸模式' : '沉浸模式'" @click="toggleImmersiveLock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg></button>
 
         </template>
-        <div v-if="activeToolPanel" class="tool-panel" @click.stop>
+        <Teleport :key="isRealBook ? 'realbook-tools' : 'classic-tools'" defer to="#real-book-panel-host" :disabled="!isRealBook">
+        <div v-if="activeToolPanel" class="tool-panel" :class="{ 'real-book-tool-panel': isRealBook }" role="region" :aria-label="activeToolPanel === 'tts' ? '听书控制' : '快捷键说明'" @click.stop>
+          <button v-if="isRealBook" class="rb-panel-close" type="button" aria-label="关闭面板" @click="closeRealBookPanel">×</button>
           <template v-if="activeToolPanel === 'tts'">
             <strong>听书</strong>
             <n-space vertical :size="6" v-if="ttsSupported">
@@ -4431,13 +4570,15 @@ onUnmounted(() => {
             <dl class="shortcut-list">
               <div><dt>← / →</dt><dd>上一章 / 下一章（书页与真实书籍模式翻页）</dd></div>
               <div><dt>Space / Shift+Space，J / K</dt><dd>下一屏 / 上一屏</dd></div>
-              <div><dt>T / A / R</dt><dd>目录 / 外观 / 朗读</dd></div>
+              <div v-if="isRealBook && realBookRenderer === 'webgl'"><dt>T / 0</dt><dd>切换书籍视角 / 适应屏幕</dd></div>
+              <div><dt>{{ isRealBook && realBookRenderer === 'webgl' ? 'A / R' : 'T / A / R' }}</dt><dd>{{ isRealBook && realBookRenderer === 'webgl' ? '外观 / 朗读（目录请点底栏）' : '目录 / 外观 / 朗读' }}</dd></div>
               <div><dt>I / N</dt><dd>AI 助手 / 本章笔记</dd></div>
               <div><dt>M / Alt / Esc</dt><dd>沉浸模式 / 临时唤回 / 关闭面板</dd></div>
               <div><dt>Ctrl+F，+ / -</dt><dd>本书搜索 / 调整字号</dd></div>
             </dl>
           </template>
         </div>
+        </Teleport>
       </div>
 
       <div class="reader-stage">
@@ -4463,7 +4604,7 @@ onUnmounted(() => {
           </p>
         </aside>
         <div class="reader-body" :class="{ 'reader-body-paged': pagedView, 'reader-body-realbook': isRealBook }">
-        <div v-if="bookView === 'classic'" class="reader-content reader-pane" :class="['classic-mark-' + classicMarkStyle, { 'large-chapter': paras.length > 2000, 'chapter-fade-in': chapterFadeIn, 'is-classic-double': classicDoubleColumn }]" :style="contentStyle" ref="contentRef" @scroll="onScroll" @mouseup="onContentZoneMouseup">
+        <div v-if="!pagedView" class="reader-content reader-pane" :class="['classic-mark-' + classicMarkStyle, { 'large-chapter': paras.length > 2000, 'chapter-fade-in': chapterFadeIn, 'is-classic-double': classicDoubleColumn }]" :style="contentStyle" ref="contentRef" @scroll="onScroll" @mouseup="onContentZoneMouseup">
           <div v-if="chapterLoading" class="loading-hint">正在打开章节…</div>
           <template v-else>
             <h3 class="ch-title">{{ currentChapter?.title }}</h3>
@@ -4538,7 +4679,7 @@ onUnmounted(() => {
             :theme="theme"
             :show-toolbar="bookView !== 'realbook'"
             :back-visible="!toolsVisible"
-            :variant="bookView === 'sheet' ? 'sheet' : 'book'"
+            :variant="isRealBook ? 'book' : 'sheet'"
             :renderer="bookView === 'realbook' ? realBookRenderer : 'css'"
             :desk="realBookLook.desk"
             :endpaper="realBookLook.endpaper"
@@ -4548,9 +4689,10 @@ onUnmounted(() => {
             :total-chars="bookTotalChars"
             :book-progress-ratio="bookProgressRatio"
             :book-progress-step="bookTotalChars > 0 && realBookPageCount > 1 ? currentChapterChars / bookTotalChars / Math.max(1, realBookPageCount - 1) : 0"
-            :columns="sheetColumns === 'double' ? 2 : 1"
+            :columns="effectiveSheetColumns"
             :pitch="realBookPitch"
             ref="realBookStageRef"
+            :active="readerActive"
             :paragraphs="effectiveRealBookParagraphs"
             :paragraph-indexes="effectiveRealBookParagraphIndexes"
             :continuous="realBookContinuousActive"
@@ -4559,9 +4701,9 @@ onUnmounted(() => {
             :chapter-title="currentChapter?.title ?? ''"
             :highlights="realBookHighlightSpans"
             :search-query="showSearch ? searchQuery : ''"
-            :font-size="realBookFontSize"
-            :line-height="realBookLineHeight"
-            :font-family="realBookFontFamilyStack"
+            :font-size="isRealBook ? realBookFontSize : fontSize"
+            :line-height="isRealBook ? realBookLineHeight : lineHeight"
+            :font-family="isRealBook ? realBookFontFamilyStack : fontStacks[fontFamily]"
             :paragraph-gap="spacingEmValues[paragraphSpacing]"
             :notes="realBookInlineNotes"
             :show-notes="showInlineNotes"
@@ -4588,7 +4730,6 @@ onUnmounted(() => {
           />
         </div>
         <div v-if="dim > 0" class="reader-dim" :style="{ opacity: dim / 100 }" aria-hidden="true" />
-        <div v-if="readingMode === 'screen' && bookView === 'classic'" class="reader-page-indicator">{{ visualPageLabel(visualPageIndexView, visualPageCountView) }}</div>
         </div>
       </div>
 
@@ -4606,61 +4747,23 @@ onUnmounted(() => {
           <button class="bottom-button" type="button" aria-label="背景" title="背景" data-tip="背景" :class="{ active: activeBottomPanel === 'background' }" @click="toggleBottomPanel('background')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/></svg><span class="bottom-button-text">背景</span></button>
           <button class="bottom-button" type="button" aria-label="字体" title="字体" data-tip="字体" :class="{ active: activeBottomPanel === 'font' }" @click="toggleBottomPanel('font')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg><span class="bottom-button-text">字体</span></button>
           <button class="bottom-button real-book-note-toggle" type="button" :aria-label="showInlineNotes ? '关闭批注模式' : '开启批注模式'" :title="showInlineNotes ? '关闭批注模式' : '开启批注模式'" data-tip="批注" :aria-pressed="showInlineNotes" :class="{ active: showInlineNotes }" @click="showInlineNotes = !showInlineNotes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.2L15.5 5.5l3 3L8.2 18.8 4 20z"/><path d="m13.5 7.5 3 3"/></svg><span class="bottom-button-text">批注</span></button>
-          <button v-if="isClassic" class="bottom-button classic-rail-columns" type="button" :aria-label="classicDoubleColumn ? '切换为单栏阅读' : '切换为双栏阅读'" :title="classicDoubleColumn ? '切换为单栏阅读' : '切换为双栏阅读'" :data-tip="classicDoubleColumn ? '切单栏' : '切双栏'" :aria-pressed="classicDoubleColumn" :class="{ active: classicDoubleColumn }" @click="toggleClassicColumns"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="7.5" height="15" rx="1.5"/><rect x="13.5" y="4.5" width="7.5" height="15" rx="1.5"/></svg><span class="bottom-button-text">{{ classicDoubleColumn ? '单栏' : '双栏' }}</span></button>
+          <button v-if="isClassic" class="bottom-button classic-rail-columns" type="button" :aria-label="classicColumnsActive ? '切换为单栏阅读' : '切换为双栏阅读'" :title="classicColumnsActive ? '切换为单栏阅读' : '切换为双栏阅读'" :data-tip="classicColumnsActive ? '切单栏' : '切双栏'" :aria-pressed="classicColumnsActive" :class="{ active: classicColumnsActive }" @click="toggleClassicColumns"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="7.5" height="15" rx="1.5"/><rect x="13.5" y="4.5" width="7.5" height="15" rx="1.5"/></svg><span class="bottom-button-text">{{ classicColumnsActive ? '单栏' : '双栏' }}</span></button>
           <button v-if="isClassic" class="bottom-button classic-rail-mode" type="button" :aria-label="readingMode === 'screen' ? '切换为滚动阅读' : '切换为翻页阅读'" :title="readingMode === 'screen' ? '切换为滚动阅读' : '切换为翻页阅读'" :data-tip="readingMode === 'screen' ? '切滚动' : '切翻页'" :aria-pressed="readingMode === 'screen'" :class="{ active: readingMode === 'screen' }" @click="toggleClassicReadingMode"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M12 5v14"/></svg><span class="bottom-button-text">{{ readingMode === 'screen' ? '滚动' : '翻页' }}</span></button>
           <button v-if="isClassic" class="bottom-button classic-rail-theme" type="button" :aria-label="theme === 'night' ? '切换为浅色模式' : '切换为夜间模式'" :title="theme === 'night' ? '切换为浅色模式' : '切换为夜间模式'" :data-tip="theme === 'night' ? '浅色' : '夜间'" :aria-pressed="theme === 'night'" :class="{ active: theme === 'night' }" @click="toggleClassicNightTheme"><svg v-if="theme !== 'night'" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg v-else viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="bottom-button-text">{{ theme === 'night' ? '浅色' : '夜间' }}</span></button>
         </template>
-        <template v-else>
-          <!-- 真实书籍底栏：按参考图排成一条图标带——书库 / 目录 / 翻页 /
-               进度滑条 / 背景 / 缩放 / 全屏 / 批注。控件本身仍在 Reader，
-               缩放与翻页由舞台暴露的方法执行。
-               不交互时整条收进底边横条（见下方 .real-book-dock），书桌照完整露出。 -->
-          <button class="rb-btn" type="button" aria-label="书库" title="书库" @click="emit('back')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 6.8 4.6 4 5v13.5c2.8-.4 6 0 8 1.5 2-1.5 5.2-1.9 8-1.5V5c-2.8-.4-6 0-8 1.5z"/><path d="M12 6.5V20"/></svg></button>
-          <button class="rb-btn bottom-button" type="button" aria-label="目录" title="目录" :class="{ active: showDrawer }" @click="toggleBottomPanel('catalog')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
-          <span class="rb-sep" aria-hidden="true"></span>
-          <button class="rb-btn" type="button" aria-label="上一页" title="上一页" @click="realBookStageRef?.prevPage()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
-          <div
-            ref="rbProgressRef"
-            class="rb-progress"
-            role="slider"
-            tabindex="0"
-            aria-label="阅读进度，拖动按章跳转"
-            :aria-valuemin="0"
-            :aria-valuemax="Math.max(0, chapters.length - 1)"
-            :aria-valuenow="currentChapterIndex >= 0 ? currentChapterIndex : 0"
-            :aria-valuetext="`${rbPercent}%`"
-            @pointerdown="startRbScrub"
-            @pointermove="moveRbScrub"
-            @pointerup="endRbScrub"
-            @pointercancel="endRbScrub"
-            @lostpointercapture="rbScrub = null"
-          >
-            <div class="rb-progress-track" aria-hidden="true">
-              <div class="rb-progress-fill" :style="{ width: `${rbPercent}%` }"></div>
-              <div class="rb-progress-dot" :style="{ left: `${rbPercent}%` }"></div>
-            </div>
-            <span class="rb-progress-label">{{ rbPercent }}%</span>
-          </div>
-          <button class="rb-btn" type="button" aria-label="下一页" title="下一页" @click="realBookStageRef?.nextPage()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>
-          <button
-            v-if="realBookRenderer === 'webgl'"
-            class="rb-btn"
-            type="button"
-            :aria-label="realBookOpen ? '合上书籍' : '打开书籍'"
-            :title="realBookOpen ? '合上书籍' : '打开书籍'"
-            @click="realBookStageRef?.toggleOpen?.()"
-          ><svg viewBox="0 0 24 24" aria-hidden="true"><template v-if="realBookOpen"><path d="M6 4h12v16H6z"/><path d="M6 4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2M10 8h5"/></template><template v-else><path d="M4 5.5C6.5 4.4 9.5 4.4 12 6c2.5-1.6 5.5-1.6 8-.5V19c-2.5-1.1-5.5-1.1-8 .5-2.5-1.6-5.5-1.6-8-.5z"/><path d="M12 6v13.5"/></template></svg></button>
-          <span class="rb-sep" aria-hidden="true"></span>
-          <button class="rb-btn bottom-button" type="button" aria-label="背景" title="背景" :class="{ active: activeBottomPanel === 'background' }" @click="toggleBottomPanel('background')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16"/></svg></button>
-          <button class="rb-btn" type="button" aria-label="缩小" title="缩小" @click="realBookStageRef?.zoomOut()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
-          <button class="rb-zoom" type="button" title="复原缩放" @click="realBookStageRef?.resetZoom()">{{ Math.round(realBookZoom * 100) }}%</button>
-          <button class="rb-btn" type="button" aria-label="放大" title="放大" @click="realBookStageRef?.zoomIn()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
-          <button class="rb-btn" type="button" aria-label="适应屏幕" title="适应屏幕（0）" @click="realBookStageRef?.fitBook?.()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
-          <button class="rb-btn" type="button" :aria-label="isFullscreen ? '退出全屏' : '全屏'" :title="isFullscreen ? '退出全屏' : '全屏'" @click="toggleReaderFullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path v-if="!isFullscreen" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path v-else d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
-          <button class="rb-btn rb-pen real-book-note-toggle" type="button" :aria-label="showInlineNotes ? '关闭批注模式' : '开启批注模式'" :title="showInlineNotes ? '关闭批注模式' : '开启批注模式'" :aria-pressed="showInlineNotes" :class="{ active: showInlineNotes }" @click="showInlineNotes = !showInlineNotes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.2L15.5 5.5l3 3L8.2 18.8 4 20z"/><path d="m13.5 7.5 3 3"/></svg></button>
-          <button class="rb-btn bottom-button" type="button" aria-label="更多" title="更多" :class="{ active: activeBottomPanel === 'more' }" @click="toggleBottomPanel('more')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg></button>
-        </template>
-        <div v-if="activeBottomPanel && activeBottomPanel !== 'catalog'" class="bottom-panel" @click.stop>
+        <RealBookToolbar
+          v-else
+          :chapter-title="currentChapter?.title ?? ''"
+          :page="realBookPage"
+          :page-count="realBookPageCount"
+          :percent="bookPercent"
+          :active="realBookActiveTool"
+          :listening="ttsSpeaking"
+          :paused="ttsPaused"
+          @action="onRealBookToolbarAction"
+        />
+        <div v-if="activeBottomPanel && activeBottomPanel !== 'catalog'" class="bottom-panel" :class="{ 'rb-appearance-panel': isRealBook && activeBottomPanel === 'font' }" role="region" :aria-label="isRealBook ? ({ font: '外观', view: '视角', more: '更多', progress: '进度', background: '背景' }[activeBottomPanel]) : undefined" @click.stop>
+            <button v-if="isRealBook" class="rb-panel-close" type="button" aria-label="关闭面板" @click="closeRealBookPanel">×</button>
             <template v-if="activeBottomPanel === 'progress'">
               <strong>进度</strong>
               <div class="control-label">{{ bookProgressDetail }}</div>
@@ -4670,7 +4773,12 @@ onUnmounted(() => {
               <div class="reader-progress-row panel" aria-hidden="true"><div class="reader-progress-fill chapter" :style="{ width: `${chapterPercent}%` }"></div></div>
               <template v-if="chapters.length > 1">
                 <div class="control-label">快速跳章（第 {{ Math.max(1, currentChapterIndex + 1) }} / {{ chapters.length }} 章）</div>
+                <div v-if="isRealBook" ref="rbProgressRef" class="rb-progress" role="slider" tabindex="0" aria-label="快速跳章，按章节估算" :aria-valuemin="0" :aria-valuemax="chapters.length - 1" :aria-valuenow="Math.max(0, currentChapterIndex)" :aria-valuetext="rbScrub === null ? bookProgressDetail : rbScrubLabel" @pointerdown="startRbScrub" @pointermove="moveRbScrub" @pointerup="endRbScrub" @pointercancel="endRbScrub" @lostpointercapture="rbScrub = null" @keydown="onProgressTrackKeydown">
+                  <div class="rb-progress-track" aria-hidden="true"><div class="rb-progress-fill" :style="{ width: `${rbPercent}%` }"></div><div class="rb-progress-dot" :style="{ left: `${rbPercent}%` }"></div></div>
+                  <span class="rb-progress-label">{{ rbScrub === null ? '拖动预览，松开跳章；也可用方向键' : rbScrubLabel }}</span>
+                </div>
                 <n-slider
+                  v-else
                   :value="Math.max(0, currentChapterIndex)"
                   :min="0"
                   :max="chapters.length - 1"
@@ -4684,77 +4792,125 @@ onUnmounted(() => {
                 </div>
               </template>
             </template>
+            <template v-else-if="activeBottomPanel === 'view'">
+              <strong>视角</strong>
+              <div class="control-label">缩放与构图</div>
+              <div class="option-grid three" role="group" aria-label="缩放">
+                <button type="button" aria-label="缩小" @click="realBookStageRef?.zoomOut()">− 缩小</button>
+                <button class="rb-zoom" type="button" aria-label="复原缩放" title="点击复原缩放" @click="realBookStageRef?.resetZoom()">{{ Math.round(realBookZoom * 100) }}%</button>
+                <button type="button" aria-label="放大" @click="realBookStageRef?.zoomIn()">＋ 放大</button>
+              </div>
+              <div class="option-grid">
+                <button type="button" aria-label="适应屏幕" @click="realBookStageRef?.fitBook?.()">适应屏幕（0）</button>
+                <button type="button" @click="realBookStageRef?.resetPitch()">平放</button>
+              </div>
+              <template v-if="realBookRenderer === 'webgl'">
+                <div class="control-label">书籍视角 {{ Math.round(realBookPitch) }}°</div>
+                <div class="option-grid" role="group" aria-label="书籍视角">
+                  <button v-for="item in realBookPitchPresets" :key="item.value" type="button" :class="{ active: Math.abs(realBookPitch - item.value) < 0.5 }" :aria-pressed="Math.abs(realBookPitch - item.value) < 0.5" @click="realBookPitch = item.value">{{ item.label }}</button>
+                </div>
+                <div class="control-label">右键拖动书桌，或按住 Alt 拖动，可连续调整视角；T 切换预设。</div>
+                <button class="rb-panel-wide" type="button" :aria-label="realBookOpen ? '合上书籍' : '打开书籍'" @click="realBookStageRef?.toggleOpen?.()">{{ realBookOpen ? '合上书籍' : '打开书籍' }}</button>
+              </template>
+              <div class="option-grid">
+                <button type="button" :aria-label="isFullscreen ? '退出全屏' : '全屏'" @click="toggleReaderFullscreen">{{ isFullscreen ? '退出全屏' : '全屏阅读' }}</button>
+              </div>
+            </template>
             <template v-else-if="activeBottomPanel === 'background'">
               <strong>背景</strong>
               <div class="option-grid four theme-swatches"><button v-for="item in [{v:'paper',l:'纸白'},{v:'sepia',l:'暖黄'},{v:'gray',l:'柔灰'},{v:'night',l:'夜间'}]" :key="item.v" :class="[{ active: theme === item.v }, `swatch-${item.v}`]" @click="theme = item.v as ReaderTheme">{{ item.l }}</button></div>
               <div class="control-label">屏幕压暗 {{ dim > 0 ? `${dim}%` : '关' }}</div>
               <n-slider v-model:value="dim" :min="0" :max="70" :step="5" :format-tooltip="(v: number) => (v > 0 ? `压暗 ${v}%` : '不压暗')" />
               <div class="control-label">夜间想更暗时拉高；只压暗正文区，导航箭头与页码不受影响</div>
-              <template v-if="isRealBook">
+            </template>
+            <template v-else-if="activeBottomPanel === 'more'">
+              <strong>更多</strong>
+              <div class="rb-section-title">阅读方式</div>
+              <div class="control-label">阅读界面</div>
+              <div class="option-grid" role="group" aria-label="阅读界面">
+                <button v-for="item in [{ v: 'classic', l: '经典阅读' }, { v: 'realbook', l: '真实书籍' }]" :key="item.v" type="button" :class="{ active: bookView === item.v }" :aria-pressed="bookView === item.v" @click="bookView = item.v as ReaderBookView; closeBottomPanel()">{{ item.l }}</button>
+              </div>
+              <template v-if="realBookRenderer === 'webgl'">
+                <div class="control-label">整本连排</div>
+                <div class="option-grid" role="group" aria-label="整本连排">
+                  <button type="button" :class="{ active: realBookContinuous }" :aria-pressed="realBookContinuous" @click="setRealBookContinuous(true)">连排</button>
+                  <button type="button" :class="{ active: !realBookContinuous }" :aria-pressed="!realBookContinuous" @click="setRealBookContinuous(false)">单章</button>
+                </div>
+                <div class="control-label">连排把已下载的相邻章拼成一本物理书，翻页跨章不停顿。</div>
+              </template>
+              <div class="control-label"><n-switch v-model:value="hideSiteTail" /> 净化</div>
+              <div class="control-label"><n-switch v-model:value="showRawThisChapter" :disabled="!hideSiteTail" /> 本章显示原文</div>
+              <div class="control-label">原文只影响当前章，换章或重开书恢复净化。</div>
+              <div class="control-label"><n-switch v-model:value="alwaysShowTools" /> 工具一直显示</div>
+              <div class="option-grid"><button type="button" @click="closeBottomPanel(); toggleImmersiveLock()">{{ immersiveMode === 'locked' ? '退出沉浸模式' : '沉浸模式' }}</button></div>
+              <div class="rb-section-title">工具与帮助</div>
+              <div class="option-grid">
+                <button type="button" @click="closeBottomPanel(); showMap = true">书中地图</button>
+                <button type="button" @click="toggleToolPanel('shortcuts')">快捷键</button>
+              </div>
+              <div class="rb-section-title">应用</div>
+              <div class="option-grid">
+                <button type="button" @click="closeBottomPanel(); emit('go-settings')">设置</button>
+                <button type="button" @click="closeBottomPanel(); emit('go-browse')">浏览</button>
+              </div>
+              <details class="rb-advanced">
+                <summary>高级设置</summary>
                 <div class="control-label">书籍渲染</div>
                 <div class="option-grid" role="group" aria-label="书籍渲染">
                   <button type="button" :class="{ active: realBookRenderer === 'webgl' }" :aria-pressed="realBookRenderer === 'webgl'" :disabled="!webglSupported" @click="realBookRenderer = 'webgl'">WebGL 3D</button>
                   <button type="button" :class="{ active: realBookRenderer === 'css' }" :aria-pressed="realBookRenderer === 'css'" @click="realBookRenderer = 'css'">CSS 3D 回退</button>
                 </div>
-                <div class="control-label">{{ webglSupported ? 'WebGL 提供连续纸面、书脊厚度和自由视角；CSS 3D 保留原实现。' : '当前环境不支持 WebGL，已使用 CSS 3D。' }}</div>
-                <div class="control-label">整本连排</div>
-                <div class="option-grid" role="group" aria-label="整本连排">
-                  <button type="button" :class="{ active: realBookContinuous }" :aria-pressed="realBookContinuous" @click="setRealBookContinuous(true)">连排</button>
-                  <button type="button" :class="{ active: realBookContinuous === false }" :aria-pressed="realBookContinuous === false" @click="setRealBookContinuous(false)">单章</button>
-                </div>
-                <div class="control-label">连排把已下载的相邻章拼成一本物理书，翻页跨章不停顿；单章则一章一本。仅 WebGL 3D 生效。</div>
-                <div class="control-label">书籍字体</div>
-                <div class="option-grid four" role="group" aria-label="书籍字体">
-                  <button
-                    v-for="item in [{ v: 'wenkai', l: '霞鹜文楷' }, { v: 'serif', l: '宋体' }, { v: 'system', l: '黑体' }, { v: 'mono', l: '等宽' }]"
-                    :key="item.v"
-                    type="button"
-                    :class="{ active: bookFontFamily === item.v }"
-                    :aria-pressed="bookFontFamily === item.v"
-                    @click="bookFontFamily = item.v as ReaderFontFamily"
-                  >{{ item.l }}</button>
-                </div>
-                <template v-if="realBookRenderer === 'webgl'">
-                  <div class="control-label">书桌</div>
-                  <div class="option-grid" role="group" aria-label="书桌材质">
-                    <button v-for="item in realBookDeskOptions" :key="item.id" type="button" :class="{ active: realBookLook.desk === item.id }" :aria-pressed="realBookLook.desk === item.id" @click="realBookLook.desk = item.id"><i class="real-book-swatch" :style="{ background: item.swatch }"></i>{{ item.label }}</button>
-                  </div>
-                  <div class="control-label">衬纸</div>
-                  <div class="option-grid" role="group" aria-label="衬纸颜色">
-                    <button v-for="item in realBookEndpaperOptions" :key="item.id" type="button" :class="{ active: realBookLook.endpaper === item.id }" :aria-pressed="realBookLook.endpaper === item.id" @click="realBookLook.endpaper = item.id"><i class="real-book-swatch" :style="{ background: item.swatch }"></i>{{ item.label }}</button>
-                  </div>
-                  <div class="control-label">视角 {{ Math.round(realBookPitch) }}°</div>
-                  <div class="option-grid" role="group" aria-label="书籍视角">
-                    <button v-for="item in realBookPitchPresets" :key="item.value" type="button" :class="{ active: Math.abs(realBookPitch - item.value) < 0.5 }" :aria-pressed="Math.abs(realBookPitch - item.value) < 0.5" @click="realBookPitch = item.value">{{ item.label }}</button>
-                  </div>
-                  <div class="control-label">右键拖动书桌，或按住 Alt 拖动，可连续调整视角。</div>
-                </template>
-              </template>
+                <div class="control-label">{{ webglSupported ? '通常无需修改；兼容性异常时再选择回退。' : '当前环境不支持 WebGL，已使用 CSS 3D。' }}</div>
+              </details>
             </template>
-            <template v-else-if="activeBottomPanel === 'more'">
-              <strong>更多</strong>
-              <div class="control-label">{{ book.title }}</div>
-              <div class="option-grid">
-                <button type="button" @click="closeBottomPanel(); openSearch()">搜索</button>
-                <button type="button" @click="closeBottomPanel(); showMarks = true">标记</button>
-                <button type="button" @click="closeBottomPanel(); showMap = true">书中地图</button>
-                <button type="button" @click="toggleToolPanel('tts')">朗读</button>
-                <button type="button" @click="toggleAiAssistant">AI</button>
-                <button type="button" @click="toggleBottomPanel('font')">字体 / 排版</button>
-                <button type="button" @click="realBookStageRef?.resetPitch?.()">平放</button>
-                <button type="button" @click="toggleToolPanel('shortcuts')">快捷键</button>
-                <button type="button" @click="toggleImmersiveLock(); closeBottomPanel()">沉浸模式</button>
-                <button type="button" @click="emit('go-settings')">设置</button>
-                <button type="button" @click="emit('go-browse')">浏览</button>
-                <button type="button" @click="emit('back')">书架</button>
+            <template v-else-if="isRealBook && activeBottomPanel === 'font'">
+              <strong>外观</strong>
+              <div class="rb-appearance-tabs" role="tablist" aria-label="外观分类" @keydown="onRealBookAppearanceKeydown">
+                <button v-for="tab in realBookAppearanceTabs" :id="`rb-appearance-${tab.id}`" :key="tab.id" type="button" role="tab" :data-appearance-tab="tab.id" :aria-selected="realBookAppearanceTab === tab.id" :tabindex="realBookAppearanceTab === tab.id ? 0 : -1" aria-controls="rb-appearance-content" @click="realBookAppearanceTab = tab.id">{{ tab.label }}</button>
               </div>
+              <div id="rb-appearance-content" role="tabpanel" :aria-labelledby="`rb-appearance-${realBookAppearanceTab}`">
+                <template v-if="realBookAppearanceTab === 'layout'">
+                  <div class="control-label">书籍字体</div>
+                  <div class="option-grid four" role="group" aria-label="书籍字体">
+                    <button v-for="item in [{ v: 'wenkai', l: '霞鹜文楷' }, { v: 'serif', l: '宋体' }, { v: 'system', l: '黑体' }, { v: 'mono', l: '等宽' }]" :key="item.v" type="button" :class="{ active: bookFontFamily === item.v }" :aria-pressed="bookFontFamily === item.v" @click="bookFontFamily = item.v as ReaderFontFamily">{{ item.l }}</button>
+                  </div>
+                  <div class="control-label">字号 {{ realBookFontSize }}</div><n-slider v-model:value="realBookFontSize" :min="12" :max="40" :step="1" aria-label="书籍字号" />
+                  <div class="control-label">行距 {{ realBookLineHeight.toFixed(1) }}</div><n-slider v-model:value="realBookLineHeight" :min="1.2" :max="2.5" :step="0.1" aria-label="书籍行距" />
+                  <div class="control-label">段间距</div>
+                  <div class="option-grid" role="group" aria-label="段间距"><button v-for="item in [{v:'compact',l:'紧凑'},{v:'normal',l:'标准'},{v:'relaxed',l:'宽松'}]" :key="item.v" type="button" :class="{ active: paragraphSpacing === item.v }" :aria-pressed="paragraphSpacing === item.v" @click="paragraphSpacing = item.v as ReaderParagraphSpacing">{{ item.l }}</button></div>
+                </template>
+                <template v-else-if="realBookAppearanceTab === 'paper'">
+                  <div class="control-label">纸面主题</div>
+                  <div class="option-grid four theme-swatches" role="group" aria-label="纸面主题"><button v-for="item in [{v:'paper',l:'纸白'},{v:'sepia',l:'暖黄'},{v:'gray',l:'柔灰'},{v:'night',l:'夜间'}]" :key="item.v" type="button" :class="[{ active: theme === item.v }, `swatch-${item.v}`]" :aria-pressed="theme === item.v" @click="theme = item.v as ReaderTheme">{{ item.l }}</button></div>
+                  <div class="control-label">屏幕压暗 {{ dim > 0 ? `${dim}%` : '关' }}</div><n-slider v-model:value="dim" :min="0" :max="70" :step="5" aria-label="屏幕压暗" />
+                  <template v-if="realBookRenderer === 'webgl'">
+                    <div class="control-label">书桌</div>
+                    <div class="option-grid" role="group" aria-label="书桌材质"><button v-for="item in realBookDeskOptions" :key="item.id" type="button" :class="{ active: realBookLook.desk === item.id }" :aria-pressed="realBookLook.desk === item.id" @click="realBookLook.desk = item.id"><i class="real-book-swatch" :style="{ background: item.swatch }"></i>{{ item.label }}</button></div>
+                    <div class="control-label">衬纸</div>
+                    <div class="option-grid" role="group" aria-label="衬纸颜色"><button v-for="item in realBookEndpaperOptions" :key="item.id" type="button" :class="{ active: realBookLook.endpaper === item.id }" :aria-pressed="realBookLook.endpaper === item.id" @click="realBookLook.endpaper = item.id"><i class="real-book-swatch" :style="{ background: item.swatch }"></i>{{ item.label }}</button></div>
+                  </template>
+                </template>
+                <template v-else>
+                  <div class="control-label"><n-switch v-model:value="showInlineNotes" aria-label="显示页内批注" /> 显示页内批注</div>
+                  <div class="control-label">隐藏只收起页内批注，不会删除笔记；选中文字可添加批注。</div>
+                  <div class="control-label">批注手写体</div>
+                  <div class="option-grid" role="group" aria-label="批注手写体"><button v-for="item in [{ v: 'none', l: '跟随正文字体' }, { v: 'kai', l: '楷体' }, { v: 'xingshu', l: '行书' }]" :key="item.v" type="button" :class="{ active: handwritingFont === item.v }" :aria-pressed="handwritingFont === item.v" @click="handwritingFont = item.v as ReaderHandwritingFont">{{ item.l }}</button></div>
+                  <div class="control-label">高亮色带颜色</div><n-color-picker v-model:value="highlightColor" format="hex" />
+                  <div class="control-label">高亮透明度 {{ highlightOpacity }}%</div><n-slider v-model:value="highlightOpacity" :min="0" :max="100" :step="1" aria-label="高亮透明度" />
+                </template>
+              </div>
+              <details class="rb-advanced">
+                <summary>恢复默认偏好</summary>
+                <div class="control-label">会重置全部阅读偏好（含阅读界面、字体、主题与批注样式），不仅是当前分类。</div>
+                <n-button size="small" @click="restoreDefaultReaderPrefs">恢复默认</n-button>
+              </details>
             </template>
             <template v-else>
               <strong>字体</strong>
               <div class="control-label">阅读界面</div>
               <div class="option-grid" role="group" aria-label="阅读界面">
                 <button
-                  v-for="item in [{ v: 'classic', l: '经典模式' }, { v: 'sheet', l: '书页模式' }, { v: 'realbook', l: '真实书籍' }]"
+                  v-for="item in [{ v: 'classic', l: '经典阅读' }, { v: 'realbook', l: '真实书籍' }]"
                   :key="item.v"
                   type="button"
                   :class="{ active: bookView === item.v }"
@@ -4762,7 +4918,7 @@ onUnmounted(() => {
                   @click="bookView = item.v as ReaderBookView"
                 >{{ item.l }}</button>
               </div>
-              <template v-if="bookView === 'sheet'">
+              <template v-if="isClassic && readingMode === 'screen'">
                 <div class="control-label">排版</div>
                 <div class="option-grid" role="group" aria-label="排版">
                   <button
@@ -4774,7 +4930,7 @@ onUnmounted(() => {
                     @click="sheetColumns = item.v as ReaderSheetColumns"
                   >{{ item.l }}</button>
                 </div>
-                <div class="control-label">双栏是同一张纸上左右两栏续排，翻页按整张纸走。</div>
+                <div class="control-label">左右两栏依次阅读，整页切换；窄窗口自动使用单栏。</div>
               </template>
               <div class="control-label">批注手写体</div>
               <div class="option-grid" role="group" aria-label="批注手写体">
@@ -4803,14 +4959,14 @@ onUnmounted(() => {
               </div>
               <template v-if="bookView === 'classic'">
                 <div class="control-label">阅读方式</div>
-                <div class="option-grid">
-                  <button v-for="item in [{v:'scroll',l:'连续滚动'},{v:'screen',l:'屏幕翻页'}]" :key="item.v" :class="{ active: readingMode === item.v }" @click="readingMode = item.v as ReaderReadingMode">{{ item.l }}</button>
+                <div class="option-grid" role="group" aria-label="阅读方式">
+                  <button v-for="item in [{v:'scroll',l:'连续滚动'},{v:'screen',l:'分页阅读'}]" :key="item.v" :class="{ active: readingMode === item.v }" :aria-pressed="readingMode === item.v" @click="readingMode = item.v as ReaderReadingMode">{{ item.l }}</button>
                 </div>
               </template>
-              <div class="control-label" v-if="bookView === 'classic'">
+              <div class="control-label" v-if="isClassic && !pagedView">
                 <n-button size="tiny" :type="autoScrolling ? 'warning' : 'default'" @click="toggleAutoScroll">{{ autoScrolling ? '暂停自动滚屏' : '开始自动滚屏' }}</n-button>
               </div>
-              <template v-if="bookView === 'classic'">
+              <template v-if="isClassic && !pagedView">
                 <div class="control-label">滚屏速度 {{ autoScrollSpeed }}</div>
                 <n-slider v-model:value="autoScrollSpeed" :min="1" :max="5" :step="1" />
                 <div class="control-label"><n-switch v-model:value="autoNextChapter" /> 滚到章末自动接下一章</div>
@@ -4843,7 +4999,7 @@ onUnmounted(() => {
         aria-label="显示工具栏"
         @click.stop="revealReaderToolsFromDock"
       >
-        <span class="real-book-dock-bar" aria-hidden="true"></span>
+        <span>阅读工具</span><span aria-hidden="true">⌃</span>
       </button>
 
       <div
@@ -4936,6 +5092,7 @@ onUnmounted(() => {
             :loading="aiMindmapLoading"
             :error="aiMindmapError"
             :can-generate="canGenerateAiMindmap"
+            @fullscreen="(on: boolean) => (mindmapFullscreen = on)"
             @select="jumpToTextAnchor"
             @generate="generateChapterAiMindmap"
           />
@@ -7319,13 +7476,14 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
+/* 底片也用字色半透明：浅底深字、暗底浅字都成立，不会出现「浅底 + 浅字」 */
 .drawer-tabs {
   display: flex;
   gap: 4px;
   margin-bottom: 12px;
   padding: 3px;
   border-radius: 8px;
-  background: var(--panel-soft, rgba(127, 127, 127, 0.1));
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 .drawer-tab {
@@ -8388,9 +8546,7 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-/* 真实书籍的沉浸式 chrome：页面上不摆应用顶栏，工具入口全在底栏与书页里。
-   容器留成零高度只为了给朗读 / AI / 快捷键浮层一个锚点，浮层自己挪到右上角；
-   页码缩成读屏文本，辅助技术与测试仍能读当前位置。 */
+/* 真实书籍的顶栏只保留隐藏页码；操作面板统一挂到工具坞上方。 */
 .reader-toolbar.reader-toolbar-realbook {
   height: 0;
   min-height: 0;
@@ -8468,16 +8624,6 @@ onUnmounted(() => {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.reader-toolbar.reader-toolbar-realbook .tool-panel {
-  top: 16px;
-  right: 24px;
-  border-color: rgba(233, 220, 188, 0.16);
-  background: rgba(24, 28, 25, 0.96);
-  color: rgba(244, 235, 211, 0.86);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 245, 216, 0.06);
-}
-.reader-toolbar.reader-toolbar-realbook .tool-panel strong { color: #f2d887; }
-.reader-toolbar.reader-toolbar-realbook .tool-panel .control-label { color: rgba(244, 235, 211, 0.58); }
 
 .reader-bottombar.reader-tools-hidden {
   opacity: 0;
@@ -8621,13 +8767,12 @@ onUnmounted(() => {
 .reader-toolbar .bottom-button:hover { background: var(--r-hover); }
 .reader-toolbar .bottom-button.active { background: var(--r-hover); color: var(--active-chapter); }
 
-/* 真实书籍底栏：按参考图排成一条图标带。与经典底栏不同，这条栏只是「抽屉展开态」——
-   不交互（点书页中区收起）时整条收进底边横条，书桌照完整露出；
-   点横条或书页中区再展开。收起时面板 / 目录抽屉本就不该开着（见 realBookBarCollapsed）。 */
+/* 真实书籍两层工具坞：显隐只移动控件，不改变书台尺寸。 */
 .reader-bottombar.is-realbook {
-  gap: 2px;
-  padding: 6px 10px;
-  border-radius: 20px;
+  width: 760px;
+  gap: 0;
+  padding: 10px;
+  border-radius: 16px;
   /* backdrop-filter 会在翻页动画期间每帧重算模糊，把 60fps 的翻页拖到二十几帧：
      这条栏用半透明实底，不要模糊。 */
   backdrop-filter: none;
@@ -8645,11 +8790,16 @@ onUnmounted(() => {
   left: 50%;
   bottom: 8px;
   transform: translateX(-50%);
-  display: grid;
-  place-items: center;
-  width: 64px;
-  height: 22px;
-  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 108px;
+  height: 32px;
+  padding: 0 12px;
+  color: rgba(244, 235, 211, 0.82);
+  font: inherit;
+  font-size: 12px;
   border: 1px solid rgba(233, 220, 188, 0.14);
   border-radius: 999px;
   background: rgba(24, 28, 25, 0.82);
@@ -8659,37 +8809,14 @@ onUnmounted(() => {
 }
 .real-book-dock:hover { background: rgba(34, 39, 35, 0.9); }
 .real-book-dock:focus-visible { outline: 2px solid var(--r-focus); outline-offset: 2px; }
-.real-book-dock-bar {
-  width: 26px;
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(244, 235, 211, 0.72);
-}
 @keyframes real-book-dock-in {
   from { opacity: 0; transform: translateX(-50%) translateY(6px); }
   to { opacity: 1; transform: translateX(-50%) translateY(0); }
 }
-.rb-btn {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: rgba(244, 235, 211, 0.76);
-  cursor: pointer;
-}
-.rb-btn:hover { background: rgba(244, 224, 160, 0.14); color: #f2d887; }
-.rb-btn:focus-visible { outline: 2px solid var(--r-focus); outline-offset: 2px; }
-.rb-btn.active { color: #f2d887; background: rgba(242, 216, 135, 0.14); }
-.rb-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.rb-sep { width: 1px; height: 16px; margin: 0 3px; background: rgba(233, 220, 188, 0.16); }
 .rb-progress {
   position: relative;
-  width: 92px;
-  height: 32px;
+  width: 100%;
+  min-height: 44px;
   margin: 0 2px;
   display: flex;
   flex-direction: column;
@@ -8703,7 +8830,7 @@ onUnmounted(() => {
 .rb-progress:hover { background: rgba(244, 224, 160, 0.08); }
 .rb-progress-track {
   position: relative;
-  width: 76px;
+  width: calc(100% - 16px);
   height: 2px;
   border-radius: 1px;
   background: rgba(244, 235, 211, 0.22);
@@ -8727,8 +8854,9 @@ onUnmounted(() => {
   box-shadow: 0 0 0 2px rgba(24, 28, 25, 0.6);
 }
 .rb-progress-label {
-  font-size: 10px;
-  line-height: 1;
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.4;
   color: rgba(244, 235, 211, 0.62);
   font-variant-numeric: tabular-nums;
 }
@@ -8753,8 +8881,39 @@ onUnmounted(() => {
   top: auto;
   bottom: calc(100% + 10px);
   right: 0;
+  max-height: min(440px, calc(100dvh - 240px));
+  max-width: calc(100vw - 48px);
   transform: none;
 }
+.reader-bottombar.is-realbook .real-book-tool-panel {
+  top: auto;
+  bottom: calc(100% + 10px);
+  right: 0;
+  width: min(390px, calc(100vw - 48px));
+  max-height: min(440px, calc(100dvh - 240px));
+  border-color: rgba(233, 220, 188, 0.16);
+  background: rgba(24, 28, 25, 0.96);
+  color: rgba(244, 235, 211, 0.86);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
+  box-sizing: border-box;
+}
+.real-book-tool-panel strong { color: #f2d887; }
+.real-book-tool-panel .control-label { color: rgba(244, 235, 211, 0.7); }
+.real-book-tool-panel .shortcut-list dt { color: #f2d887; }
+.real-book-tool-panel .shortcut-list dd { color: rgba(244, 235, 211, 0.75); }
+.rb-panel-close { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border: 0; border-radius: 7px; background: transparent; color: inherit; font-size: 22px; cursor: pointer; }
+.rb-panel-close:hover { background: rgba(244, 235, 211, 0.1); }
+.rb-panel-close:focus-visible, .rb-appearance-tabs button:focus-visible, .rb-progress:focus-visible, .rb-advanced summary:focus-visible { outline: 2px solid var(--r-focus); outline-offset: 2px; }
+.rb-appearance-tabs { display: flex; gap: 4px; padding: 4px; margin: 5px 0 8px; border-radius: 10px; background: rgba(244, 235, 211, 0.05); }
+.rb-appearance-tabs button { flex: 1; min-height: 32px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.rb-appearance-tabs button[aria-selected="true"] { background: rgba(242, 216, 135, 0.14); color: #f2d887; }
+#rb-appearance-content { display: flex; flex-direction: column; gap: 8px; }
+.rb-section-title { margin-top: 8px; padding-top: 10px; border-top: 1px solid rgba(244, 235, 211, 0.12); color: #f2d887; font-size: 12px; }
+.rb-advanced { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(244, 235, 211, 0.12); }
+.rb-advanced summary { cursor: pointer; font-size: 12px; color: rgba(244, 235, 211, 0.68); }
+.rb-advanced[open] .control-label { margin: 10px 0; }
+.rb-panel-wide { min-height: 32px; border: 1px solid rgba(244, 235, 211, 0.14); border-radius: 7px; background: rgba(244, 235, 211, 0.06); color: inherit; cursor: pointer; }
+.rb-panel-wide:focus-visible { outline: 2px solid var(--r-focus); outline-offset: 2px; }
 @media (max-width: 900px) {
   .reader-bottombar.is-realbook .bottom-panel {
     right: auto;
@@ -8976,10 +9135,7 @@ onUnmounted(() => {
     top: auto; right: auto; bottom: 20px; left: 50%; width: auto;
     flex-direction: row; gap: 8px; padding: 0; transform: translateX(-50%);
   }
-  /* 真实书籍的图标带本来就是横条（参考图在窄窗口下也不折行）：
-     窄屏的 42px 方块按钮与 8px 间距会把整条撑出视口，这里让它保持紧凑横排。 */
-  .reader-bottombar.is-realbook { gap: 2px; padding: 6px 10px; }
-  .reader-bottombar.is-realbook .rb-btn { width: 32px; height: 32px; }
+  .reader-bottombar.is-realbook { gap: 0; padding: 8px 10px; }
   .bottom-button { width: 42px; height: 42px; }
   .bottom-panel {
     top: auto; right: auto; bottom: calc(100% + 12px); left: 50%;
@@ -9484,6 +9640,13 @@ onUnmounted(() => {
 .reader-wrap.is-classic .reader-progress-fill.book,
 .reader-wrap.is-classic .reader-progress-fill.chapter {
   background: var(--classic-accent);
+}
+
+/* 分页纸面给右侧工具轨留位置，工具显隐不触发重新分页。 */
+.reader-wrap.is-classic-paged .real-book-host { padding-right: 72px; }
+.reader-wrap.is-classic-paged .reader-bottombar.is-classic { right: 14px; gap: clamp(4px, 1.5vh, 14px); }
+@media (max-height: 560px) {
+  .reader-wrap.is-classic-paged .reader-bottombar.is-classic .bottom-button { width: 36px; height: 36px; min-height: 36px; }
 }
 
 @media (max-width: 1080px) {

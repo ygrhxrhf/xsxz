@@ -302,6 +302,15 @@ export function normalizeReaderPrefs(value: unknown): ReaderPrefs {
       READER_FONT_FAMILIES,
       DEFAULT_READER_PREFS.bookFontFamily ?? 'wenkai',
     ),
+    realBookFontSize: Math.round(
+      readFiniteClamped(reader.realBookFontSize, 12, 40, DEFAULT_READER_PREFS.realBookFontSize ?? 22),
+    ),
+    realBookLineHeight: readFiniteClamped(
+      reader.realBookLineHeight,
+      1.2,
+      2.5,
+      DEFAULT_READER_PREFS.realBookLineHeight ?? 1.5,
+    ),
     contentWidth: readEnum(
       reader.contentWidth,
       READER_CONTENT_WIDTHS,

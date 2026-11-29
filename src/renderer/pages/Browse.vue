@@ -664,12 +664,15 @@ function reportBounds() {
 watch(showProgress, reportBounds)
 watch(showPreview, reportBounds)
 watch(() => props.active, (active) => {
+  syncHideCountTimer()
   if (active) {
     void refreshAdSetting(currentHost())
     void resumeBrowse()
     void loadStartRecent()
   }
 })
+
+watch(hidePicking, syncHideCountTimer)
 
 watch(
   () => props.prefillNonce,
@@ -1363,6 +1366,25 @@ function autoScrollStep(timestamp: number) {
   autoScrollRaf = requestAnimationFrame(autoScrollStep)
 }
 
+/**
+ * 「隐藏元素」计数轮询的开关。
+ *
+ * 只有浏览页在前台、且用户正处在拾取模式时才需要每半秒问一次剩余数量；
+ * 其余时间一律停掉，避免常驻挂载的隐藏页面持续唤醒渲染进程。
+ */
+function syncHideCountTimer() {
+  const shouldRun = Boolean(props.active && hidePicking.value)
+  if (shouldRun && !hideCountTimer) {
+    hideCountTimer = setInterval(() => {
+      if (!props.active || !hidePicking.value) return
+      void window.api.browse.hide('count').then((result) => { if (result.ok) hiddenCount.value = result.remaining ?? 0 })
+    }, 500)
+  } else if (!shouldRun && hideCountTimer) {
+    clearInterval(hideCountTimer)
+    hideCountTimer = null
+  }
+}
+
 function clearAutoPageTimer() {
   if (autoPageTimer) { clearTimeout(autoPageTimer); autoPageTimer = null }
 }
@@ -2046,10 +2068,10 @@ onMounted(async () => {
     webAiLoading.value = false
     if (!event.ok) webAiResult.value = webAiResult.value || `错误：${event.message || '生成失败'}`
   }))
-  hideCountTimer = setInterval(() => {
-    if (!hidePicking.value) return
-    void window.api.browse.hide('count').then((result) => { if (result.ok) hiddenCount.value = result.remaining ?? 0 })
-  }, 500)
+  // 500ms 轮询只服务于「隐藏元素」选择器上的计数徽标。App 用 v-show 常驻挂载，
+  // 不加门控的话，人在书库/阅读器里这个定时器照样每半秒醒一次去发 IPC，
+  // 白白把渲染进程从空闲状态拽起来。所以只在浏览页激活 + 正在拾取元素时才跑。
+  syncHideCountTimer()
   unsubs.push(window.api.download.onProgress((p) => {
     downloadProgress.value = p
     if (p.status === 'done' || p.status === 'cancelled' || p.status === 'error') {

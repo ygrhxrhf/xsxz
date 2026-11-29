@@ -1,0 +1,28 @@
+夹具：书库=C:\Users\zhanh\AppData\Local\Temp\codeg-acp\4288-c5a69671\spbf-mindmap-e2e-lib-1DJHgY
+      userData=C:\Users\zhanh\AppData\Local\Temp\codeg-acp\4288-c5a69671\spbf-mindmap-e2e-user-2Jjrt1
+      截图=C:\codes\xsxz\.multi-agent\mindmap-plot-shots
+renderer error [{"type":"string","value":"PLOT_DEBUG_stage"},{"type":"string","value":"{\"paragraph\":0,\"offset\":0,\"chapterId\":\"c0001\"}"},{"type":"boolean","value":true},{"type":"number","value":40,"description":"40"}]
+renderer error [{"type":"string","value":"PLOT_DEBUG_stage"},{"type":"string","value":"{\"paragraph\":0,\"offset\":0,\"chapterId\":\"c0001\"}"},{"type":"boolean","value":true},{"type":"number","value":40,"description":"40"}]
+PASS  阅读器渲染
+PASS  AI 剧情树从缓存加载
+PASS  剧情说明和全文范围可见
+PASS  2 个来源节点可定位，旧节点无来源
+before target { source: 'true', aria: '王林在山门外等待，已展开，有原文来源，Alt+Enter 定位' }
+renderer error [{"type":"string","value":"PLOT_DEBUG_key"},{"type":"string","value":"Enter"},{"type":"boolean","value":true},{"type":"string","value":"ai-root-0"},{"type":"boolean","value":false}]
+renderer error [{"type":"string","value":"PLOT_DEBUG_select"},{"type":"string","value":"{\"paragraphIndex\":30,\"paragraphOffset\":5}"}]
+renderer error [{"type":"string","value":"PLOT_DEBUG_jump"},{"type":"string","value":"{\"paragraphIndex\":30,\"paragraphOffset\":5}"},{"type":"boolean","value":true},{"type":"boolean","value":true},{"type":"number","value":40,"description":"40"},{"type":"boolean","value":true}]
+renderer error [{"type":"string","value":"PLOT_DEBUG_stage"},{"type":"string","value":"{\"paragraph\":30,\"offset\":5,\"chapterId\":\"c0001\"}"},{"type":"boolean","value":true},{"type":"number","value":40,"description":"40"}]
+PASS  Alt+Enter 关闭导图并回正文
+PASS  真实书籍翻到目标正文页
+anchor diagnostics {
+  errors: [],
+  info: [],
+  paragraphs: [
+    '21', '22', '23',
+    '24', '25', '26',
+    '27', '28', '29',
+    '30'
+  ],
+  label: '第 9 / 12 页'
+}
+realbook: 6 passed, 0 failed

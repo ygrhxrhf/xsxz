@@ -310,13 +310,31 @@ describe('Library comfortable card contract', () => {
 
   it('shows book synopsis on card hover and hides it on mouseleave', async () => {
     const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
-    expect(source).toContain('showHoverOverview(b.title, b.overview?.text, e)')
-    expect(source).toContain('showHoverOverview(book.title, book.description, e)')
+    expect(source).toContain('showHoverOverview(b.id, b.title, b.overview?.text, e)')
+    expect(source).toContain('showHoverOverview(book.id, book.title, book.description, e)')
     expect(source).toContain('@mouseleave="hideHoverOverview"')
     expect(source).toContain('HOVER_OVERVIEW_DELAY_MS')
     expect(source).toContain('<Transition name="book-hover-overview-fade">')
     expect(source).toContain('class="book-hover-overview"')
     expect(source).toContain('role="tooltip"')
     expect(source).not.toContain('v-html')
+  })
+
+  /**
+   * 书库上千本时一次性把 n-card 全挂上去，切页签要卡好几秒：
+   * 这里锁住「首批只渲染一屏，滚动再补」的行为，免得退货回全量 v-for。
+   */
+  it('renders the grid incrementally instead of mounting every card at once', async () => {
+    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    expect(source).toContain('const GRID_PAGE_SIZE = ')
+    expect(source).toContain('const gridWindow = ref(GRID_PAGE_SIZE)')
+    expect(source).toContain('const renderedGridBooks = computed(() =>')
+    expect(source).toContain('const gridRemaining = computed(')
+    expect(source).toContain('v-for="b in renderedGridBooks"')
+    expect(source).not.toContain('v-for="b in gridBooks"')
+    expect(source).toContain('@click="growGridWindow"')
+    expect(source).toContain("addEventListener('scroll', onGridScroll")
+    // 筛选/排序变了窗口要收回首屏，否则换条件后仍然挂着几千张
+    expect(source).toContain('gridWindow.value = GRID_PAGE_SIZE')
   })
 })

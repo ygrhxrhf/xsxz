@@ -1,0 +1,9 @@
+
+ RUN  v4.1.12 C:/codes/xsxz
+
+
+ Test Files  7 passed (7)
+      Tests  74 passed (74)
+   Start at  00:32:16
+   Duration  28.49s (transform 10.05s, setup 0ms, import 34.76s, tests 18.57s, environment 10.92s)
+

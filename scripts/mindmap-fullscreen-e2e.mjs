@@ -148,7 +148,9 @@ try {
     const zoom = document.querySelector('.reader-mindmap-zoom')?.textContent?.trim() || '';
     return { zoom, w: view?.clientWidth || 0, h: view?.clientHeight || 0, nodes: document.querySelectorAll('[role="treeitem"]').length };
   `)
-  check('抽屉里的导图节点规模足够大（≥100 节点）', drawerState.nodes >= 100, `${drawerState.nodes} 个节点`)
+  // 默认首次渲染受节点预算约束（长章只展开到段落层）；先记下规模，后面再「全部展开」。
+  check('抽屉里默认按段落展开（节点数 ≤ 80）', drawerState.nodes > 0 && drawerState.nodes <= 80, `${drawerState.nodes} 个节点`);
+  check('抽屉里打开时不是一根细线（缩放 ≥ 30%）', Number.parseInt(drawerState.zoom, 10) >= 30, `缩放 ${drawerState.zoom}`)
   await shot('01-drawer.png')
 
   // 3) 全屏
@@ -175,6 +177,12 @@ try {
   check('全屏用的是 fixed 定位', fullState?.position === 'fixed')
   check('全屏时锁住页面滚动', fullState?.overflow === 'hidden')
   await shot('02-fullscreen-fit.png')
+
+  // 3.5) 「全部展开」：验证全量 161 节点仍然可读（文字不溢出、能进全览）
+  await click(`document.querySelector('[aria-label="全部展开"]')`)
+  await sleep(400)
+  const expanded = await ev(`return document.querySelectorAll('[role="treeitem"]').length;`)
+  check('「全部展开」后节点全部落地（≥100）', expanded >= 100, `${expanded} 个节点`)
 
   // 4) 放大到 100%：文字行数与溢出
   await click(`document.querySelector('[aria-label="重置缩放"]')`)
@@ -206,8 +214,24 @@ try {
   await shot('03-fullscreen-100.png')
 
   // 5) 适应窗口：整张画布落在视口里
+  // 相机动效是 260ms 的 CSS transition，必须等它落定再量；否则量到的是动画中间帧。
   await click(`document.querySelector('[aria-label="适应窗口"]')`)
-  await sleep(400)
+  const stableRect = async () => {
+    let previous = ''
+    for (let index = 0; index < 60; index += 1) {
+      const current = await ev(`
+        const stage = document.querySelector('.reader-mindmap-stage');
+        if (!stage) return '';
+        const s = stage.getBoundingClientRect();
+        return [s.left, s.top, s.right, s.bottom].map((v) => Math.round(v)).join(',');
+      `)
+      if (current && current === previous) return current
+      previous = current
+      await sleep(100)
+    }
+    return previous
+  }
+  await stableRect()
   const fitState = await ev(`
     const view = document.querySelector('.reader-mindmap-viewport');
     const stage = document.querySelector('.reader-mindmap-stage');

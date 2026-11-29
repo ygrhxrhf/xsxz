@@ -67,12 +67,15 @@ describe('Reader P3.3 visual pagination wrap-up', () => {
     expect(source).toContain('visualPageCount')
     expect(source).toContain('adjacentVisualPage')
     expect(source).toContain('scrollTopForVisualPage')
-    expect(source).toContain('visualPageLabel')
+    // 经典分页现在交给实际页表舞台，页码由 sheet 页脚显示。
+    expect(source).toContain("isClassic.value && readingMode.value === 'screen'")
+    expect(source).toContain(':variant="isRealBook ? \'book\' : \'sheet\'"')
+    expect(source).toContain('realBookStageRef')
     expect(source).toContain("readingMode.value === 'screen'")
     expect(source).toContain('el.scrollTo({ top: scrollTopForVisualPage')
     expect(source).toContain('el.clientHeight * 0.9')
     expect(source).toContain('reader-page-indicator')
-    expect(source.includes('「第') || source.includes('visualPageLabel(')).toBe(true)
+    expect(source).toContain('@update:page="onRealBookPage"')
     expect(source).toContain('chapterScrollRatio(el.scrollTop, el.scrollHeight, el.clientHeight)')
   })
 

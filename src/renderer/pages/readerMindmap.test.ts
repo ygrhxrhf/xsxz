@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildMindmapTree,
+  convertAiMindmapTree,
   flattenVisibleNodes,
   mindmapAnchor,
   setAllCollapsed,
@@ -8,6 +9,20 @@ import {
 } from './readerMindmap'
 
 describe('readerMindmap（章节思维导图树模型）', () => {
+  it('AI 剧情树保留核对后的原文锚点，旧缓存不会凭空获得锚点', () => {
+    const root = convertAiMindmapTree({
+      text: '山门', children: [
+        { text: '王林决定留下', paragraphIndex: 7, paragraphOffset: 12, children: [] },
+        { text: '旧导图无来源', children: [] },
+        { text: '损坏坐标', paragraphIndex: -1, paragraphOffset: 0, children: [] },
+      ],
+    })
+    expect(mindmapAnchor(root.children[0]!)).toEqual({ paragraphIndex: 7, paragraphOffset: 12 })
+    expect(mindmapAnchor(root.children[1]!)).toBeNull()
+    expect(mindmapAnchor(root.children[2]!)).toBeNull()
+    expect(mindmapAnchor(root)).toBeNull()
+  })
+
   it('空章仍有可见根节点，没有虚构段落', () => {
     const root = buildMindmapTree('第一章', [])
     expect(root).toMatchObject({ id: 'root', label: '第一章', level: 0, children: [], collapsed: false })

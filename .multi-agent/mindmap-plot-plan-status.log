@@ -1,0 +1,102 @@
+
+> spbf@0.1.0 plan:status
+> node scripts/plan-status.mjs
+
+完成：.multi-agent/plan/auto-update-check.md
+完成：.multi-agent/plan/cf-challenge-electron45.md
+完成：.multi-agent/plan/challenge-page.md
+完成：.multi-agent/plan/electron-45.md
+完成：.multi-agent/plan/library-recent-row.md
+完成：.multi-agent/plan/mindmap-fullscreen-zoom.md
+完成：.multi-agent/plan/mindmap-plot-outline.md
+完成：.multi-agent/plan/mirror-site.md
+完成：.multi-agent/plan/proxy-subscription.md
+完成：.multi-agent/plan/proxy.md
+完成：.multi-agent/plan/quiet-reading.md
+完成：.multi-agent/plan/reader-mode-unification.md
+完成：.multi-agent/plan/reader-progress-r2.md
+完成：.multi-agent/plan/realbook-arc-adjudication.md
+完成：.multi-agent/plan/realbook-drag-flyer-text.md
+完成：.multi-agent/plan/realbook-flip-ghosting.md
+完成：.multi-agent/plan/realbook-flip-tear-2.md
+完成：.multi-agent/plan/realbook-flip-tear.md
+完成：.multi-agent/plan/realbook-inline-notes.md
+完成：.multi-agent/plan/realbook-post-arc-regression.md
+完成：.multi-agent/plan/realbook-realism.md
+完成：.multi-agent/plan/realbook-toolbar.md
+完成：.multi-agent/plan/realbook-webgl-e2e.md
+完成：.multi-agent/plan/remove-chapter-mindmap.md
+完成：.multi-agent/plan/web-reading-columns.md
+完成：.multi-agent/plan/web-shelf-book-identity.md
+完成：.multi-agent/plan/windows-packaging.md
+完成：.multi-agent/plan/workspace-commit-sweep.md
+工作区有未提交改动 40 个：
+  M .multi-agent/HANDOFF.md
+   M docs/ipc-contract.md
+   M scripts/mindmap-fullscreen-e2e.mjs
+   M scripts/realbook-annotations-e2e.mjs
+   M scripts/realbook-webgl-e2e.mjs
+   M src/main/aiMindmap.test.ts
+   M src/main/aiMindmap.ts
+   M src/main/settings.test.ts
+   M src/main/settings.ts
+   M src/renderer/App.vue
+   M src/renderer/components/ReaderMindmap.ui.test.ts
+   M src/renderer/components/ReaderMindmap.vue
+   M src/renderer/pages/Browse.vue
+   M src/renderer/pages/Library.ui.contract.test.ts
+   M src/renderer/pages/Library.vue
+   M src/renderer/pages/Reader.accessibility.contract.test.ts
+   M src/renderer/pages/Reader.aiLanes.ui.test.ts
+   M src/renderer/pages/Reader.assistant.ui.test.ts
+   M src/renderer/pages/Reader.bookView.ui.test.ts
+   M src/renderer/pages/Reader.chatUi.test.ts
+   M src/renderer/pages/Reader.followFlow.test.ts
+   M src/renderer/pages/Reader.mapEntry.ui.test.ts
+   M src/renderer/pages/Reader.marks.ui.test.ts
+   M src/renderer/pages/Reader.mindmap.ui.test.ts
+   M src/renderer/pages/Reader.pageTurn.test.ts
+   M src/renderer/pages/Reader.pagination.contract.test.ts
+   M src/renderer/pages/Reader.prefetch.contract.test.ts
+   M src/renderer/pages/Reader.progressFlow.test.ts
+   M src/renderer/pages/Reader.realBook.ui.test.ts
+   M src/renderer/pages/Reader.ttsFlow.test.ts
+   M src/renderer/pages/Reader.visual.contract.test.ts
+   M src/renderer/pages/Reader.vue
+   M src/renderer/pages/RealBookStage.vue
+   M src/renderer/pages/RealBookWebGLStage.test.ts
+   M src/renderer/pages/RealBookWebGLStage.vue
+   M src/renderer/pages/readerMindmap.test.ts
+   M src/renderer/pages/readerMindmap.ts
+   M src/renderer/pages/realBookWebGLScene.ts
+   M src/shared/mindmap.ts
+   M src/shared/types.ts
+未跟踪文件 26 个（加 --strict 才算失败）：
+  ?? .multi-agent/mindmap-plot-classic-e2e.log
+  ?? .multi-agent/mindmap-plot-debug.log
+  ?? .multi-agent/mindmap-plot-outline-build.log
+  ?? .multi-agent/mindmap-plot-outline-tests.log
+  ?? .multi-agent/mindmap-plot-outline-typecheck.log
+  ?? .multi-agent/mindmap-plot-plan-status.log
+  ?? .multi-agent/mindmap-plot-realbook-e2e.log
+  ?? .multi-agent/mindmap-plot-src-tests.log
+  ?? .multi-agent/mindmap-restored-build.log
+  ?? .multi-agent/mindmap-restored-tests.log
+  ?? .multi-agent/mindmap-restored-typecheck.log
+  ?? .multi-agent/plan/mindmap-plot-outline.md
+  ?? .multi-agent/plan/reader-mode-unification.md
+  ?? .multi-agent/plan/realbook-toolbar.md
+  ?? .multi-agent/plan/remove-chapter-mindmap.md
+  ?? .multi-agent/remove-chapter-mindmap-build.log
+  ?? .multi-agent/remove-chapter-mindmap-classic-e2e.log
+  ?? .multi-agent/remove-chapter-mindmap-full-tests.log
+  ?? .multi-agent/remove-chapter-mindmap-realbook-e2e.log
+  ?? .multi-agent/remove-chapter-mindmap-regression.log
+  ?? .multi-agent/remove-chapter-mindmap-tests.log
+  ?? .multi-agent/remove-chapter-mindmap-typecheck.log
+  ?? src/renderer/components/RealBookToolbar.ui.test.ts
+  ?? src/renderer/components/RealBookToolbar.vue
+  ?? src/renderer/pages/realBookFramePump.test.ts
+  ?? src/renderer/pages/realBookFramePump.ts
+
+还不能收工：40 项待处理

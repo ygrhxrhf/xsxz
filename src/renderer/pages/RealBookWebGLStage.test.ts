@@ -1,12 +1,117 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createApp, h, nextTick } from 'vue'
-import { afterEach, describe, expect, it } from 'vitest'
-import RealBookWebGLStage from './RealBookWebGLStage.vue'
+import { createApp, h, nextTick, ref } from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RealBookTexturePage } from './realBookTexture'
 
-afterEach(() => { document.body.innerHTML = '' })
+/**
+ * jsdom 没有 WebGL：真实场景建不起来，这里的 active 用例改用假场景类，
+ * 断言的是宿主组件对可见性信号的处理——切出时不排 rAF、切回时恢复。
+ */
+const sceneLog = vi.hoisted(() => ({
+  created: 0,
+  active: [] as boolean[],
+  disposed: 0,
+}))
+
+vi.mock('./realBookWebGLScene', () => ({
+  RealBookWebGLScene: class FakeScene {
+    onSettle?: (turned: number, open: boolean) => void
+    onWake?: () => void
+    busy = false
+    animating = false
+    settledTurned = 0
+    constructor() { sceneLog.created += 1 }
+    setActive(active: boolean): void { sceneLog.active.push(active) }
+    dispose(): void { sceneLog.disposed += 1 }
+    resize(): void {}
+    noteInteraction(): void {}
+    setPages(): void {}
+    setPageSource(): void {}
+    setView(): void {}
+    setOpen(): void {}
+    setProgress(): void {}
+    setAppearance(): void {}
+    setSinglePage(): void {}
+    setFlips(): void {}
+    setHoverPeel(): void {}
+    hoverZoneAt(): null { return null }
+    beginDragAt(): boolean { return false }
+    moveDragAt(): void {}
+    endDrag(): void {}
+    cancelDrag(): void {}
+    turn(): boolean { return false }
+    canTurn(): boolean { return false }
+    probeFlipState(): [] { return [] }
+    probeBook(): null { return null }
+    sampleFlipPage(): boolean { return false }
+    getBookScreenRect(): DOMRect {
+      return { left: 0, top: 0, width: 640, height: 920, x: 0, y: 0, right: 640, bottom: 920, toJSON() {} } as DOMRect
+    }
+    getPageScreenQuad(): Array<{ x: number; y: number }> {
+      return [{ x: 0, y: 0 }, { x: 640, y: 0 }, { x: 640, y: 920 }, { x: 0, y: 920 }]
+    }
+  },
+}))
+
+import RealBookWebGLStage from './RealBookWebGLStage.vue'
+
+/**
+ * 假场景的工厂：jsdom 没有 WebGL，真场景建不起来，所以把上下文探测与模块
+ * 一起换掉。用例只关心宿主组件怎么处理可见性（要不要排 rAF）。
+ */
+let restoreGl: (() => void) | null = null
+function fakeWebGL(): void {
+  const gl = {} as unknown as WebGL2RenderingContext
+  const originalGetContext = HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string) {
+    return type === 'webgl2' || type === 'webgl' ? gl : null
+  } as typeof originalGetContext
+  vi.stubGlobal('WebGL2RenderingContext', class WebGL2RenderingContext {})
+  restoreGl = () => { HTMLCanvasElement.prototype.getContext = originalGetContext }
+}
+
+/** 可手动推进的 rAF：只排队不自动跑，跑哪一帧由用例决定。 */
+function fakeFrames() {
+  const queue: Array<{ id: number; cb: FrameRequestCallback }> = []
+  let nextId = 0
+  const requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+    nextId += 1
+    queue.push({ id: nextId, cb })
+    return nextId
+  })
+  const cancelAnimationFrame = vi.fn((id: number) => {
+    const index = queue.findIndex((frame) => frame.id === id)
+    if (index >= 0) queue.splice(index, 1)
+  })
+  vi.stubGlobal('requestAnimationFrame', requestAnimationFrame)
+  vi.stubGlobal('cancelAnimationFrame', cancelAnimationFrame)
+  /** 取走并执行最早排的那一帧。 */
+  const runFrame = (): FrameRequestCallback | null => {
+    const frame = queue.shift()
+    frame?.cb(0)
+    return frame?.cb ?? null
+  }
+  return { requestAnimationFrame, cancelAnimationFrame, queue, runFrame }
+}
+
+/** 挂载后等动态 import 的场景建好（onMounted 里是 await import）。 */
+async function settle(): Promise<void> {
+  await nextTick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await nextTick()
+}
+
+afterEach(() => {
+  document.body.innerHTML = ''
+  sceneLog.created = 0
+  sceneLog.active = []
+  sceneLog.disposed = 0
+  restoreGl?.()
+  restoreGl = null
+  vi.unstubAllGlobals()
+})
 
 describe('RealBookWebGLStage', () => {
   it('没有 WebGL 时明确回退，而不是留下空白舞台', async () => {
@@ -385,5 +490,64 @@ describe('RealBookWebGLStage', () => {
 
     const lineRule = /\.real-book-text-line \{([^}]*)\}/.exec(source)?.[1] ?? ''
     expect(lineRule).toContain('pointer-events: auto')
+  })
+
+  it('active=false 时不排命中层 rAF，切回 true 后恢复', async () => {
+    fakeWebGL()
+    const frames = fakeFrames()
+    const active = ref(false)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(RealBookWebGLStage, {
+        leftPage: null,
+        rightPage: null,
+        flipFrontPage: null,
+        flipBackPage: null,
+        active: active.value,
+      }),
+    })
+    app.mount(host)
+    await settle()
+    expect(sceneLog.created).toBe(1)
+    // 切出状态：场景收到 setActive(false)，且一帧 rAF 也不排。
+    expect(sceneLog.active).toEqual([false])
+    expect(frames.requestAnimationFrame).not.toHaveBeenCalled()
+    expect(frames.queue).toHaveLength(0)
+
+    // 切回：恢复出帧并立刻补一帧。
+    active.value = true
+    await settle()
+    expect(sceneLog.active).toEqual([false, true])
+    expect(frames.requestAnimationFrame).toHaveBeenCalledTimes(1)
+    expect(frames.queue).toHaveLength(1)
+
+    // 帧还排着的时候切出：已排的帧必须取消，之后不再排新的。
+    active.value = false
+    await settle()
+    expect(sceneLog.active).toEqual([false, true, false])
+    expect(frames.cancelAnimationFrame).toHaveBeenCalledTimes(1)
+    expect(frames.queue).toHaveLength(0)
+    const whileHidden = frames.requestAnimationFrame.mock.calls.length
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(frames.requestAnimationFrame.mock.calls.length).toBe(whileHidden)
+
+    // 再切回仍然能恢复调度（切出不是单向的）。
+    active.value = true
+    await settle()
+    expect(sceneLog.active).toEqual([false, true, false, true])
+    expect(frames.requestAnimationFrame.mock.calls.length).toBe(whileHidden + 1)
+    expect(frames.queue).toHaveLength(1)
+
+    // 书体静止：只跑宽限帧，跑完就不再排，不留永久 rAF。
+    for (let i = 0; i < 10 && frames.queue.length; i += 1) frames.runFrame()
+    expect(frames.queue).toHaveLength(0)
+    const afterGrace = frames.requestAnimationFrame.mock.calls.length
+    expect(afterGrace).toBeGreaterThan(whileHidden + 1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(frames.requestAnimationFrame.mock.calls.length).toBe(afterGrace)
+
+    app.unmount()
+    expect(sceneLog.disposed).toBe(1)
   })
 })

@@ -1,5 +1,39 @@
 # HANDOFF
 
+## 本章剧情梳理导图（2026-11-30，保留并优化，未提交）
+
+- 用户最终选择保留导图并优化“本章剧情梳理”；此前移除方案全部撤回，专属文件按删除前备份恢复，保留原有全屏/缩放优化。不得再执行删除计划。
+- AI主分支改为本章具体事件，子分支说明人物行动、明确动机、冲突、结果和有依据线索，不强行模板、不补未来剧情。编号段落使用 shared/aiText.renderedParagraphs。模型 source.quote 在指定段落内逐字唯一匹配才产生 paragraphIndex/paragraphOffset；不采信模型直接返回的坐标。
+- AI树转换保留来源，双击/Alt+Enter回原文，键盘事件不再冒泡触发“更多”。Reader.vue只定点修 jumpToTextAnchor 连排所需的chapterId和过滤后局部段号；保留工具栏会话所有接线。旧缓存继续显示，需手动“重新生成”使用新提示/来源，不自动花费。
+- 验证：7文件74定向用例通过，typecheck/build/diff --check通过。隔离真实Electron中经典6/6、WebGL真实书籍6/6，确认来源段落与翻页落点并实际查看截图。未调用付费模型，概括质量仍需真实模型试用。
+- 全局未全绿：`npx vitest run src` 222文件通过/9失败、2442用例通过/12失败；IPC/能力清单、AI预算/摘要/会话、分页契约和证据索引超时。`plan:status`仍因其他计划和未提交工作区失败，不提交或清空别人的改动。
+- 证据：`.multi-agent/plan/mindmap-plot-outline.md`、`.multi-agent/mindmap-plot-*.log`、`.multi-agent/mindmap-plot-shots/`。用户使用路径：目录→导图→AI提炼/重新生成；本章全文提示含剧透边界。
+- 下一步第一条命令：`npx vitest run src/main/aiMindmap.test.ts src/renderer/pages/readerMindmap.test.ts src/renderer/components/ReaderMindmap.ui.test.ts src/renderer/pages/Reader.mindmap.ui.test.ts`。
+
+## 经典阅读合并平面分页（2026-11-30，功能与定向验证落地，未提交）
+
+- 主入口仅“经典阅读 / 真实书籍”；经典的 scroll/screen 分别挂滚动正文/实际 sheet 页表，保留平面单/双栏、字号行距字体与纸色，900px 以下自动单栏而不覆盖双栏偏好。滚动下原有双栏能力保留。
+- 旧 bookView=sheet 在加载时迁移为 classic+screen，复用 sheetColumns 与段落进度；切换布局统一走段落锚点恢复；未增 IPC 或类型字段。
+- 真浏览器发现原有 sheet 同时渲染 CSS book，导致纸面挤到视口外；RealBookStage.vue 将 CSS book 分支限制为 variant=book。经典分页为右侧工具轨留 72px，矮窗口缩小工具按钮。
+- 本轮产品/测试文件：Reader.vue、RealBookStage.vue、Reader.bookView.ui.test.ts、Reader.realBook.ui.test.ts、Reader.pagination.contract.test.ts；这些大多已有未提交修改，未覆盖或整体提交。
+- 验证：typecheck 0、build 0；7 文件 89 项定向回归全绿；分页接线契约单独 1 项绿。分页白名单另一项原有失败 ai.listModels 未修；全量测试未跑。
+- ego-browser 隔离夹具实测 760×700 单栏、1280×800 恢复双栏，滚动/分页切换正常、保存 classic/screen/double，纸面右缘1160 < 工具轨左缘1218；截图接口反复超时，没有最终截图，不宣称已做截图视觉验收。夹具在 `.multi-agent/tmp/reader-mode-qa/`，浏览器空间已关闭，临时服务已停止。
+- 全仓收口：`npm.cmd run plan:status` 退出1，40个已跟踪文件有混合未提交改动（开工已有39个）；不擅自提交其他任务。未打安装包。
+- 计划 `.multi-agent/plan/reader-mode-unification.md`；Git 命令需进程内补 `$env:GIT_CONFIG_KEY_0='credential.helper'`（宿主只注入了 VALUE/COUNT）。npm 用 npm.cmd 避免系统禁止 npm.ps1。
+- 下一步第一条命令：`npx.cmd vitest run src/renderer/pages/Reader.bookView.ui.test.ts --maxWorkers=1`；若要提交，应先对账已有混合改动，不能整文件替别人提交。
+
+## 真实书籍工具栏归类（2026-11-29，定向与真机验收通过，未提交）
+
+- 做到哪：新增 `RealBookToolbar.vue`，上排导航/页码/进度，下排8个常显中文入口：目录、搜索、标记、听书、AI 助手、外观、视角、更多。外观分排版/纸面/批注，视角集中缩放/适配/倾斜/合书/全屏；更多按阅读方式/帮助/应用分类。收起后显示“阅读工具”，有明确收起键。
+- 交互：听书/快捷键通过带模式 key 的 defer Teleport 共享原控件、统一挂到坞上方；模式切换不丢舞台；面板互斥、Esc/关闭归焦、收起后不留隐形控件；不改选区工具条与翻页算法。补了原本漏导入的 NColorPicker。
+- 验证：`npm run typecheck` 0、`npm run build` 0；定向10文件97用例全过；helpers 94用例全过；真实 Electron WebGL **34通过0失败**（含5种宽/窄/矮视口），批注 **18通过0失败**。已实际查看最终截图。
+- 全量实况：`npx vitest run src --maxWorkers=4` **224文件通过/7失败，2441用例通过/9失败**；失败分布为 IPC契约、能力清单、AI预算文案/摘要契约、会话逻辑、pagination白名单，未扩范围修这些业务。默认 `npm test` 还收进 third_party 摘录且缺上游资源，亦未全绿。
+- 其他验收：倾斜选字 E2E **14通过/4失败**，四条是另一套选区工具条固定底部居中的断言；本轮没改该布局，保留失败证据。未重打安装包、未调用付费AI、未修改用户书库/Key。
+- 并发对账：xsxz-63 一度移除导图，用户明确选择保留后已定点完整恢复（含既有全屏优化）；该会话后续独占导图模块，本轮独占 Reader/工具坞，out 先后串行使用。最终E2E结束后已交还 out 给对方，不要整体覆盖当前 Reader。
+- 证据与截图：`.multi-agent/tmp/realbook-toolbar/`；完整本轮计划 `.multi-agent/plan/realbook-toolbar.md`。
+- 全仓收口：`git diff --check` 0；`npm run plan:status` 仍因其他计划/已有及并发未提交改动返回1。未获提交授权，保留所有无关改动，不声称全仓干净。
+- 下一步第一条命令：继续改工具坞时先 `npx vitest run src/renderer/components/RealBookToolbar.ui.test.ts src/renderer/pages/Reader.realBook.ui.test.ts src/renderer/pages/Reader.bookView.ui.test.ts src/renderer/pages/Reader.visual.contract.test.ts`。
+
 ## 章节导图：整屏查看 + 可读缩放（2026-11-28，本轮完成）
 
 - 做到哪：抽屉里 560px 宽的导图「适应」后只有 20%，标签溢出节点框，用户反馈根本看不清。

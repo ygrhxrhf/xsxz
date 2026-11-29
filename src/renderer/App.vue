@@ -307,6 +307,7 @@ onUnmounted(() => {
           />
           <ReaderPage
             v-show="tab === 'reader'"
+            :active="tab === 'reader'"
             :book-id="currentBookId"
             @back="backToLibrary"
             @go-browse="goBrowse"

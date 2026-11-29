@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, ref } from 'vue'
 import { afterEach, describe, expect, it } from 'vitest'
 import ReaderMindmap from './ReaderMindmap.vue'
-import { buildMindmapTree, type MindmapAnchor, type MindmapNode } from '../pages/readerMindmap'
+import { buildMindmapTree, convertAiMindmapTree, type MindmapAnchor, type MindmapNode } from '../pages/readerMindmap'
 
 class ResizeObserverStub { observe() {}; unobserve() {}; disconnect() {} }
 Object.defineProperty(window, 'ResizeObserver', { value: ResizeObserverStub, configurable: true })
@@ -46,6 +46,43 @@ function dragViewport(startX: number, startY: number, endX: number, endY: number
 }
 
 describe('ReaderMindmap（SVG 思维导图）', () => {
+  it('AI 剧情节点可双击或用 Alt+Enter 回原文，无来源的节点不跳转', async () => {
+    const root = convertAiMindmapTree({ text: '山门', children: [
+      { text: '王林决定留下', paragraphIndex: 3, paragraphOffset: 8, children: [{ text: '动机待明', children: [] }] },
+      { text: '旧节点无来源', children: [] },
+    ] })
+    const selected: MindmapAnchor[] = []
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({ render: () => h(ReaderMindmap, { root, mode: 'ai', onSelect: (anchor: MindmapAnchor) => selected.push(anchor) }) })
+    app.mount(host)
+    await nextTick()
+    try {
+      expect(document.querySelector('[data-mindmap-plot-note]')?.textContent).toContain('本章全文')
+      expect(document.querySelector('[data-mindmap-plot-note]')?.textContent).toContain('1 个节点可回原文')
+      const event = node('ai-root-0')!
+      expect(event.getAttribute('data-has-source')).toBe('true')
+      expect(event.querySelector('title')?.textContent).toContain('第 4 段')
+      const expanded = event.getAttribute('aria-expanded')
+      let bubbled = false
+      const onWindowKey = () => { bubbled = true }
+      window.addEventListener('keydown', onWindowKey)
+      event.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true, cancelable: true }))
+      window.removeEventListener('keydown', onWindowKey)
+      expect(bubbled).toBe(false)
+      await nextTick()
+      expect(event.getAttribute('aria-expanded')).toBe(expanded)
+      event.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      node('ai-root-1')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      expect(selected).toEqual([
+        { paragraphIndex: 3, paragraphOffset: 8 },
+        { paragraphIndex: 3, paragraphOffset: 8 },
+      ])
+    } finally {
+      app.unmount()
+    }
+  })
+
   it('渲染 SVG、节点和可见节点数量', async () => {
     const { app } = await mountMindmap()
     expect(document.querySelector('svg[role="tree"]')).not.toBeNull()
@@ -54,10 +91,16 @@ describe('ReaderMindmap（SVG 思维导图）', () => {
     app.unmount()
   })
 
-  it('节点之间画出连线', async () => {
+  it('每个父子关系都画出连线', async () => {
     const { app } = await mountMindmap()
-    // root→p0、root→p1、p0→两个句组、p1→一个句组，共 5 条。
-    expect(document.querySelectorAll('.reader-mindmap-links path')).toHaveLength(5)
+    // 5 条父子边（root→p0、root→p1、p0→两个句组、p1→一个句组）；
+    // 肘形布局还会额外画主干/主脊段，所以只要求连线数 ≥ 边数且每条都有描边。
+    const paths = [...document.querySelectorAll('.reader-mindmap-links path')]
+    expect(paths.length).toBeGreaterThanOrEqual(5)
+    for (const path of paths) {
+      expect(path.getAttribute('stroke')).toBeTruthy()
+      expect(path.getAttribute('d')).toMatch(/^M /)
+    }
     app.unmount()
   })
 
@@ -305,14 +348,17 @@ describe('ReaderMindmap（SVG 思维导图）', () => {
     app.mount(host)
     await nextTick()
 
-    const spans = new Map<number, Array<{ top: number; bottom: number }>>()
+    // 双面布局：同一层里左右两侧各是一列，纵向不重叠的判定必须按「列」（层 + x）分组。
+    const spans = new Map<string, Array<{ top: number; bottom: number }>>()
     for (const group of document.querySelectorAll<SVGGElement>('[role="treeitem"]')) {
       const level = Number(/mindmap-node-level-(\d)/.exec(group.getAttribute('class') ?? '')?.[1] ?? 0)
-      const [, , y] = /translate\(([-\d.]+), ([-\d.]+)\)/.exec(group.getAttribute('transform') ?? '') ?? []
-      const height = Number(group.querySelector('rect')?.getAttribute('height'))
-      const list = spans.get(level) ?? []
+      const [, x, y] = /translate\(([-\d.]+), ([-\d.]+)\)/.exec(group.getAttribute('transform') ?? '') ?? []
+      // 叶子层不再画卡片，高度改从节点自带的 data 属性读（布局的真实占位）。
+      const height = Number(group.getAttribute('data-node-height'))
+      const key = `${level}@${x}`
+      const list = spans.get(key) ?? []
       list.push({ top: Number(y), bottom: Number(y) + height })
-      spans.set(level, list)
+      spans.set(key, list)
     }
     for (const list of spans.values()) {
       const sorted = [...list].sort((a, b) => a.top - b.top)

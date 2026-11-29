@@ -59,13 +59,24 @@ function clearHoverOverviewTimer(): void {
   }
 }
 
-function showHoverOverview(title: string, rawText: string | undefined, event: MouseEvent): void {
-  clearHoverOverviewTimer()
+/**
+ * 悬浮梗概。
+ *
+ * 书多时鼠标划过网格会连发 mouseenter：同一个卡片重复触发就别再排一次定时器、
+ * 也别再量一次 rect（布局抖动 + 多余的浮层重排）。
+ */
+let hoverOverviewKey = ''
+function showHoverOverview(key: string, title: string, rawText: string | undefined, event: MouseEvent): void {
   const text = (rawText || '').trim()
   if (!text) {
+    hoverOverviewKey = ''
+    clearHoverOverviewTimer()
     hoverOverview.value = null
     return
   }
+  if (hoverOverviewKey === key && (hoverOverviewTimer || hoverOverview.value?.title === title)) return
+  hoverOverviewKey = key
+  clearHoverOverviewTimer()
   const el = event.currentTarget as HTMLElement | null
   if (!el) return
   const rect = el.getBoundingClientRect()
@@ -77,6 +88,7 @@ function showHoverOverview(title: string, rawText: string | undefined, event: Mo
 }
 
 function hideHoverOverview(): void {
+  hoverOverviewKey = ''
   clearHoverOverviewTimer()
   hoverOverview.value = null
 }
@@ -221,11 +233,54 @@ function shelfProgress(book: BookListItem): number {
 }
 
 /**
+ * 首次挂载/筛选变化后先渲染多少张书卡。
+ *
+ * 取 36 ≈ 一屏（桌面 3 列 × 6 行）再多一两行：首屏一帧内就位，滚一下才继续补，
+ * 命中测试与布局的树也只有这么大。
+ */
+const GRID_PAGE_SIZE = 36
+/** 滚动到距底部多少像素时再追加下一批。 */
+const GRID_PREFETCH_PX = 900
+const pageRef = ref<HTMLElement | null>(null)
+/**
+ * 只渲染前 N 张书卡，滚到底部再追加。
+ *
+ * 一次性挂 1000+ 张 n-card 的话，Vue 每次 patch 都要走一遍这棵两万多节点的树：
+ * 切页签、下载进度刷新、概览回流都会卡住好几秒。分批渲染后单批只有几十张，
+ * 首屏与切页签都回到一帧内；卡片仍是真实 DOM，滚动/锚点/选中都不受影响。
+ */
+const gridWindow = ref(GRID_PAGE_SIZE)
+const renderedGridBooks = computed(() => gridBooks.value.slice(0, gridWindow.value))
+const gridRemaining = computed(() => Math.max(0, gridBooks.value.length - renderedGridBooks.value.length))
+
+/**
  * 书多时开「跳过屏外卡片渲染」：卡片是响应式网格 + 变高内容（卡墙横幅、展开概览），
  * 不适合固定行高的虚拟列表；用 content-visibility 让浏览器跳过屏外卡片的布局与绘制，
  * 首屏更快、滚动更稳，且不破坏变高卡片。阈值取一屏多一点，小书库不受影响。
  */
 const virtualizeBooks = computed(() => visibleBooks.value.length > 60)
+
+// 换筛选/换排序等于换了一份列表：把窗口收回第一批，否则会保留上一份列表的深度。
+watch([debouncedQuery, statusFilter, selectedTags, sortKey], () => {
+  gridWindow.value = GRID_PAGE_SIZE
+})
+
+/** 距底部还剩一屏时就追加，别等真滚到底才补，滚动感才连贯。 */
+function onGridScroll(): void {
+  if (gridWindow.value >= gridBooks.value.length) return
+  const el = pageRef.value
+  if (!el) return
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - GRID_PREFETCH_PX) {
+    growGridWindow()
+  }
+}
+
+/** 追加一批，顺手补一次检查：一批填不满视口时继续补到填满或补完。 */
+function growGridWindow(): void {
+  if (gridWindow.value >= gridBooks.value.length) return
+  gridWindow.value = Math.min(gridBooks.value.length, gridWindow.value + GRID_PAGE_SIZE)
+  requestAnimationFrame(onGridScroll)
+}
 
 /** 最近在读：书库书和网页书在同一张卡里按时间比，谁读得晚显示谁。 */
 type ContinueItem =
@@ -1299,6 +1354,8 @@ onMounted(() => {
     checkAllStatus.value = `正在检查 ${p.current}/${p.total}：《${p.title}》`
   })
   window.addEventListener('scroll', hideHoverOverview, true)
+  pageRef.value?.addEventListener('scroll', onGridScroll, { passive: true })
+  requestAnimationFrame(onGridScroll)
 })
 
 onUnmounted(() => {
@@ -1308,6 +1365,7 @@ onUnmounted(() => {
   unsubShelf?.()
   window.removeEventListener('keydown', onLibraryKeydown)
   window.removeEventListener('scroll', hideHoverOverview, true)
+  pageRef.value?.removeEventListener('scroll', onGridScroll)
   unsubProgress?.()
   unsubBlocked?.()
   unsubCheckAll?.()
@@ -1317,7 +1375,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page library-page">
+  <div ref="pageRef" class="page library-page">
     <header class="library-header">
       <div>
         <h2 class="page-title">书架</h2>
@@ -1527,11 +1585,11 @@ onUnmounted(() => {
         :class="{ 'book-grid-large': virtualizeBooks, 'book-grid-compact': shelfDensity === 'compact' }"
       >
       <n-card
-        v-for="b in gridBooks"
+        v-for="b in renderedGridBooks"
         :key="b.id"
         hoverable
         class="book-card"
-        @mouseenter="(e: MouseEvent) => showHoverOverview(b.title, b.overview?.text, e)"
+        @mouseenter="(e: MouseEvent) => showHoverOverview(b.id, b.title, b.overview?.text, e)"
         @mouseleave="hideHoverOverview"
       >
         <button class="book-open-area" type="button" :aria-label="`打开《${b.title}》`" @click="emit('open-book', b.id)">
@@ -1629,6 +1687,14 @@ onUnmounted(() => {
           </n-button>
         </n-dropdown>
       </n-card>
+        <button
+          v-if="gridRemaining"
+          type="button"
+          class="book-grid-more"
+          @click="growGridWindow"
+        >
+          继续下滑，还有 {{ gridRemaining }} 本
+        </button>
       </div>
       <section v-if="webBooks.length" class="web-shelf">
         <div class="web-shelf-head">
@@ -1647,7 +1713,7 @@ onUnmounted(() => {
             v-for="book in webBooks"
             :key="book.id"
             class="web-shelf-card"
-            @mouseenter="(e: MouseEvent) => showHoverOverview(book.title, book.description, e)"
+            @mouseenter="(e: MouseEvent) => showHoverOverview(book.id, book.title, book.description, e)"
             @mouseleave="hideHoverOverview"
           >
             <button class="web-shelf-open" type="button" :title="`继续读《${book.title}》`" @click="continueWebBook(book)">
@@ -2117,6 +2183,26 @@ onUnmounted(() => {
 
 /* 书多时跳过屏外卡片的布局与绘制（不改变外观，只在滚到附近时才真正排版）。
    与 Reader.vue 大章同一套思路：内容高度会变（卡墙横幅/展开概览），不能用固定行高虚拟列表。 */
+/* 分批渲染的「还有 N 本」提示：跨整行，点一下等于继续下滑。 */
+.book-grid-more {
+  grid-column: 1 / -1;
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-card);
+  color: var(--text-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--motion-duration) var(--motion-easing), color var(--motion-duration) var(--motion-easing);
+}
+
+.book-grid-more:hover {
+  border-color: var(--card-hover-border);
+  color: var(--text-primary);
+}
+
 .book-grid-large .book-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 200px;

@@ -1,0 +1,10 @@
+夹具：书库=C:\Users\zhanh\AppData\Local\Temp\codeg-acp\4288-c5a69671\spbf-mindmap-e2e-lib-UbRN92
+      userData=C:\Users\zhanh\AppData\Local\Temp\codeg-acp\4288-c5a69671\spbf-mindmap-e2e-user-2D5NcN
+      截图=C:\codes\xsxz\.multi-agent\mindmap-plot-shots
+PASS  阅读器渲染
+PASS  AI 剧情树从缓存加载
+PASS  剧情说明和全文范围可见
+PASS  2 个来源节点可定位，旧节点无来源
+PASS  Alt+Enter 关闭导图并回正文
+PASS  真实书籍翻到目标正文页
+realbook: 6 passed, 0 failed

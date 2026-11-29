@@ -582,6 +582,16 @@ export interface ReaderPrefs {
    * 只影响书页排版，不改经典模式的正文。
    */
   bookFontFamily?: ReaderFontFamily
+  /**
+   * 真实书籍模式的字号（px，12–40）；缺省 22。
+   * 与经典模式的 `fontSize` 独立存储，切换模式时不互相覆盖。
+   */
+  realBookFontSize?: number
+  /**
+   * 真实书籍模式的行距（倍数，1.2–2.5）；缺省 1.5。
+   * 与经典模式的 `lineHeight` 独立存储，切换模式时不互相覆盖。
+   */
+  realBookLineHeight?: number
   contentWidth: ReaderContentWidth
   paragraphSpacing: ReaderParagraphSpacing
   paragraphIndent: boolean
@@ -1659,6 +1669,8 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   bookFontFamily: 'wenkai',
   fontSize: 18,
   lineHeight: 1.8,
+  realBookFontSize: 22,
+  realBookLineHeight: 1.5,
   contentWidth: 'medium',
   paragraphSpacing: 'normal',
   paragraphIndent: true,

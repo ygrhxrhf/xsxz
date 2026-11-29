@@ -322,7 +322,9 @@ try {
   const afterBack = await labelNow()
   check('往回拖页落定：回到原页', pageNumberOf(afterBack) === pageNumberOf(peelBaseline), JSON.stringify({ peelBaseline, afterBack }))
 
-  // 合上 / 打开：按钮态与画布都应跟着切换。
+  // 合上 / 打开移入视角面板。
+  await expandDock()
+  await click(`document.querySelector('[data-rb-action="view"]')`)
   await click(`document.querySelector('.reader-bottombar [aria-label="合上书籍"]')`)
   await sleep(1200)
   const closed = await ev(`return {
@@ -334,19 +336,24 @@ try {
   await click(`document.querySelector('.reader-bottombar [aria-label="打开书籍"]')`)
   await sleep(1200)
 
-  // 背景面板：WebGL 外观项（桌面 / 衬纸 / 视角）都在，切换后仍渲染。
-  await click(`document.querySelector('.reader-bottombar [aria-label="背景"]')`)
-  await sleep(400)
-  const panel = await ev(`return {
-    webglActive: [...document.querySelectorAll('.bottom-panel button')].some((b) => b.textContent.trim() === 'WebGL 3D' && b.classList.contains('active')),
-    desk: [...document.querySelectorAll('.bottom-panel button')].filter((b) => /胡桃木|亚麻|石墨|鼠尾草|石灰岩/.test(b.textContent)).length,
-    endpaper: [...document.querySelectorAll('.bottom-panel button')].filter((b) => /象牙白|沙色|板岩|勃艮第红/.test(b.textContent)).length,
-    pitch: [...document.querySelectorAll('.bottom-panel button')].filter((b) => /平视|默认|斜视/.test(b.textContent)).length,
+  // 视角与纸面各归其位。
+  const viewPanel = await ev(`return {
+    pitch: document.querySelectorAll('[aria-label="书籍视角"] button').length,
+    fit: Boolean(document.querySelector('[aria-label="适应屏幕"]')),
+    fullscreen: Boolean(document.querySelector('[aria-label="全屏"]')),
   };`)
-  check('背景面板显示 WebGL/桌面/衬纸/视角选项', panel.webglActive && panel.desk >= 5 && panel.endpaper >= 4 && panel.pitch >= 3, JSON.stringify(panel))
+  check('视角集中提供预设、适配和全屏', viewPanel.pitch === 3 && viewPanel.fit && viewPanel.fullscreen, JSON.stringify(viewPanel))
+  await click(`[...document.querySelectorAll('.bottom-panel button')].find((b) => b.textContent.trim() === '斜视')`)
+  await click(`document.querySelector('[data-rb-action="font"]')`)
+  await click(`document.querySelector('[data-appearance-tab="paper"]')`)
+  const panel = await ev(`return {
+    desk: document.querySelectorAll('[aria-label="书桌材质"] button').length,
+    endpaper: document.querySelectorAll('[aria-label="衬纸颜色"] button').length,
+    pitch: document.querySelectorAll('[aria-label="书籍视角"] button').length,
+  };`)
+  check('外观纸面包含材质，视角不混入纸面', panel.desk >= 5 && panel.endpaper >= 4 && panel.pitch === 0, JSON.stringify(panel))
   await click(`[...document.querySelectorAll('.bottom-panel button')].find((b) => b.textContent.trim() === '石墨')`)
   await click(`[...document.querySelectorAll('.bottom-panel button')].find((b) => b.textContent.trim() === '板岩')`)
-  await click(`[...document.querySelectorAll('.bottom-panel button')].find((b) => b.textContent.trim() === '斜视')`)
   await sleep(800)
   await shot('webgl-appearance.png')
 
@@ -357,12 +364,43 @@ try {
   const more = await ev(`const p = document.querySelector('.bottom-panel');
     return p ? { bg: getComputedStyle(p).backgroundColor, buttons: [...p.querySelectorAll('button')].map((b) => b.textContent.trim()) } : null;`)
   check('更多菜单是暗色浮层', more?.bg?.startsWith('rgba(24, 28, 25'), more?.bg)
-  for (const label of ['搜索', '标记', '书中地图', '朗读', 'AI', '字体 / 排版', '快捷键', '设置', '浏览', '书架']) {
+  for (const label of ['书中地图', '快捷键', '设置', '浏览']) {
     check(`更多菜单有「${label}」`, more?.buttons?.includes(label), JSON.stringify(more?.buttons))
   }
+  const tools = await ev(`return [...document.querySelectorAll('.rb-tool')].map((b) => b.getAttribute('aria-label'));`)
+  check('常用功能文字直接可见', JSON.stringify(tools) === JSON.stringify(['目录', '搜索', '标记', '听书', 'AI 助手', '外观', '视角', '更多']), JSON.stringify(tools))
   await shot('webgl-more.png')
   await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true;`)
   await sleep(400)
+
+  // 听书面板从工具坞上方展开，Esc 返回入口，不再留在隐藏顶栏。
+  await click(`document.querySelector('[data-rb-action="tts"]')`)
+  const ttsPanel = await ev(`const p = document.querySelector('.real-book-tool-panel'); const bar = document.querySelector('.reader-bottombar');
+    const r = p?.getBoundingClientRect(); const b = bar?.getBoundingClientRect();
+    return { host: Boolean(p?.closest('#real-book-panel-host')), visible: !!r && r.top >= 0 && r.bottom <= b.top, title: p?.textContent.includes('听书') };`)
+  check('听书面板可见且定位在工具坞上方', ttsPanel.host && ttsPanel.visible && ttsPanel.title, JSON.stringify(ttsPanel))
+  await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true;`)
+  const ttsClosed = await ev(`return { closed: !document.querySelector('.real-book-tool-panel'), focus: document.activeElement?.getAttribute('data-rb-action') };`)
+  check('Esc 关闭听书并还原入口焦点', ttsClosed.closed && ttsClosed.focus === 'tts', JSON.stringify(ttsClosed))
+
+  // 真正改变视口尺寸，检查长标题、功能文字和面板都在视口内。
+  for (const [width, height] of [[1440, 900], [900, 700], [640, 620], [420, 540], [900, 420]]) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    await sleep(300)
+    await expandDock()
+    await click(`document.querySelector('[data-rb-action="font"]')`)
+    await sleep(250)
+    const layout = await ev(`const bar = document.querySelector('.reader-bottombar'); const panel = document.querySelector('.bottom-panel');
+      const r = bar?.getBoundingClientRect(); const p = panel?.getBoundingClientRect();
+      const tools = [...document.querySelectorAll('.rb-tool')];
+      return { width: innerWidth, height: innerHeight, bar: r && [r.left, r.right, r.top, r.bottom], panel: p && [p.left, p.right, p.top, p.bottom],
+        labels: tools.every((b) => { const s = b.querySelector('span'); const x = b.getBoundingClientRect(); return s && getComputedStyle(s).display !== 'none' && x.left >= 0 && x.right <= innerWidth; }) };`)
+    const within = (r) => r && r[0] >= -1 && r[1] <= width + 1 && r[2] >= 0 && r[3] <= height + 1
+    check(`工具坞和外观面板适配 ${width}×${height}`, within(layout.bar) && within(layout.panel) && layout.labels, JSON.stringify(layout))
+    await shot(`toolbar-${width}x${height}.png`)
+    await click(`document.querySelector('.bottom-panel [aria-label="关闭面板"]')`)
+  }
+  await cdp('Emulation.clearDeviceMetricsOverride')
 
   // 窄屏单页：强制进入后仍是 WebGL 画布，且只有一页文本层可见。
   await ev(`localStorage.setItem('spore:reader-realbook-renderer:v1', 'webgl'); localStorage.setItem('spore:reader-realbook-phone:v1', '1'); return true;`)
@@ -381,9 +419,8 @@ try {
 
   check('全程无渲染进程异常', exceptions.length === 0, exceptions.slice(0, 5).join(' | '))
 } catch (error) {
-  console.error('E2E ERROR', error)
+  check('WebGL 真机流程完整执行', false, String(error?.stack ?? error))
   console.error(appOutput.slice(-2000))
-  process.exitCode = 1
 } finally {
   try { ws?.close() } catch { /* 已关闭 */ }
   killTree()

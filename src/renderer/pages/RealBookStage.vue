@@ -140,6 +140,12 @@ const props = withDefaults(defineProps<{
   /** 书页模式每页栏数：1 单栏、2 双栏；书台版式忽略。 */
   columns?: number
   /**
+   * 这一层此刻是否可见：Reader 用 v-show 常驻，切到别的页签时舞台仍然挂载。
+   *
+   * 透传给 WebGL 子层：false 时停命中层帧循环与 WebGL 出帧，true 时恢复。
+   */
+  active?: boolean
+  /**
    * 整本连排：true 时 paragraphs/paragraphIndexes 是「窗口内所有章节首尾相接」的合并数组，
    * 页下标就是合并下标；窗口各章的边界由 windowChapters 给出，进度/锚点据此回落到正确章。
    */
@@ -178,10 +184,11 @@ const props = withDefaults(defineProps<{
   bookTitle: '',
   bookAuthor: '',
   bookId: '',
-columns: 1,
-continuous: false,
-windowChapters: () => [],
-currentChapterId: '',
+  columns: 1,
+  active: true,
+  continuous: false,
+  windowChapters: () => [],
+  currentChapterId: '',
   totalChars: 0,
   bookProgressStep: 0,
   revealNoteId: '',
@@ -2316,6 +2323,7 @@ defineExpose({
       <RealBookWebGLStage
         v-if="effectiveRenderer"
         ref="webglRef"
+        :active="active"
         :left-page="webglLeftPage"
         :right-page="webglRightPage"
         :font-size="layoutFontSize"
@@ -2365,7 +2373,7 @@ defineExpose({
         @unsupported="handleWebglUnsupported"
       />
       <div
-        v-else
+        v-else-if="variant === 'book'"
         ref="bookRef"
         :class="['real-book-book', { 'is-flipping': Boolean(flipping) }]"
         :style="bookStyle"

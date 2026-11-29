@@ -1,0 +1,12 @@
+夹具：书库=C:\Users\zhanh\AppData\Local\Temp\codeg-acp\4288-bfcba8c8\spbf-mindmap-e2e-lib-rYhkFK
+      userData=C:\Users\zhanh\AppData\Local\Temp\codeg-acp\4288-bfcba8c8\spbf-mindmap-e2e-user-3mWzWr
+      截图=C:\codes\xsxz\.multi-agent\catalog-smoke-shots
+PASS  阅读器渲染
+PASS  公开 API 无导图
+PASS  直接显示章节列表
+PASS  没有导图入口
+PASS  目录宽度 320px
+PASS  Esc 关闭目录
+PASS  地图入口保留
+PASS  人物关系组件仍打包
+classic: 8 passed, 0 failed

@@ -31,6 +31,7 @@ import {
   type RealBookDesk,
   type RealBookEndpaper,
 } from './realBookWebGLModel'
+import { RealBookFramePump } from './realBookFramePump'
 import type { PageScreenQuad } from './realBookTextLayer'
 import { BookModel } from './realBookBookModel'
 import { makeCover, type CoverSet } from './realBookCover'
@@ -143,14 +144,16 @@ export class RealBookWebGLScene {
   private zoom = DEFAULT_ZOOM
   private title: string
   private author: string
-  private frame = 0
-  private lastFrame = 0
+  /** 出帧泵：静止就停，状态变了才唤醒；切出阅读页立刻停帧。 */
+  private readonly pump: RealBookFramePump
   private disposed = false
   private resizeObserver: ResizeObserver | null = null
   private hover: { side: 1 | -1; target: number; amount: number; v: number } | null = null
   private readonly solidPapers = new Map<string, THREE.Texture>()
 
   onSettle?: (turned: number, open: boolean) => void
+  /** 场景被唤醒（需要重画一帧）时通知宿主，DOM 文本层据此跟上。 */
+  onWake?: () => void
 
   constructor(host: HTMLElement, options: RealBookSceneOptions) {
     this.host = host
@@ -211,16 +214,74 @@ export class RealBookWebGLScene {
     this.lightDir.copy(spot.position).normalize()
 
     this.rasterizer = new RealBookTextureRasterizer({
-      onReady: () => this.book?.refreshTextures(),
+      // 贴图到货：书体已经静止了也要重画一次，否则页面上留着占位纯色纸。
+      onReady: () => {
+        this.book?.refreshTextures()
+        this.wake()
+      },
       maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(),
     })
 
+    // 泵要先建好：resize()/createBook() 里都会 wake()。
+    this.pump = new RealBookFramePump({
+      onFrame: (dt) => this.renderFrame(dt),
+      shouldContinue: () => this.needsFrame(),
+    })
     this.createBook()
     this.resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.resize())
     this.resizeObserver?.observe(host)
     this.resize()
-    this.lastFrame = performance.now()
-    this.loop(this.lastFrame)
+    // 首帧：书刚建好、贴图还在光栅化，先排一帧把封面画出来。
+    this.pump.wake()
+  }
+
+  /* ------------------------------ activity ------------------------------ */
+
+  /** 当前是否在出帧（切出阅读页后为 false）。 */
+  get active(): boolean {
+    return this.pump.active
+  }
+
+  /** 场景是否还有东西在动（书体弹簧、飞页、悬停预掀的缓动）。 */
+  get animating(): boolean {
+    return this.pump.running || this.needsFrame()
+  }
+
+  /**
+   * 状态变了：画一帧。
+   *
+   * 所有改几何/贴图/视角的入口都要经过它——否则静止出帧停掉之后，
+   * 下一次改动会等到别的事件才被画出来。
+   */
+  wake(): void {
+    if (this.disposed) return
+    this.onWake?.()
+    this.pump.wake()
+  }
+
+  /**
+   * 切出/切回阅读页。
+   *
+   * false：立刻取消已排的帧，之后不再排新帧（Reader 用 v-show 常驻，
+   * 不这么做的话切到书库/设置页后 WebGL 还在每帧画）。
+   * true：按当前尺寸重排一次再恢复出帧，隐藏期间的尺寸变化（v-show 归零）不会留在画面上。
+   */
+  setActive(active: boolean): void {
+    if (this.disposed || active === this.pump.active) return
+    if (active) {
+      this.pump.setActive(true)
+      this.resize()
+      this.onWake?.()
+      return
+    }
+    this.pump.setActive(false)
+  }
+
+  /** 这一帧画完还需要继续吗：书体和悬停缓动都停了就彻底停帧。 */
+  private needsFrame(): boolean {
+    if (!this.book) return false
+    if (!this.book.isStatic) return true
+    return this.hover ? Math.abs(this.hover.target - this.hover.amount) > 1e-3 : false
   }
 
   /* ------------------------------- book -------------------------------- */
@@ -326,11 +387,13 @@ export class RealBookWebGLScene {
       const keep = this.book?.busy && !this.book.hasHeldLeaf ? this.book.targetTurned : turned
       this.rebuildBook(keep)
       if (keep !== turned) this.onSettle?.(keep, this.openState)
+      this.wake()
       return
     }
     this.turned = turned
     if (this.book && this.book.settledTurned !== turned && !this.book.busy) this.book.jumpTo(turned)
     this.book?.refreshTextures()
+    this.wake()
   }
 
   setPages(_pages: RealBookScenePages, style = this.style): void {
@@ -338,6 +401,7 @@ export class RealBookWebGLScene {
     this.style = style
     if (paperChanged) this.book?.setPaperColor(style.paper)
     this.book?.refreshTextures()
+    this.wake()
   }
 
   setSinglePage(singlePage: boolean, pageWidth: number, pageHeight: number): void {
@@ -348,6 +412,7 @@ export class RealBookWebGLScene {
     this.scene.background = new THREE.Color(singlePage ? '#f7f3e8' : '#0b0705')
     this.desk.mesh.visible = !singlePage
     this.rebuildBook(this.turned)
+    this.wake()
   }
 
   setAppearance(desk: RealBookDesk, endpaper: RealBookEndpaper): void {
@@ -355,6 +420,7 @@ export class RealBookWebGLScene {
     this.desk.setSurface(desk)
     this.endpaperId = endpaper
     this.book?.setEndpaper(endpaper)
+    this.wake()
   }
 
   /** 页数变化统一走 setPageSource；这里只保留兼容签名。 */
@@ -366,6 +432,7 @@ export class RealBookWebGLScene {
     this.tilt = degreesToTilt(tiltDeg)
     this.zoom = clamp(zoom, 0.12, 7)
     this.updateCamera()
+    this.wake()
   }
 
   setOpen(open: boolean, animate = true): void {
@@ -373,6 +440,7 @@ export class RealBookWebGLScene {
     if (!this.book) return
     if (animate) this.book.setOpen(open)
     else this.book.seekOpening(open ? 1 : 0)
+    this.wake()
   }
 
   get isOpen(): boolean {
@@ -404,13 +472,16 @@ export class RealBookWebGLScene {
       return true
     }
     if (!this.canTurn(dir) && !this.book.busy) return false
-    return this.book.turn(dir, count, quick ? 'quick' : 'natural') > 0
+    const started = this.book.turn(dir, count, quick ? 'quick' : 'natural') > 0
+    this.wake()
+    return started
   }
 
   jumpTo(turned: number): void {
     const target = clamp(Math.round(turned), 0, this.leafCount())
     if (this.book) this.book.jumpTo(target)
     this.turned = target
+    this.wake()
   }
 
   /* ------------------------------ pointer ------------------------------- */
@@ -469,20 +540,25 @@ export class RealBookWebGLScene {
   beginDragAt(clientX: number, clientY: number): boolean {
     const zone = this.zoneAt(clientX, clientY)
     if (!zone || zone.zone !== 'page' || !this.inGrabZone(zone)) return false
-    return this.book?.beginDrag(zone.side, zone.u, zone.v) ?? false
+    const started = this.book?.beginDrag(zone.side, zone.u, zone.v) ?? false
+    if (started) this.wake()
+    return started
   }
 
   moveDragAt(clientX: number, clientY: number): void {
     const p = this.bookPoint(clientX, clientY)
     this.book?.moveDrag(p.x, p.y)
+    this.wake()
   }
 
   endDrag(velocity: number, moved: boolean, quick: boolean): void {
     this.book?.endDrag(velocity, moved, quick ? 'quick' : 'natural')
+    this.wake()
   }
 
   cancelDrag(): void {
     this.book?.cancelDrag()
+    this.wake()
   }
 
   noteInteraction(): void {}
@@ -490,13 +566,17 @@ export class RealBookWebGLScene {
   setHoverPeel(side: 'left' | 'right' | null, amount: number, corner: 1 | -1, v = 0.5): void {
     void corner
     if (!side) {
+      const wasPeeling = this.hover !== null
       this.hover = null
       this.book?.setPeel(0, 1, 0.5)
+      // 没有悬停缓动要跑就不要再唤醒：指针移开正文时不该拖出一帧。
+      if (wasPeeling) this.wake()
       return
     }
     const signed: 1 | -1 = side === 'right' ? 1 : -1
     const targetV = clamp(v, 0, 1)
     this.hover = { side: signed, target: clamp(amount, 0, 1), amount: this.hover?.amount ?? 0, v: targetV }
+    this.wake()
   }
 
   /* ------------------------------- geometry ----------------------------- */
@@ -604,6 +684,9 @@ export class RealBookWebGLScene {
   }
 
   resize(): void {
+    // 停帧期间（切出阅读页）不做测量：v-show 归零时量出来的是假的，
+    // 切回来 setActive(true) 会重排一次。
+    if (this.disposed || !this.pump.active) return
     // 与旧场景同一条测量：舞台在 flex 列里，clientHeight 给出可用高度；
     // 首帧拿不到时退回 960×720，避免 canvas 的默认 2:1 内在比例把布局撑歪。
     const width = Math.max(1, this.host.clientWidth || 960)
@@ -612,19 +695,20 @@ export class RealBookWebGLScene {
     this.renderer.domElement.style.width = '100%'
     this.renderer.domElement.style.height = '100%'
     this.updateCamera()
+    this.wake()
   }
 
-  private loop = (now: number): void => {
+  /** 一帧：推进书体与悬停缓动，再画一次。由泵按需调用，不再永久 rAF。 */
+  private renderFrame(dt: number): void {
     if (this.disposed) return
-    this.frame = requestAnimationFrame(this.loop)
-    const dt = this.lastFrame ? Math.min(0.05, Math.max(0, (now - this.lastFrame) / 1000)) : 1 / 60
-    this.lastFrame = now
     if (this.book) {
       this.book.update(dt)
       this.book.setLightDir(this.viewLightDir.copy(this.lightDir).transformDirection(this.camera.matrixWorldInverse))
     }
     if (this.hover) {
       this.hover.amount += (this.hover.target - this.hover.amount) * (1 - Math.exp(-dt * 12))
+      // 贴近目标就落定：否则缓动的尾巴永远差一点，泵就永远停不下来。
+      if (Math.abs(this.hover.target - this.hover.amount) < 1e-3) this.hover.amount = this.hover.target
       if (this.book && !this.book.busy) this.book.setPeel(this.hover.amount, this.hover.side, this.hover.v)
     }
     this.updateCamera()
@@ -665,7 +749,7 @@ export class RealBookWebGLScene {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    cancelAnimationFrame(this.frame)
+    this.pump.dispose()
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
     this.disposeBook()

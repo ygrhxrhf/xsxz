@@ -62,6 +62,13 @@ const props = withDefaults(defineProps<{
   progress?: number
   bookTitle?: string
   bookAuthor?: string
+  /**
+   * 这一层此刻是否可见（Reader 用 v-show 常驻，切到别的页签时仍挂载）。
+   *
+   * false 时停掉命中层帧循环与 WebGL 出帧（书体静止就不再有 rAF）；
+   * true 时恢复并立刻补一帧，阅读状态（叶序号、开合、缩放）全部保留。
+   */
+  active?: boolean
   /** 书 id：章内图片走 spbf-image:// 协议按它取图。 */
   bookId?: string
   /** 高亮色带颜色（十六进制） */
@@ -99,6 +106,7 @@ const props = withDefaults(defineProps<{
   bookId: '',
   highlightColor: '#ffe45c',
   highlightOpacity: 35,
+  active: true,
 })
 
 const emit = defineEmits<{
@@ -1083,14 +1091,67 @@ function updateHitRect(): void {
   hitRef.value.style.height = `${Math.max(1, rect.height)}px`
 }
 
+/** 书体静止后再多跑几帧：等场景最后一帧的投影落定，命中层不会差一帧。 */
+const HIT_GRACE_FRAMES = 3
+let hitGrace = 0
+
+/** 命中层/文本层一帧：书体在飞时投影像素每帧都变，必须跟着重算。 */
 function hitLoop(): void {
-  if (!mounted) return
+  if (!mounted || !activeNow()) {
+    hitRaf = 0
+    return
+  }
   const busy = scene?.busy ?? false
   if (busy !== sceneBusy.value) sceneBusy.value = busy
   updateHitRect()
   updateTextLayer()
   updateFlipText()
+  // 书体、飞页、缓动都停了就收工：以前这里无条件每帧重算三块 DOM，
+  // 切到书库/设置页也照跑，这是卡顿的第二个来源。
+  if (busy || (scene?.animating ?? false)) hitGrace = HIT_GRACE_FRAMES
+  else if (hitGrace > 0) hitGrace -= 1
+  hitRaf = hitGrace > 0 ? requestAnimationFrame(hitLoop) : 0
+}
+
+/** 拉起命中层帧循环：已经排着帧时幂等；不可见时只记待补。 */
+function wakeHitLoop(): void {
+  hitGrace = HIT_GRACE_FRAMES
+  // 场景还没建好（onMounted 里异步 import 之前）不排帧：挂了也只会空跑。
+  if (!scene || !mounted || !activeNow() || hitRaf) return
+  if (typeof requestAnimationFrame !== 'function') return
   hitRaf = requestAnimationFrame(hitLoop)
+}
+
+/** 停掉命中层帧循环（切出页面）。 */
+function stopHitLoop(): void {
+  hitGrace = 0
+  if (!hitRaf) return
+  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(hitRaf)
+  hitRaf = 0
+}
+
+/** 当前是否可见：显式 active 与挂载状态同时成立。 */
+function activeNow(): boolean {
+  return mounted && props.active
+}
+
+/**
+ * 可见性变化：切出时停掉命中层帧循环与 WebGL 出帧，切回时重排并补一帧。
+ *
+ * 阅读状态（叶序号、开合、缩放、拖到一半的纸）全部留在场景里，不重建。
+ */
+function applyActive(active: boolean): void {
+  if (!active) {
+    stopHitLoop()
+    scene?.setActive(false)
+    return
+  }
+  scene?.setActive(true)
+  // v-show 归零期间尺寸是假的，回来先把三块 DOM 对齐到当前投影。
+  updateHitRect()
+  updateTextLayer()
+  updateFlipText()
+  wakeHitLoop()
 }
 
 function pageDragZone(event: PointerEvent): 1 | -1 | null {
@@ -1445,6 +1506,14 @@ onMounted(async () => {
       emit('update:open', open)
       updateHitRect()
       drainTurns()
+      // 落定后书体可能已经静止：命中层再跟几帧就停，不再永久 rAF。
+      wakeHitLoop()
+    }
+    // 场景自己排帧时把命中层一起拉起：DOM 文本层要跟着投影走。
+    scene.onWake = () => {
+      updateHitRect()
+      updateTextLayer()
+      wakeHitLoop()
     }
     // 观感复核与自动化脚本要看到「纸现在转到哪、卷成什么样」：只挂一个只读探针，
     // 不参与渲染，也不写任何页面状态。没有它脚本就只能靠截图猜帧。
@@ -1457,9 +1526,16 @@ onMounted(async () => {
     resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       scene?.resize()
       updateHitRect()
+      updateTextLayer()
+      wakeHitLoop()
     })
     if (hostRef.value) resizeObserver?.observe(hostRef.value)
-    hitLoop()
+    // 首帧：先把投影算出来，命中层/文本层才有位置。
+    scene.setActive(activeNow())
+    updateHitRect()
+    updateTextLayer()
+    updateFlipText()
+    wakeHitLoop()
   } catch (error) {
     unsupported.value = true
     emit('unsupported')
@@ -1485,20 +1561,39 @@ onMounted(async () => {
   ;(window as unknown as { __rbKeydown?: typeof onKeyDown }).__rbKeydown = onKeyDown
 })
 
-watch(pages, syncScene, { deep: true })
-watch(textureStyle, syncScene, { deep: true })
-watch(() => [props.tilt, props.zoom], () => scene?.setView(props.tilt, props.zoom))
-watch(() => [props.singlePage, props.pageWidth, props.pageHeight], () => scene?.setSinglePage(props.singlePage, props.pageWidth, props.pageHeight))
-watch(() => [props.open], () => scene?.setOpen(props.open, false))
-watch(() => [props.desk, props.endpaper], () => scene?.setAppearance(props.desk, props.endpaper))
+watch(pages, () => { syncScene(); wakeHitLoop() }, { deep: true })
+watch(textureStyle, () => { syncScene(); wakeHitLoop() }, { deep: true })
+watch(() => [props.tilt, props.zoom], () => {
+  scene?.setView(props.tilt, props.zoom)
+  wakeHitLoop()
+})
+watch(() => [props.singlePage, props.pageWidth, props.pageHeight], () => {
+  scene?.setSinglePage(props.singlePage, props.pageWidth, props.pageHeight)
+  updateHitRect()
+  updateTextLayer()
+  wakeHitLoop()
+})
+watch(() => [props.open], () => {
+  scene?.setOpen(props.open, false)
+  wakeHitLoop()
+})
+watch(() => [props.desk, props.endpaper], () => {
+  scene?.setAppearance(props.desk, props.endpaper)
+  wakeHitLoop()
+})
 watch(
   () => [props.pageAt, props.pageCount, props.turned, props.singlePage],
   () => {
     scene?.setPageSource(props.pageAt ?? null, Math.max(1, props.pageCount), props.singlePage, props.turned ?? 0)
     updateHitRect()
+    updateTextLayer()
+    wakeHitLoop()
   },
 )
-watch(() => [props.totalChars, props.progress], () => scene?.setProgress(props.progress, props.totalChars, props.pageCount))
+watch(() => [props.totalChars, props.progress], () => {
+  scene?.setProgress(props.progress, props.totalChars, props.pageCount)
+  wakeHitLoop()
+})
 watch(
   () => props.flips,
   () => {
@@ -1508,6 +1603,8 @@ watch(
     // 窗口被切到后台时 Chromium 会停 rAF：只靠帧循环的话，纸已经掀起来、
     // 正文层却还是空的，回到前台前一直是一张白纸。
     updateFlipText()
+    updateHitRect()
+    wakeHitLoop()
   },
   { deep: true },
 )
@@ -1515,9 +1612,19 @@ watch(() => props.open, (open) => {
   if (!open) scene?.setHoverPeel(null, 0, 1)
 })
 
+/**
+ * 可见性信号：Reader 用 v-show 常驻，切到别的页签时本层仍然挂载。
+ *
+ * 切出：停命中层帧循环 + 场景出帧（书体静止就不再有 rAF）；
+ * 切回：恢复出帧并补一帧，阅读状态全部留在场景里。
+ */
+watch(() => props.active, (active) => {
+  applyActive(active)
+}, { immediate: true })
+
 onBeforeUnmount(() => {
   mounted = false
-  cancelAnimationFrame(hitRaf)
+  stopHitLoop()
   resizeObserver?.disconnect()
   resizeObserver = null
   scene?.dispose()

@@ -81,7 +81,7 @@ async function mountReader() {
 }
 
 async function openMindmapTab() {
-  document.querySelector<HTMLElement>('.bottom-button[aria-label="目录"]')?.click()
+  document.querySelector<HTMLElement>('[aria-label="目录"]')?.click()
   await nextTick(); await flush()
   const tab = document.querySelector<HTMLElement>('[data-drawer-tab="mindmap"]')
   expect(tab).not.toBeNull()
@@ -203,6 +203,31 @@ describe('Reader 章节抽屉的导图入口', () => {
     expect(document.querySelector('.reader-content [data-p="1999"]')).not.toBeNull()
     delete (Range.prototype as unknown as { getBoundingClientRect?: unknown }).getBoundingClientRect
     app.unmount()
+  })
+
+  it('AI 剧情节点在真实书籍模式通过来源锚点回正文，不触发阅读器全局快捷键', async () => {
+    installReaderApi('realbook', REAL_BOOK_BODY)
+    Object.assign(window.api.ai, {
+      getMindmap: async () => ({ ok: true, result: {
+        title: '第一章', generatedAt: 1, model: 'test', tree: {
+          text: '第一章', children: [
+            { text: '人物到达山门', paragraphIndex: 30, paragraphOffset: 0, children: [] },
+          ],
+        },
+      } }),
+    })
+    const app = await mountReader()
+    try {
+      await openMindmapTab()
+      const eventNode = mindmapNode('ai-root-0')
+      expect(eventNode).not.toBeUndefined()
+      eventNode!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true, cancelable: true }))
+      await nextTick(); await flush(); await nextTick()
+      expect(document.querySelector('.real-book-stage [data-p="30"]')).not.toBeNull()
+      expect(document.querySelector('.bottom-panel-more')).toBeNull()
+    } finally {
+      app.unmount()
+    }
   })
 
   it('真实书籍模式：点击句组节点落在对应的真实页', async () => {

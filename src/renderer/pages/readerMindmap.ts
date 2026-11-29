@@ -32,10 +32,23 @@ export interface MindmapBuildOptions {
   expandedThroughLevel?: number
   /** 长标签最大显示字符数；不改变原文坐标，只影响节点文案。 */
   maxLabelLength?: number
+  /**
+   * 首次渲染的节点预算：超过预算就自动把默认展开层级降一级。
+   * 160+ 个节点全展开时整棵树又高又窄，缩放到全览只能看到一根细条；
+   * 先按段落展开（30 段左右），用户再按需展开感兴趣的段，观感好得多。
+   * 传 0 或负数表示不限。
+   */
+  nodeBudget?: number
 }
 
 const DEFAULT_EXPANDED_LEVEL = 2
 const DEFAULT_MAX_LABEL_LENGTH = 48
+/**
+ * 默认首次渲染的节点预算：超过就把展开层级降到段落层。
+ * 90 是实测的平衡点：40 段、每段 1~2 句（≈81 节点）仍全展开；
+ * 40 段、每段 3 句（161 节点）则先只展开到段落，避免总览缩成一根细条。
+ */
+const DEFAULT_NODE_BUDGET = 90
 const SENTENCE_END = /[。！？!?；;]+/u
 
 function labelOf(text: string, maxLength: number): string {
@@ -70,6 +83,22 @@ function applyDefaultExpansion(node: MindmapNode, expandedThroughLevel: number):
   for (const child of node.children) applyDefaultExpansion(child, expandedThroughLevel)
 }
 
+/** 展开到某层后实际可见的节点数（含根），用来决定要不要再降一层。 */
+function visibleNodeCount(node: MindmapNode, expandedThroughLevel: number): number {
+  let total = 1
+  if (node.level >= expandedThroughLevel) return total
+  for (const child of node.children) total += visibleNodeCount(child, expandedThroughLevel)
+  return total
+}
+
+/** 把展开层级按节点预算逐级下调，直到节点数落进预算（最低到段落层 1）。 */
+function resolveExpandedLevel(root: MindmapNode, preferred: number, budget: number): number {
+  if (!(budget > 0)) return preferred
+  let level = preferred
+  while (level > 1 && visibleNodeCount(root, level) > budget) level -= 1
+  return level
+}
+
 /** 根据章节标题与原始段落下标构建导图树。 */
 export function buildMindmapTree(
   chapterTitle: string,
@@ -83,6 +112,7 @@ export function buildMindmapTree(
   const maxLabelLength = Number.isFinite(options.maxLabelLength) && (options.maxLabelLength as number) > 0
     ? Math.floor(options.maxLabelLength as number)
     : DEFAULT_MAX_LABEL_LENGTH
+  const budget = Number.isFinite(options.nodeBudget) ? Math.floor(options.nodeBudget as number) : DEFAULT_NODE_BUDGET
 
   const paragraphNodes: MindmapNode[] = paragraphs.map((text, inputIndex) => {
     const paragraphIndex = paragraphIndexes[inputIndex] ?? inputIndex
@@ -113,7 +143,7 @@ export function buildMindmapTree(
     children: paragraphNodes,
     collapsed: false,
   }
-  applyDefaultExpansion(root, expandedThroughLevel)
+  applyDefaultExpansion(root, resolveExpandedLevel(root, expandedThroughLevel, budget))
   return root
 }
 
@@ -161,17 +191,22 @@ export function convertAiMindmapTree(
   const maxLabelLength = Number.isFinite(options.maxLabelLength) && (options.maxLabelLength as number) > 0
     ? Math.floor(options.maxLabelLength as number)
     : DEFAULT_MAX_LABEL_LENGTH
+  const budget = Number.isFinite(options.nodeBudget) ? Math.floor(options.nodeBudget as number) : DEFAULT_NODE_BUDGET
 
   const walk = (node: AiMindmapNode, id: string, level: number): MindmapNode => ({
     id,
     label: labelOf(node.text, maxLabelLength),
     level,
+    ...(level > 0 && Number.isSafeInteger(node.paragraphIndex) && node.paragraphIndex! >= 0
+      && Number.isSafeInteger(node.paragraphOffset) && node.paragraphOffset! >= 0
+      ? { paragraphIndex: node.paragraphIndex, paragraphOffset: node.paragraphOffset }
+      : {}),
     children: node.children.map((child, index) => walk(child, `${id}-${index}`, level + 1)),
     collapsed: false,
   })
 
   const root = walk(aiRoot, 'ai-root', 0)
-  applyDefaultExpansion(root, expandedThroughLevel)
+  applyDefaultExpansion(root, resolveExpandedLevel(root, expandedThroughLevel, budget))
   return root
 }
 

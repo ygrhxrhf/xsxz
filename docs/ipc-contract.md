@@ -569,7 +569,7 @@
 
 `ai.extractPlaces` 只扫描已读边界内的正文：模型只允许引用候选段落 id 并给出逐字引文，段号与段内偏移由主进程按引文在段内的真实位置计算，模型不返回坐标；引文不在原文、地点名不在引文、候选 id 不认识的条目直接丢弃。结果按书落盘到书目录 `ai/places.json`，供书中地图页列出地名、后续地理编码与跳回原文复用，不重复花模型配额；达到输入预算提醒阈值时先返回 `confirmationRequired`。
 
-`ai.getMindmap` 只读取本章已生成并保存的思维导图；`ai.generateMindmap` 按本章正文生成并落盘，默认命中缓存（`cached: true`），`force: true` 才绕过缓存重新请求模型。
+`ai.getMindmap` 只读取本章已生成并保存的思维导图；`ai.generateMindmap` 按本章正文生成并落盘，默认命中缓存（`cached: true`），`force: true` 才绕过缓存重新请求模型。新生成结果按本章事件推进梳理人物行动、动机、冲突与有依据的线索。模型收到与阅读器同源的编号段落；节点来源须在指定段落内逐字且唯一匹配，主进程才写入可选的 `paragraphIndex` / `paragraphOffset`，不采用模型直接返回的坐标。无效来源不影响节点显示，但不能跳转原文；摘录匹配只核对位置，不保证剧情解读正确。旧缓存没有来源字段仍可显示，由用户手动重新生成补来源；生成范围为本章全文，可能包含本章未读情节。
 
 **书中原图自动识别**：`map.recognize` 把书目录里的原图（`map/original.<ext>`，只接受 jpeg/png/gif/webp，上限 6 MB）与书名发给设置里的聊天模型，读图名、年代、区域与图中清晰可读的地名，再由 `resources/atlas-cities.json`（Natural Earth 1:10m 城座标库，7342 条）按「国家 + 规范化名称」唯一匹配落坐标；模型给出的经纬度一律不采信，匹配不到的条目只是 `map.recognition.unresolved` 里的提示。结果按书缓存在 `ai/atlas-recognition.json`，缓存键包含原图 SHA-256 与识别版本：成功的识别 30 天、不确定结果 1 天、确定的「不是地图」长期有效；失败与输出截断的结果不缓存，`refresh: true` 绕过缓存重新识别。缓存命中不调用模型，也不产生用量记录。`map.getRecognition` 只读上次结论（不调用模型），供打开地图页与左下角胶囊恢复状态；没有保存过结论时返回 `recognition: null`。
 
