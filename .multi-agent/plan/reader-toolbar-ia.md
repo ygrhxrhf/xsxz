@@ -26,8 +26,8 @@
       - Reader.mapEntry.ui.test.ts（地图入口改走「更多」）
       - Reader.realBook.ui.test.ts（更多面板文案「字体 / 排版」→「排版」）
       - 验：`npx vitest run src/renderer/pages/Reader.accessibility.contract.test.ts src/renderer/pages/Reader.bookView.ui.test.ts src/renderer/pages/Reader.mapEntry.ui.test.ts src/renderer/pages/Reader.realBook.ui.test.ts`
-- [ ] 5. 提交：`refactor(reader): 经典/书页工具栏统一信息架构`
-      - 验：`git log --oneline -1`
+- [x] 5. 提交：`refactor(reader): 经典/书页工具栏统一信息架构`
+      - 验：`git log --oneline -1` → `e01a412`
 - [x] 6. 全量验证：typecheck + 全量单测 + build
       - 验：`npm run typecheck && npm run test && npm run build`（或 setup 命令 test）
 - [ ] 7. 交付物：PR（含手测步骤），PR 挂 auto-merge 前先过 Greptile 无未解决 finding 的门槛
