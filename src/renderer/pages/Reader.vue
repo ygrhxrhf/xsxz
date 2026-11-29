@@ -309,11 +309,14 @@ const classicMarkStyle = ref<ClassicMarkStyle>((() => {
   } catch {}
   return 'wavy'
 })())
+/** 面板与划词条共用一个真源：改了就落盘，重启不丢。 */
+function setClassicMarkStyle(style: ClassicMarkStyle) {
+  classicMarkStyle.value = style
+  try { localStorage.setItem('xsxz.classic.markStyle', style) } catch {}
+}
 function cycleClassicMarkStyle() {
   const order: ClassicMarkStyle[] = ['wavy', 'line', 'bg']
-  const next = order[(order.indexOf(classicMarkStyle.value) + 1) % order.length]
-  classicMarkStyle.value = next
-  try { localStorage.setItem('xsxz.classic.markStyle', next) } catch {}
+  setClassicMarkStyle(order[(order.indexOf(classicMarkStyle.value) + 1) % order.length])
 }
 /** 真实书籍的底栏由 Reader 自己画（参考图的图标条），舞台内悬浮条让位。 */
 const isRealBook = computed(() => bookView.value === 'realbook')
@@ -4992,8 +4995,8 @@ onUnmounted(() => {
                 </div>
                 <div class="control-label">单双栏</div>
                 <div class="option-grid" role="group" aria-label="单双栏">
-                  <button type="button" :class="{ active: !classicDoubleColumn }" :aria-pressed="!classicDoubleColumn" @click="classicDoubleColumn || toggleClassicColumns()">单栏</button>
-                  <button type="button" :class="{ active: classicDoubleColumn }" :aria-pressed="classicDoubleColumn" @click="classicDoubleColumn || toggleClassicColumns()">双栏</button>
+                  <button type="button" :class="{ active: !classicDoubleColumn }" :aria-pressed="!classicDoubleColumn" @click="classicDoubleColumn && toggleClassicColumns()">单栏</button>
+                  <button type="button" :class="{ active: classicDoubleColumn }" :aria-pressed="classicDoubleColumn" @click="!classicDoubleColumn && toggleClassicColumns()">双栏</button>
                 </div>
               </template>
               <div class="panel-section-title">文字</div>
@@ -5047,7 +5050,7 @@ onUnmounted(() => {
               <template v-if="bookView === 'classic'">
                 <div class="control-label">划线样式</div>
                 <div class="option-grid" role="group" aria-label="划线样式">
-                  <button v-for="item in [{ v: 'wavy', l: '波浪线' }, { v: 'line', l: '直线' }, { v: 'bg', l: '荧光' }]" :key="item.v" type="button" :class="{ active: classicMarkStyle === item.v }" :aria-pressed="classicMarkStyle === item.v" @click="classicMarkStyle = item.v as ClassicMarkStyle">{{ item.l }}</button>
+                  <button v-for="item in [{ v: 'wavy', l: '波浪线' }, { v: 'line', l: '直线' }, { v: 'bg', l: '荧光' }]" :key="item.v" type="button" :class="{ active: classicMarkStyle === item.v }" :aria-pressed="classicMarkStyle === item.v" @click="setClassicMarkStyle(item.v as ClassicMarkStyle)">{{ item.l }}</button>
                 </div>
               </template>
               <n-button size="small" class="panel-reset-button" @click="restoreDefaultReaderPrefs">恢复默认</n-button>

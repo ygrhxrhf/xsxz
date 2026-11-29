@@ -395,6 +395,19 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     expect(document.querySelector('.reader-content.is-classic-double')).not.toBeNull()
     expect(document.querySelector('.reader-bottombar.is-classic.is-classic-double')).not.toBeNull()
 
+    // 点回「单栏」要能退回单栏，不能变成又一个「开双栏」按钮
+    const singleBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="单双栏"] button')][0]
+    singleBtn?.click()
+    await nextTick()
+    expect(singleBtn?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('.reader-content.is-classic-double')).toBeNull()
+
+    // 划线样式从面板选也要落盘，重启不丢
+    const markStyleBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="划线样式"] button')][1]
+    markStyleBtn?.click()
+    await nextTick()
+    expect(localStorage.getItem('xsxz.classic.markStyle')).toBe('line')
+
     // 单章测试书无上下章：章末导航区不应误渲染上一章或下一章按钮
     expect(document.querySelector('.classic-chapter-footer')).toBeNull()
     expect(document.querySelector('.classic-chapter-prev')).toBeNull()
