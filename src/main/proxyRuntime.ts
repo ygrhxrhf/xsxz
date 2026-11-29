@@ -2,7 +2,6 @@ import { app, session } from 'electron'
 import type { ProxyKernelState, ProxySubscriptionState } from '../shared/types'
 import { parseSubscription, buildSingBoxConfig, type ParsedNode } from './subscription'
 import {
-  isPortListening,
   pickFreePort,
   startKernel,
   type KernelHandle,
@@ -65,11 +64,6 @@ function setState(next: ProxyKernelState): void {
 
 let emit: (() => void) | null = null
 
-/** 注册状态变化回调（IPC 推送给渲染层用）。 */
-export function onKernelStateChange(listener: (() => void) | null): void {
-  emit = listener
-}
-
 export function getKernelState(): ProxyKernelState {
   return state
 }
@@ -92,7 +86,7 @@ export async function stopSubscriptionProxy(): Promise<void> {
   if (state.status !== 'stopped') setState({ status: 'stopped' })
 }
 
-export interface StartFromSubscriptionOptions {
+interface StartFromSubscriptionOptions {
   /** 订阅正文（已经过网络拉取；本模块不负责下载）。 */
   body: string
   /** 选第几个节点；缺省沿用上次或 0。 */
@@ -101,7 +95,7 @@ export interface StartFromSubscriptionOptions {
   applyToSession?: boolean
 }
 
-export type StartFromSubscriptionResult =
+type StartFromSubscriptionResult =
   | { ok: true; port: number; node: { name: string; protocol: string } }
   | { ok: false; message: string }
 
@@ -163,15 +157,19 @@ export async function startFromSubscription(
       const ses = session.fromPartition('persist:novel')
       // 走 applyProxyToSession 而不是裸 setProxy：它带着「先等再断连」的保护，
       // 否则内核刚换过时留在死端口上的连接会把 network service 打崩。
-      const applied = await applyProxyToSession(ses as never, {
+      const kernelPrefs = {
         ...DEFAULT_PROXY_PREFS,
-        mode: 'manual',
-        protocol: 'http',
+        mode: 'manual' as const,
+        protocol: 'http' as const,
         host: '127.0.0.1',
         port,
         bypass: '',
-      })
+      }
+      const applied = await applyProxyToSession(ses as never, kernelPrefs)
       if (!applied.ok) throw new Error(applied.message ?? '切换代理失败')
+      // 主进程 net.fetch（AI / 向量 / TTS）走 defaultSession，和浏览共用同一个内核出口。
+      const defaultApplied = await applyProxyToSession(session.defaultSession as never, kernelPrefs)
+      if (!defaultApplied.ok) throw new Error(defaultApplied.message ?? '切换代理失败')
     } catch (e) {
       await stopSubscriptionProxy()
       const message = `内核已启动但会话没能切过去：${e instanceof Error ? e.message : String(e)}`

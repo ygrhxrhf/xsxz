@@ -7,7 +7,7 @@
  * 拖页与开合都由 BookModel 自己推进，落定后再把新叶序号回报给父层。
  * 保留 CSS 3D 舞台作为回退，因此本组件不接管任何 Reader 级状态。
  */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { PAGE_TEXTURE_HEIGHT, PAGE_TEXTURE_WIDTH, buildPageTexturePlan, wrapTextureText, type PageTextureLine, type PageTexturePlan, type RealBookTexturePage, type RealBookTextureStyle } from './realBookTexture'
 import { imageBlockLayout, type PageImageLayout, type PageTextRun } from './realBookBlocks'
 import type { RealBookSceneFlip, RealBookWebGLScene } from './realBookWebGLScene'
@@ -20,6 +20,7 @@ import {
   type CrossSelectionRange,
   type SelectionPoint,
 } from './realBookCrossSelection'
+import { DEFAULT_INK_SHOW_THROUGH } from './realBookPaperMaterial'
 import { BOOK_WIDTH, DEFAULT_ZOOM, type RealBookDesk, type RealBookEndpaper } from './realBookWebGLModel'
 import { curlReach } from './realBookLeafSim'
 import { clampPitch, DEFAULT_TILT_DEG, MAX_TILT_DEG, TILT_SENSITIVITY } from './realBookPitch'
@@ -45,6 +46,8 @@ const props = withDefaults(defineProps<{
   muted?: string
   desk?: RealBookDesk
   endpaper?: RealBookEndpaper
+  /** 透墨强度：纸的另一面墨迹以多大权重透进当前面（0 = 关）。 */
+  showThrough?: number
   /** 窄屏单页模式。 */
   singlePage?: boolean
   /** 逻辑页尺寸与版心，供窄屏重排。 */
@@ -88,6 +91,7 @@ const props = withDefaults(defineProps<{
   muted: 'rgba(36,28,21,0.52)',
   desk: 'walnut',
   endpaper: 'ivory',
+  showThrough: DEFAULT_INK_SHOW_THROUGH,
   singlePage: false,
   pageWidth: PAGE_TEXTURE_WIDTH,
   pageHeight: PAGE_TEXTURE_HEIGHT,
@@ -1080,6 +1084,7 @@ function syncScene(): void {
   scene.setOpen(props.open, false)
   scene.setProgress(props.progress, props.totalChars, props.pageCount)
   scene.setAppearance(props.desk, props.endpaper)
+  scene.setInkShowThrough(props.showThrough)
 }
 
 function updateHitRect(): void {
@@ -1130,10 +1135,19 @@ function stopHitLoop(): void {
   hitRaf = 0
 }
 
-/** 当前是否可见：显式 active 与挂载状态同时成立。 */
+/** 当前是否可见：显式 active、KeepAlive 状态与挂载状态同时成立。 */
+let keptActive = true
 function activeNow(): boolean {
-  return mounted && props.active
+  return mounted && props.active && keptActive
 }
+onActivated(() => {
+  keptActive = true
+  if (mounted) applyActive(activeNow())
+})
+onDeactivated(() => {
+  keptActive = false
+  applyActive(false)
+})
 
 /**
  * 可见性变化：切出时停掉命中层帧循环与 WebGL 出帧，切回时重排并补一帧。
@@ -1491,6 +1505,7 @@ onMounted(async () => {
       turned: props.turned ?? 0,
       desk: props.desk,
       endpaper: props.endpaper,
+      showThrough: props.showThrough,
       singlePage: props.singlePage,
       tiltDeg: props.tilt,
       zoom: props.zoom,
@@ -1581,6 +1596,10 @@ watch(() => [props.desk, props.endpaper], () => {
   scene?.setAppearance(props.desk, props.endpaper)
   wakeHitLoop()
 })
+watch(() => props.showThrough, () => {
+  scene?.setInkShowThrough(props.showThrough)
+  wakeHitLoop()
+})
 watch(
   () => [props.pageAt, props.pageCount, props.turned, props.singlePage],
   () => {
@@ -1619,7 +1638,7 @@ watch(() => props.open, (open) => {
  * 切回：恢复出帧并补一帧，阅读状态全部留在场景里。
  */
 watch(() => props.active, (active) => {
-  applyActive(active)
+  applyActive(active && keptActive)
 }, { immediate: true })
 
 onBeforeUnmount(() => {

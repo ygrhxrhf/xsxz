@@ -3,8 +3,9 @@
 ## 持久目标
 在不丢失本地已提交与未提交功能的前提下，将 GitHub origin/master 合入本地 master；不推送。
 
-- [ ] 备份现有 HEAD 和全部非忽略的本地改动。
-  - 验：`git show-ref`、`git log -1` → 备份分支存在，WIP 快照可恢复。
+- [x] 备份现有 HEAD 和全部非忽略的本地改动。
+  - 验：`git branch backup/pre-merge-20261130 HEAD`、`git add -A`、`git commit`、`git branch backup/local-wip-20261130 HEAD` → 均成功。原 HEAD `73695c0`，完整本地快照 `14b6748`。
+  - 已执行 `git fetch origin`，远端目标 `ae10180`。
 - [ ] 合并远端，逐项处理冲突保留双方已有功能。
   - 验：`git merge-base --is-ancestor origin/master HEAD`、`git diff --check` → 退出码 0。
 - [ ] 运行类型检查、测试、构建并记录真实结果。

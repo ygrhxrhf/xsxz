@@ -1,18 +1,33 @@
 /**
- * 单 provider 的 MCP 会话：懒连接、tools/list 缓存、tools/call、断开。
- * 探针实测：/links/<id>/mcp 裸连成功（免 OAuth），所以不实现 token 存储与授权流程。
+ * Crafty 的 MCP 会话：懒连接、tools/list 缓存、tools/call、断开。
+ * 传输是 MCP 的 Streamable HTTP 无状态子集（`POST /api/mcp` 一次一条 JSON-RPC，直接回 JSON），
+ * 鉴权是自证令牌的 `Authorization: Bearer`，与推送笔记共用同一枚。
  */
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import type { StreamableHTTPClientTransport as StreamableHTTPClientTransportType } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { lazyRequire } from '../lazyRequire'
+
+/**
+ * MCP SDK 首次 require 实测 3120ms，只在真的连 Crafty / ima 时才需要：
+ * 开机、看书、书库都用不到，所以推迟到第一次建立连接时再加载。
+ */
+const mcpSdk = () => ({
+  Client: lazyRequire<typeof import('@modelcontextprotocol/sdk/client/index.js')>('@modelcontextprotocol/sdk/client/index.js').Client,
+  StreamableHTTPClientTransport:
+    lazyRequire<typeof import('@modelcontextprotocol/sdk/client/streamableHttp.js')>('@modelcontextprotocol/sdk/client/streamableHttp.js').StreamableHTTPClientTransport,
+})
 import {
   McpClientError,
   type McpCallResult,
   type McpToolDescriptor,
 } from './types'
-import { CRAFT_READ_TOOL_NAME } from './types'
+import { CRAFTY_READ_TOOLS } from './types'
 
 export interface CraftSessionOptions {
+  /** `<站点>/api/mcp`；站点与令牌都来自「推送到 Crafty」那一份配置。 */
   serverUrl: string
+  /** Crafty 的写入令牌（该路由不校验档位，写令牌同样能读）。 */
+  token: string
 }
 
 export interface CraftSession {
@@ -28,11 +43,8 @@ function normalizeToolName(name: string): string {
   return name.replace(/[^a-zA-Z0-9_]/g, '_')
 }
 
-/** 探针实测的只读白名单：craft_read 是唯一 readOnlyHint=true 的工具。 */
-const READONLY_SERVER_NAMES = new Set([CRAFT_READ_TOOL_NAME])
-
 function toDescriptor(serverName: string, tool: { title?: string; description?: string; inputSchema?: unknown }): McpToolDescriptor {
-  const readOnly = READONLY_SERVER_NAMES.has(serverName)
+  const readOnly = CRAFTY_READ_TOOLS.has(serverName)
   return {
     serverName,
     toolName: `craft__${normalizeToolName(serverName)}`,
@@ -45,7 +57,7 @@ function toDescriptor(serverName: string, tool: { title?: string; description?: 
 
 export function createCraftSession(options: CraftSessionOptions): CraftSession {
   let client: Client | null = null
-  let transport: StreamableHTTPClientTransport | null = null
+  let transport: StreamableHTTPClientTransportType | null = null
   let toolCache: McpToolDescriptor[] | null = null
   let connecting: Promise<Client> | null = null
 
@@ -53,8 +65,16 @@ export function createCraftSession(options: CraftSessionOptions): CraftSession {
     if (client) return client
     if (!connecting) {
       connecting = (async (): Promise<Client> => {
-        const t = new StreamableHTTPClientTransport(new URL(options.serverUrl))
-        const c = new Client({ name: 'spbf-craft', version: '0.1.0' })
+        const sdk = mcpSdk()
+        const t = new sdk.StreamableHTTPClientTransport(new URL(options.serverUrl), {
+          requestInit: { headers: { authorization: `Bearer ${options.token}` } },
+          // 无状态子集没有服务端主动推送：SDK 建连后会再开一条 GET SSE 流，
+          // Crafty 的 GET 是给人看的说明页（200 JSON），照收会被当成坏掉的 SSE。
+          // 规范允许服务端不提供该流（405），这里在客户端直接回掉，省一次请求。
+          fetch: (input, init) =>
+            init?.method === 'GET' ? Promise.resolve(new Response(null, { status: 405 })) : fetch(input, init),
+        })
+        const c = new sdk.Client({ name: 'spbf-craft', version: '0.1.0' })
         try {
           await c.connect(t)
           transport = t
@@ -64,7 +84,7 @@ export function createCraftSession(options: CraftSessionOptions): CraftSession {
           await c.close().catch(() => {})
           throw new McpClientError(
             'network',
-            `无法连接 Craft 笔记库：${error instanceof Error ? error.message.split('\n')[0]?.slice(0, 120) : String(error).slice(0, 120)}`,
+            `无法连接 Crafty：${error instanceof Error ? error.message.split('\n')[0]?.slice(0, 120) : String(error).slice(0, 120)}`,
           )
         }
       })()
@@ -91,7 +111,7 @@ export function createCraftSession(options: CraftSessionOptions): CraftSession {
         if (error instanceof McpClientError) throw error
         throw new McpClientError(
           'network',
-          `拉取 Craft 工具列表失败：${error instanceof Error ? error.message.split('\n')[0]?.slice(0, 120) : String(error).slice(0, 120)}`,
+          `拉取 Crafty 工具列表失败：${error instanceof Error ? error.message.split('\n')[0]?.slice(0, 120) : String(error).slice(0, 120)}`,
         )
       }
     },
@@ -118,7 +138,7 @@ export function createCraftSession(options: CraftSessionOptions): CraftSession {
         if (error instanceof McpClientError) throw error
         throw new McpClientError(
           'network',
-          `调用 Craft 工具失败：${error instanceof Error ? error.message.split('\n')[0]?.slice(0, 120) : String(error).slice(0, 120)}`,
+          `调用 Crafty 工具失败：${error instanceof Error ? error.message.split('\n')[0]?.slice(0, 120) : String(error).slice(0, 120)}`,
         )
       }
     },

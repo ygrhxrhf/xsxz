@@ -19,11 +19,11 @@
  * - `job_status` / `job_wait` / `job_cancel` 是桥接层工具，没有对应 IPC 频道，故不在此表。
  */
 
-export type CapabilityTier = 'read' | 'write' | 'destructive'
-export type ConfirmationMode = 'none' | 'dry-run' | 'token'
-export type CapabilityDependency = 'browse' | 'view' | 'key' | 'disk'
+type CapabilityTier = 'read' | 'write' | 'destructive'
+type ConfirmationMode = 'none' | 'dry-run' | 'token'
+type CapabilityDependency = 'browse' | 'view' | 'key' | 'disk'
 
-export interface JsonSchemaProperty {
+interface JsonSchemaProperty {
   type: 'string' | 'number' | 'boolean' | 'object' | 'array'
   description: string
   enum?: readonly string[]
@@ -32,7 +32,7 @@ export interface JsonSchemaProperty {
   additionalProperties?: boolean
 }
 
-export interface JsonSchema {
+interface JsonSchema {
   type: 'object'
   description?: string
   properties: Record<string, JsonSchemaProperty>
@@ -40,7 +40,7 @@ export interface JsonSchema {
   additionalProperties?: boolean
 }
 
-export interface AgentCapability {
+interface AgentCapability {
   channel: string
   /** MCP 工具名；不暴露的频道为 null。 */
   tool: string | null
@@ -1199,6 +1199,120 @@ const SPECS: readonly CapabilitySpec[] = [
     coreToolset: false,
   },
 
+  // ── Crafty 联动（推读书笔记） ────────────────────────────────────────────
+  {
+    channel: 'craft.status',
+    title: '读取 Crafty 连接状态',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['key'],
+    params: obj(),
+    result: '{ ok: true, state: CraftState }（只有布尔位，永不返回令牌）',
+    description: '读取 Crafty 联动的地址与令牌是否已配置。只返回 configured/endpoint/tokenConfigured，令牌本身不出主进程。',
+    coreToolset: false,
+  },
+  {
+    channel: 'craft.configure',
+    title: '设置 Crafty 地址与令牌',
+    tier: 'destructive',
+    confirm: 'token',
+    deps: ['key'],
+    params: obj({ endpoint: strOpt('Crafty 站点根地址，http(s) 开头'), token: strOpt('写入令牌；传空串清除') }),
+    result: '{ ok: true, state: CraftState } 或 { ok: false, message }',
+    description: '保存推送目标与写入令牌（safeStorage 加密）。改地址等于改变读书笔记的出境去向，故按破坏性分级要令牌确认。',
+    coreToolset: false,
+  },
+  {
+    channel: 'craft.push',
+    title: '推送读书笔记到 Crafty',
+    tier: 'write',
+    confirm: 'none',
+    deps: ['key', 'disk'],
+    params: obj({ bookId: str('书籍编号') }),
+    result: '{ ok: true, result: CraftPushResult } 或 { ok: false, message }',
+    description: '把一本书的全书概览、人物与伏笔、章节笔记、划线批注推成 Crafty 里的一篇文档；不含书库正文。第二次推同一本更新上次那篇（记在书的 ai/craft-link.json）。',
+    coreToolset: false,
+  },
+  {
+    channel: 'craft.listDocs',
+    title: '列出 Crafty 文档',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['key'],
+    params: obj({}),
+    result: '{ ok: true, docs: CraftDocSummary[] } 或 { ok: false, message }',
+    description: '列出 Crafty 里最近改过的文档（id / 标题 / 更新时间），给「拉到书库」挑一篇。走只读 MCP 的 documents_list，不额外开 HTTP 出口。',
+    coreToolset: false,
+  },
+  {
+    channel: 'craft.pullDoc',
+    title: '把 Crafty 文档拉成书',
+    tier: 'write',
+    confirm: 'none',
+    deps: ['key', 'disk'],
+    params: obj({ docId: str('Crafty 文档 id') }),
+    result: '{ ok: true, result: CraftPullResult } 或 { ok: false, message }',
+    description: '把 Crafty 的一篇文档按 Markdown 标题切成章节，在书库里建成一本书；同一篇反复拉取更新同一本（书 id 由站点 + 文档 id 派生），稿子改了就替换章节。',
+    coreToolset: false,
+  },
+
+  // ── 外部服务客户端（Craft MCP / ima）────────────────────────────────────
+  {
+    channel: 'mcp.testConnection',
+    title: '测试 Craft MCP 连接',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['key'],
+    params: obj(),
+    result: '{ ok: true, tools: number } 或 { ok: false, message }',
+    description: '按设置里的地址连一次 Craft MCP 端点，返回可用工具数；连不上时 message 说明原因。不调用任何工具。',
+    coreToolset: false,
+  },
+  {
+    channel: 'mcp.listTools',
+    title: '列出 Craft MCP 工具',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['key'],
+    params: obj(),
+    result: '{ ok: true, tools: { toolName, title, description, readOnly }[] } 或 { ok: false, message }',
+    description: '列出当前 Craft MCP 端点暴露的工具名与描述，用于确认连接后能看到什么；不调用工具。',
+    coreToolset: false,
+  },
+  {
+    channel: 'mcp.disconnect',
+    title: '断开 Craft MCP 会话',
+    tier: 'write',
+    confirm: 'none',
+    deps: ['key'],
+    params: obj(),
+    result: '{ ok: true }',
+    description: '丢掉缓存的 MCP 会话，下次访问按设置里的地址重建；不删除任何配置与令牌。',
+    coreToolset: false,
+  },
+  {
+    channel: 'ima.testConnection',
+    title: '测试 ima 连接',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['key'],
+    params: obj(),
+    result: '{ ok: true, knowledgeBases: { id, name }[] } 或 { ok: false, message }',
+    description: '用设置里保存的 ima 凭据做一次不会命中的笔记搜索，证明凭据可用并顺带列出可添加的知识库；不写任何数据，凭据不回传渲染层。',
+    coreToolset: false,
+  },
+  {
+    channel: 'ima.listKnowledgeBases',
+    title: '列出 ima 知识库',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['key'],
+    params: obj(),
+    result: '{ ok: true, knowledgeBases: { id, name }[] } 或 { ok: false, message }',
+    description: '列出当前 ima 账号可添加的知识库，供设置页选择检索范围；不含凭据。',
+    coreToolset: false,
+  },
+
   // ── 地图 ────────────────────────────────────────────────────────────────
   {
     channel: 'map.getKey',
@@ -2088,6 +2202,17 @@ const SPECS: readonly CapabilitySpec[] = [
     coreToolset: false,
   },
   {
+    channel: 'ai.listModels',
+    title: '列出模型服务可用模型',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['key'],
+    params: obj({ baseUrl: strOpt('临时覆盖模型服务地址；缺省用设置里的') }),
+    result: 'AiModelsResult',
+    description: '向当前（或临时指定的）OpenAI 兼容端点查询模型列表，供设置页选模型；可用 baseUrl 在保存前先探一个候选地址。',
+    coreToolset: false,
+  },
+  {
     channel: 'ocr.status',
     title: '读取 OCR 引擎状态',
     tier: 'read',
@@ -2156,7 +2281,7 @@ export const EXPOSED_CAPABILITIES: readonly AgentCapability[] = CAPABILITIES.fil
   (capability) => capability.tool !== null,
 )
 
-export const EXPOSED_CAPABILITIES_BY_TOOL: ReadonlyMap<string, AgentCapability> = new Map(
+const EXPOSED_CAPABILITIES_BY_TOOL: ReadonlyMap<string, AgentCapability> = new Map(
   EXPOSED_CAPABILITIES.map((capability) => [capability.tool!, capability]),
 )
 

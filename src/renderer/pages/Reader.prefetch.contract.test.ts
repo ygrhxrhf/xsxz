@@ -115,8 +115,8 @@ function installReaderApi() {
       ai: {
         onChunk: () => () => {},
         onStage: () => () => {},
-        onBudget: () => () => {},
-        onDone: () => () => {}, onExternalSources: () => () => {},
+        onExternalSources: () => () => {}, onBudget: () => () => {},
+        onDone: () => () => {},
         getMaterialCoverage: async () => ({ ok: true, coverage: null }),
         getUsage: async () => ({ ok: true, usage: { calls: 0, inputTokens: 0, outputTokens: 0 } }),
         chapterFinished: async () => { forbidden.push('ai.chapterFinished'); return { ok: false, message: '' } },

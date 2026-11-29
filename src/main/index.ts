@@ -18,6 +18,7 @@ import {
   readChapter,
   deleteBook,
   listTrash,
+  bookDir,
   restoreFromTrash,
   purgeTrash,
   setProgress,
@@ -57,7 +58,7 @@ import {
 } from './library'
 import { importTxt } from './importTxt'
 import { importEpub } from './importEpub'
-import { assertTrustedAiEndpoint, getSettings, updateSettings, getApiKey, getTierSenseApiKey, getTencentMapKey, normalizeSettingsUpdatePayload, resolveEffectiveAiProvider, getProxyPassword } from './settings'
+import { assertTrustedAiEndpoint, getSettings, updateSettings, getApiKey, getTierSenseApiKey, getTencentMapKey, normalizeCustomOrigin, normalizeSettingsUpdatePayload, resolveEffectiveAiProvider, getProxyPassword } from './settings'
 import { parsePlaceExtraction, placeExtractionPlan } from './aiPlaces'
 import { choosePlaceCandidate, confirmPlace as confirmMapPlace, geocodePlaces, readPlaces, savePlaces, searchPlaceCandidates } from './mapPlaces'
 import { getMapImage, setMapImage } from './mapImage'
@@ -68,7 +69,7 @@ import { previewDownload, confirmDownload, previewCurrentSiteRule, redownloadCha
 import { atomicWriteText } from './atomicFile'
 import { cancelMirror, getMirrorState, setMirrorDeps, setMirrorLastState, startMirror } from './mirror'
 import { applyProxyToSession, judgeProxyProbe } from './proxy'
-import { testCraftConnection, listCraftTools, disconnectCraft, buildAgentToolsForTurn } from './mcpClient'
+import { testCraftConnection, listCraftTools, listCraftDocuments, disconnectCraft, buildAgentToolsForTurn } from './mcpClient'
 import { testImaConnection, listImaKnowledgeBases, buildImaToolsForTurn } from './imaClient'
 import { installKernel, kernelInstalled } from './proxyKernel'
 import { describeScanResult, findOpenProxyPorts } from './proxyScan'
@@ -90,6 +91,11 @@ import { installJobEventTap } from './agentJobs'
 import { registerProxyIpc } from './proxyIpc'
 import { createProxyAutoUpdate, type ProxyAutoUpdateRuntime } from './proxyAutoUpdate'
 import { registerRuleMarketIpc, createAccountStore, createSafeStorageCredentialStore } from './ruleMarketIpc'
+import { registerCraftIpc, createCraftFetch } from './craftIpc'
+import { registerCraftPullIpc } from './craftPullIpc'
+import { createCraftStore } from './craftPush'
+import { pullCraftFromConfigured } from './craftPull'
+import { loadCraftMaterials } from './craftMaterials'
 import { readMarketSubscriptions, removeMarketSubscription, saveMarketSubscription } from './ruleMarketStore'
 import { addManualPlace } from './mapManualPlace'
 import { beginLibraryRestore, isLibraryRestoring, runAsLibraryRestore } from './libraryMaintenance'
@@ -157,6 +163,7 @@ import { describeMaterialCoverage, preserveUserMemoryCorrections, seedMemoryBefo
 import {
   buildEvidenceAnswerMessages, buildEvidenceQueryRewriteMessages, executeEvidenceQaPipeline,
   planEvidenceChapterReads, selectReaderAnnotations, type EvidenceAnswerNote,
+  type EvidenceConversationTurn,
 } from './aiEvidenceQa'
 // 只借类型：核验回调的可选形参在流水线里已经推到闭包外的条件 spread，不标注就成了隐式 any。
 import type { buildEvidenceVerifyMessages } from './aiEvidenceVerify'
@@ -445,13 +452,25 @@ async function probeThroughSession(url: string): Promise<number | undefined> {
  * 把已保存的代理应用到共用会话。启动时调一次，设置改动后再调一次。
  * 失败不阻断启动：直连也能用，只是访问不了需要代理的站。
  */
-async function applySavedProxy(): Promise<void> {
+/**
+ * 应用保存的代理设置。
+ *
+ * `settleMs` 只在「开机」这一处显式传 0：那时一条连接都还没有，等「settle 之后再断连」
+ * 那 300ms × 2 个 session 纯属白等（实测占掉开窗前 60% 的时间）。改设置时仍然保留默认等待，
+ * 因为那时确实有在途连接，断得太急会把 network service 弄崩。
+ */
+async function applySavedProxy(options: { settleMs?: number } = {}): Promise<void> {
   try {
     const settings = await getSettings()
     const prefs = settings.proxy
     if (!prefs) return
-    const res = await applyProxyToSession(novelSession(), prefs)
+    const [res, defaultRes] = await Promise.all([
+      applyProxyToSession(novelSession(), prefs, options),
+      // AI / 向量 / TTS 走主进程 net.fetch，认 defaultSession 的代理；与浏览共用同一份设置。
+      applyProxyToSession(session.defaultSession, prefs, options),
+    ])
     if (!res.ok) console.warn(`代理未应用：${res.message}`)
+    if (!defaultRes.ok) console.warn(`AI 请求代理未应用：${defaultRes.message}`)
   } catch (e) {
     console.warn('应用代理设置失败：', e)
   }
@@ -1121,6 +1140,23 @@ function registerIpc(): void {
     account: createAccountStore(),
   })
 
+  // Crafty 联动（src/main/craftIpc.ts）：把一本书的读书笔记推成 Crafty 文档。
+  // 三个频道的形状与 docs/ipc-contract.md 的「Crafty 联动」一节逐字一致。
+  // 改了地址或令牌要断开只读 MCP 会话：它用的是同一份凭据，不重连就还指着旧站点。
+  registerCraftIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    store: createCraftStore(),
+    bookDirOf: bookDir,
+    loadMaterials: loadCraftMaterials,
+    fetchJson: createCraftFetch(),
+    onConfigured: disconnectCraft,
+  })
+  // 反方向：把 Crafty 的一篇文档拉成书库里的一本书（「写 → 读」那半程）。
+  // 凭据仍是同一份，文档列表走只读 MCP 的 documents_list，不多开一个 HTTP 出口。
+  registerCraftPullIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    listDocs: () => listCraftDocuments(),
+    pullDoc: (docId) => pullCraftFromConfigured(createCraftStore(), docId),
+  })
+
   /** 手工标注一个地名坐标：不消耗腾讯地图配额，坐标由本人给定。 */
   ipcMain.handle('map.addManualPlace', async (_e, payload: { bookId?: unknown; name?: unknown; latitude?: unknown; longitude?: unknown; kind?: unknown; paragraphIndex?: unknown; paragraphOffset?: unknown } | undefined) => {
     try {
@@ -1425,13 +1461,14 @@ function registerIpc(): void {
       // 设置里的视觉服务可用就直接用；没填地址时用本机 magpie；两者都不可用才回退聊天 AI。
       const vision = settings.atlasVision ?? DEFAULT_ATLAS_VISION_PREFS
       const configuredUrl = vision.baseUrl
+      const builtInLocal = DEFAULT_ATLAS_VISION_PREFS.baseUrl
       let visionUrl = ''
       let visionModel = vision.model
-      if (configuredUrl) {
+      if (configuredUrl && configuredUrl !== builtInLocal) {
         visionUrl = configuredUrl
       } else if (await localVisionAvailable()) {
         visionUrl = ATLAS_LOCAL_VISION.baseUrl
-        visionModel = ATLAS_LOCAL_VISION.model
+        visionModel = visionModel.trim() || ATLAS_LOCAL_VISION.model
       }
       const apiKey = visionUrl ? '' : await getApiKey()
       if (!visionUrl && !apiKey) {
@@ -1520,7 +1557,7 @@ function registerIpc(): void {
     }
     return next
   })
-  // Craft MCP 客户端：连接测试 / 工具列表 / 断开。设置页保存 craftMcpUrl 后先 test 再 list。
+  // Crafty 只读 MCP 客户端：连接测试 / 工具列表 / 断开。凭据跟随「推送到 Crafty」那一份。
   ipcMain.handle('mcp.testConnection', async () => testCraftConnection())
   ipcMain.handle('mcp.listTools', async () => listCraftTools())
   ipcMain.handle('mcp.disconnect', async () => { await disconnectCraft(); return { ok: true } })
@@ -1851,6 +1888,7 @@ function registerIpc(): void {
         existing?.uptoChapterId,
         mode === 'update' ? 'update' : 'rebuild',
         settings.ai?.followMaxChaptersPerRun ?? DEFAULT_AI_PREFS.followMaxChaptersPerRun,
+        existing?.coveredChapterIds,
       )
       if (mode === 'rebuildFrom') {
         const fromId = (payload as import('./aiMemoryIpcValidation').MemoryRebuildFromPayload).fromChapterId
@@ -2250,7 +2288,7 @@ function registerIpc(): void {
       }, async (jobId, signal) => {
         let partial = ''
         const citations: AiCitation[] = []
-        // 外部只读工具：Craft（MCP）与 ima（OpenAPI）。未配置时各自为空数组，不影响内置工具。
+        // 外部只读工具：Crafty（MCP）与 ima（OpenAPI）。未配置时各自为空数组，不影响内置工具。
         const [craftToolsForTurn, imaToolsForTurn] = await Promise.all([
           buildAgentToolsForTurn({
             onSources: (sources) => sendAiExternalSources(jobId, sources),
@@ -2819,6 +2857,7 @@ function registerIpc(): void {
     bookId: string
     chapterId: string
     confirmOverBudget?: boolean
+    jobId?: string
   }) => {
     try {
       const settings = await getSettings()
@@ -2838,6 +2877,7 @@ function registerIpc(): void {
       }
       const apiKey = await getApiKey()
       if (!apiKey) return { ok: false, message: '请先在设置中配置 API Key' }
+      const cleanJobId = typeof args.jobId === 'string' && args.jobId.trim() ? args.jobId.trim().slice(0, 80) : ''
       const exclusive = await aiExclusive({
         lane: 'interactive', cls: 'clean', bookId: args.bookId,
         dedupeKey: `clean:${args.bookId}:${args.chapterId}`,
@@ -2851,6 +2891,9 @@ function registerIpc(): void {
             signal,
             plan,
             async (usage) => { await persistAiUsage(args.bookId, usage) },
+            (done, total) => {
+              if (cleanJobId) sendAiStage(cleanJobId, 'requesting', `清理第 ${done}/${total} 批`)
+            },
           )
         } catch (error) {
           if (signal.aborted) throw new DOMException('aborted', 'AbortError')
@@ -2979,6 +3022,12 @@ function registerIpc(): void {
       if (latest?.role !== 'user' || latest.content !== question) {
         persistedMessages.push({ role: 'user', content: question })
       }
+      // 追问要能还原「他 / 这里 / 后来」：把之前的问答作为不可信上下文带上，证据仍只取本次检索。
+      const history: EvidenceConversationTurn[] = args.messages
+        .slice(0, -1)
+        .filter((message): message is { role: 'user' | 'assistant'; content: string } =>
+          (message.role === 'user' || message.role === 'assistant') && Boolean(message.content.trim()))
+        .map((message) => ({ role: message.role, content: message.content }))
       return aiStart({
         lane: 'interactive', cls: 'qa', bookId: args.bookId,
         dedupeKey: `qa:${args.bookId}:${args.chapterId}:${question}`,
@@ -3025,10 +3074,14 @@ function registerIpc(): void {
           // 批注只在已读范围内才有资格：未读章的划线进 prompt 等于把未读正文送出机器。
           const readableIds = new Set(readPlan.ordered.slice(0, readPlan.progressPosition + 1)
             .filter((chapter) => Boolean(frontier.chapters[chapter.id])).map((chapter) => chapter.id))
-          const clippedBodies = new Map<string, string>()
-          for (const chapterId of readableIds) clippedBodies.set(chapterId, (await readClippedChapter(args.bookId, chapterId, frontier)).body)
-          const readerAnnotations = selectReaderAnnotations(await listAnnotations(args.bookId), readableIds)
-            .filter((annotation) => (clippedBodies.get(annotation.chapterId) ?? '').includes(annotation.excerpt.trim()))
+          // 只读「有划线、且划线落在已读范围」的那几章：全书预读会让剪枝形同虚设。
+          const annotated = selectReaderAnnotations(await listAnnotations(args.bookId), readableIds)
+          const annotatedBodies = new Map<string, string>()
+          for (const chapterId of new Set(annotated.map((annotation) => annotation.chapterId))) {
+            annotatedBodies.set(chapterId, (await readClippedChapter(args.bookId, chapterId, frontier)).body)
+          }
+          const readerAnnotations = annotated
+            .filter((annotation) => (annotatedBodies.get(annotation.chapterId) ?? '').includes(annotation.excerpt.trim()))
           const readerNotes: EvidenceAnswerNote[] = readerAnnotations.map((item) => ({
             chapterTitle: book.chapters.find((chapter) => chapter.id === item.chapterId)?.title ?? '',
             excerpt: item.excerpt,
@@ -3052,6 +3105,7 @@ function registerIpc(): void {
             question,
             taskInstruction,
             readerNotes,
+            history,
             stopped: () => signal.aborted,
             onStage: (stage) => sendAiStage(jobId, stage),
             onRewriteStarted: (messages) => sendAiBudget(jobId, 'qa', promptBudget(
@@ -3112,9 +3166,9 @@ function registerIpc(): void {
               candidateCitations = citations
               upto = uptoChapterId
               sendAiEvidence(jobId, citations, uptoChapterId)
-              const rewriteMessages = buildEvidenceQueryRewriteMessages(question)
+              const rewriteMessages = buildEvidenceQueryRewriteMessages(question, history)
               const answerMessages = citations.length
-                ? buildEvidenceAnswerMessages(question, citations, taskInstruction)
+                ? buildEvidenceAnswerMessages(question, citations, taskInstruction, [], history)
                 : []
               const citedChapterIds = new Set(citations.map((citation) => citation.chapterId))
               const citedChapters = book.chapters
@@ -3225,10 +3279,16 @@ function registerIpc(): void {
         const providedModel = typeof payload?.model === 'string' ? payload.model.trim() : ''
         const baseUrl = providedBaseUrl || settings.baseUrl
         const model = providedModel || settings.model
+        // 「测试连接」本身就是用户对这个地址的临时授权：只在本次调用里信任，失败不落盘。
+        const origin = normalizeCustomOrigin(baseUrl)
+        const aiPrefs = settings.ai ?? DEFAULT_AI_PREFS
+        const testSettings = origin && !aiPrefs.trustedCustomOrigins.includes(origin)
+          ? { ...settings, ai: { ...aiPrefs, trustedCustomOrigins: [...aiPrefs.trustedCustomOrigins, origin] } }
+          : settings
         const exclusive = await aiExclusive(
           { lane: 'interactive', cls: 'test' },
           () => testConnection(
-            trustedAiConfig(settings, apiKey, {
+            trustedAiConfig(testSettings, apiKey, {
               baseUrl,
               model,
               provider: payload?.provider,
@@ -3354,7 +3414,7 @@ app.whenReady().then(async () => {
   installProxyAuth()
   browserAdRequestFilter.install(novelSession())
   // 代理必须在开窗口之前落地：浏览页第一跳就要走对出口。
-  await applySavedProxy()
+  await applySavedProxy({ settleMs: 0 })
   // agent 桥接：先装注册表（让 ipcMain.handle 同时登记给桥接），注册完再开命名管道。
   installAgentRegistry()
   // 去掉 Electron 自动生成的默认菜单栏（File/Edit/View/Window）：业务入口都在界面里，

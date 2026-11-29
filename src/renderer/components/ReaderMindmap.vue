@@ -709,6 +709,8 @@ function onViewportKeydown(event: KeyboardEvent): void {
 // 整屏查看：抽屉最宽只有 560px，长章节整棵树缩到 10%~20% 根本读不出来
 // ---------------------------------------------------------------------------
 const fullscreen = ref(false)
+const fullscreenButton = ref<HTMLButtonElement | null>(null)
+const rootEl = ref<HTMLElement | null>(null)
 
 function setFullscreen(on: boolean): void {
   if (fullscreen.value === on) return
@@ -718,7 +720,10 @@ function setFullscreen(on: boolean): void {
   // 15% 的全貌看起来就是一根竖线，想看全貌用户自己点「适应窗口」。
   autoView.value = 'focus'
   emit('fullscreen', on)
-  void nextTick(applyAutoView)
+  void nextTick(() => {
+    applyAutoView()
+    fullscreenButton.value?.focus()
+  })
 }
 
 function toggleFullscreen(): void {
@@ -731,11 +736,34 @@ function toggleFullscreen(): void {
  * 没有全屏时完全不插手，Esc 照旧关抽屉。
  */
 function onWindowKeydown(event: KeyboardEvent): void {
-  if (!fullscreen.value || event.key !== 'Escape') return
-  event.preventDefault()
-  event.stopPropagation()
-  event.stopImmediatePropagation()
-  setFullscreen(false)
+  if (!fullscreen.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    event.stopImmediatePropagation()
+    setFullscreen(false)
+    return
+  }
+  if (event.key !== 'Tab') return
+  const root = rootEl.value
+  if (!root) return
+  const focusables = [...root.querySelectorAll<HTMLElement>(
+    'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+  )]
+  if (!focusables.length) return
+  const first = focusables[0]!
+  const last = focusables[focusables.length - 1]!
+  const active = document.activeElement as HTMLElement | null
+  if (!active || !root.contains(active)) {
+    event.preventDefault()
+    first.focus()
+  } else if (event.shiftKey && active === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
+  }
 }
 
 onMounted(() => {
@@ -745,6 +773,10 @@ onMounted(() => {
   void nextTick(applyAutoView)
 })
 onBeforeUnmount(() => {
+  if (fullscreen.value) {
+    fullscreen.value = false
+    emit('fullscreen', false)
+  }
   window.removeEventListener('keydown', onWindowKeydown, true)
   document.removeEventListener('pointerdown', onThemeOutsidePointer, true)
   document.removeEventListener('keydown', onThemeEscape, true)
@@ -842,6 +874,7 @@ function linkClass(link: MindmapLink): string {
 <template>
   <Teleport to="body" :disabled="!fullscreen">
   <section
+    ref="rootEl"
     class="reader-mindmap"
     :class="{ 'is-fullscreen': fullscreen }"
     :data-map-theme="theme.id"
@@ -874,6 +907,7 @@ function linkClass(link: MindmapLink): string {
         <button type="button" class="reader-mindmap-control" aria-label="放大" :disabled="camera.scale >= MAX_MAP_ZOOM" @click="zoomBy(1.2)">＋</button>
         <button type="button" class="reader-mindmap-control" aria-label="适应窗口" @click="fitView">适应</button>
         <button
+          ref="fullscreenButton"
           type="button"
           class="reader-mindmap-control reader-mindmap-fullscreen-toggle"
           :aria-label="fullscreen ? '退出全屏' : '全屏查看'"

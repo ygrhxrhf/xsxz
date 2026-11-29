@@ -35,7 +35,7 @@ export interface ReaderSelectionDeps {
 export type SelectionActionId =
   | 'ask' | 'copy' | 'highlight' | 'note' | 'read'
   | 'explainWord' | 'explain-text' | 'translate'
-  | 'who' | 'backstory' | 'chat'
+  | 'who' | 'backstory' | 'chat' | 'relations'
 
 export interface SelectionAction {
   id: SelectionActionId
@@ -59,6 +59,7 @@ export const SELECTION_ACTIONS: readonly SelectionAction[] = [
   { id: 'translate', label: '翻译成简体中文', aria: '翻译' },
   { id: 'who', label: '这个人物是谁', aria: '这个人是谁' },
   { id: 'backstory', label: '这件事之前发生了什么', aria: '之前发生了什么' },
+  { id: 'relations', label: '看人物关系', aria: '看人物关系' },
   { id: 'chat', label: '继续追问', aria: '继续追问' },
 ]
 
@@ -81,6 +82,7 @@ export const SEL_ACTION_ICON: Record<SelectionActionId, string> = {
   who: 'M12 5.2a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6Z M5.5 20c0-3.4 2.9-5.6 6.5-5.6s6.5 2.2 6.5 5.6',
   backstory: 'M4 12a8 8 0 1 0 2.6-5.9 M4 4.5V10h5.5',
   chat: 'M3.5 7.5a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8l-4.5 3.5Z',
+  relations: 'M7.5 7.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z M16.5 4a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z M16.5 15a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z M9.6 11.2l5-4.4M9.7 12.8l5 3.4',
 }
 
 /**

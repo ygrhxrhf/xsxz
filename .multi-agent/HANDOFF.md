@@ -33,6 +33,101 @@
 - 证据与截图：`.multi-agent/tmp/realbook-toolbar/`；完整本轮计划 `.multi-agent/plan/realbook-toolbar.md`。
 - 全仓收口：`git diff --check` 0；`npm run plan:status` 仍因其他计划/已有及并发未提交改动返回1。未获提交授权，保留所有无关改动，不声称全仓干净。
 - 下一步第一条命令：继续改工具坞时先 `npx vitest run src/renderer/components/RealBookToolbar.ui.test.ts src/renderer/pages/Reader.realBook.ui.test.ts src/renderer/pages/Reader.bookView.ui.test.ts src/renderer/pages/Reader.visual.contract.test.ts`。
+## 势力分组与关系链（2026-11-29，本轮完成）
+
+- 做到哪（P1 + P2，2 个提交）：
+  ① `AiMemoryCharacter.faction = { name, source }`（带章节），抽取 schema/提示词同步要求；
+  ② 图数据层按章重放势力（加入门派那一章没读到就不进分组），布局把同势力的人排在相邻弧上并输出
+  `MemoryLayoutSector`（含弧线坐标与势力名位置）；
+  ③ 组件：同势力 ≥2 人画一段弧 + 势力名，工具条加「全部势力」筛选（选了就压暗别人、保留中心）；
+  ④ `relationPath()`：两个人物之间的无权最短路（只在当前进度已成立的边上走），
+  工具条「关系链」面板选两端，列出「谁 — 关系 → 谁（第几章）」并把链外的人压暗。
+- 关键取舍：势力只存「当前归属 + 章节」，不做完整势力实体（领头人/总部/势力间关系）——
+  那需要另一轮抽取契约，收益主要在世界观页而不是关系图；最短路不带权重（带权重就得解释权重从哪来）。
+- 验证：`npm run typecheck` 0；`npm run build` 0；全量 vitest 全绿（新增 9 条：势力重放/扇区/筛选、最短路、链面板）；
+  预览截图 `~/.capy/work/character-graph/graph-factions.png`（三条势力弧 + 关系链面板）。
+- 未验证：真机触屏；势力/关系链在 24 人上限边缘的表现（扇区可能被截断）。
+- 下一步第一条命令：`npx vitest run --maxWorkers=4`。
+
+## 关系按章重放 + 身份揭晓门（2026-11-29，本轮完成）
+
+- 做到哪：在 `feat/character-graph-r2` 上继续 3 个提交（契约/图数据层/组件接线）。
+  ① 契约：`AiMemoryRelation.stages`（每段带自己的 citation）、`AiMemoryCharacter.reveal = { alias, source }`；
+  关系的身份从「人 + 词」改成「哪两个人」，同一对人物的关系演进收进 stages。
+  ② 抽取：schema 与内置提示词同步要求 stages / reveal；阶段里引用无效的那段跳过，其余照收。
+  ③ 图数据层：`annotateMemoryGraphChapters` 解析阶段与揭晓的章序号，`sliceMemoryGraph` 变成「按章重放」——
+  关系词取当前进度最后成立的阶段，`changedNow` 标出「这一章刚变」，揭晓前节点名与边标签都换成代称。
+  ④ 组件：本章变化的关系用琥珀色高亮 + 图例；卡片里列出阶段时间线、标「真名未揭晓」；
+  记忆列表（Reader 侧）用同一套揭晓口径，避免同一页出现两个名字。
+- 关键取舍：认不出章节的阶段/揭晓一律按「还没发生」处理（宁可少显示，也不提前抖设定）；
+  不做自动合并同名（沿用渲染层别名归一 + 按人对归并）。
+- 验证：`npm run typecheck` 0；`npm run build` 0；`npx vitest run --maxWorkers=4` → 全绿（2451 用例）；
+  预览截图 `~/.capy/work/character-graph/graph-replay.png`（第 34 章进度：两条 stage 落在 34 章的边变色，
+  「紫衣男子」仍是代称）。
+- 未验证：真机 `prefers-reduced-motion`、触屏捏合；真实模型是否稳定产出 stages / reveal（需重跑一次记忆）。
+- 下一步第一条命令：`npx vitest run --maxWorkers=4`（复核），然后 `git log --oneline -4`。
+
+## 人物关系图重做（2026-11-29，本轮完成）
+
+- 做到哪：分支 `feat/character-graph-r2`（从 master ed93055 拉出，3 个提交）。
+  ① 数据层（`memoryGraph.ts`）：别名折到主名、关系按「人-人对 + 关系词」无向归并、边同时带
+  `firstSource`/`lastSource` 与首末章节 index、布局从「全员圆环」改成「以一个人为中心的分层」，
+  新增 `pickMemoryGraphCenter` / `annotateMemoryGraphChapters`。
+  ② 组件（`MemoryGraph.vue`）：中心人物下拉 + 点节点换中心、外圈淡出、关系箭头、
+  按最近一次出现上色（fresh/warm/cool/cold）、滚轮缩放与拖动、全屏（Esc 只退全屏）、
+  详情块加「最早出处 / 最近一次 / 以他为中心」。
+  ③ 入口：正文划词「看人物关系」、人物条目与关系行「在图中查看」，三者共用 `openMemoryGraphAt`。
+  ④ 抽取质量（`aiPrompts.ts`/`aiMemory.ts`/`aiMemoryOrchestrator.ts`）：关系提示词改写成
+  「有互动就记一条、relation 四字以内、summary 不许空」；已知人物名单进提示；缺 summary/aliases/role
+  不再丢条（用自身字段兜底）；`rejectedItems` 从「只算不报」改成写进结果文案。
+  ⑤ 补漏章：`AiMemoryFile.coveredChapterIds` 记录真正送过模型的章，增量更新按名单补空洞，
+  老记忆没有名单时退回 `uptoChapterId` 水位。
+- 关键取舍：不做力导向（位置不可复现、破坏读者的空间记忆）；不在抽取阶段自动合并别名（只在渲染层归一）。
+- 验证：`npm run typecheck` 0；`npm run build` 0；`npx vitest run --maxWorkers=4` → **232 文件 / 2436 用例全绿**。
+  预览截图（真实《仙逆》34 章数据 + 抽全后的合成数据）在 `~/.capy/work/character-graph/preview.png`，
+  几何自检：节点全部在 padding 内、估计标签零重叠、中心在正中。
+- 未验证：真机全屏/缩放手感只走 jsdom 与几何自检；Electron 打包版未重装冒烟；抽取提示词的效果要真跑一次
+  「更新记忆」才看得到（建议先对《仙逆》点一次，34 章约 7 次调用）。
+- 下一步第一条命令：`git log --oneline -3` 复核，然后在主检出 `git merge --ff-only feat/character-graph-r2`（需用户点头）。
+- 注意：`npm run plan:status` 仍会因 `.multi-agent/plan/startup-catalog-perf.md` 里 3 条前人留下的
+  `[ ] 待办` 而失败，与本轮无关。
+
+## 死代码与死类型清理（2026-11-23，本轮完成）
+
+- 做到哪：全仓没有任何引用的代码清掉，并收窄了模块导出面。合计 107 文件、+268 / −1004 行（净减 736）。
+  1. `9ce5809` 删 `realBookPeel.ts`（98 行）与 `realBookFlipShadow.ts`（211 行）及各自测试：前者的悬停预掀实际由
+     `RealBookWebGLStage.vue` 的 `updateHoverPeel` + `realBookBookModel` 承担，后者的软影早已换成
+     `realBookPaperMaterial` 的 `shadowRig`；同步修正 `docs/真实书籍-WebGL复刻.md` 里过时的文件名与单测清单。
+  2. `a89e060` 删 30 处零引用导出与类型（22 文件，−288 行），清掉删除后残留的无用 import / 局部变量。
+  3. `e4e4ef9` 256 处「只在本文件用」的 `export` 收成私有（94 文件）；`9900dfa` 再清 7 处死符号
+     （`annotations.ts` 的 `uid`、`i18n.ts` 的 `subscribe`、paywallUnlock 对 bodyText 的空转再导出、
+     `catalog.ts` 的类型再导出改成普通 import、两个 `IpcRegistrar`、`realBookBookModel` 的 `BOOK`）。
+- 关键取舍：判据不用 knip 的原始结论，而是「全仓任何文件（含 .vue / scripts / docs）都不出现该名字」。
+  knip 会漏解析 `.vue` 的跨行 import 和行内 `import('...')` 类型断言，原始清单里 14 处是活代码。
+- 验证：`npm run typecheck` 0；`npx vitest run --maxWorkers=4` 197 文件 / **2006 用例全绿**
+  （基线 2017 − 删掉的 11）；`npm run build` 0；`npx knip` 的 `src/` 未用导出从 129 + 180 降到 7 + 7。
+- 已知 flaky：`aiEvidenceIndex.test.ts`（60s）与 `browseState.test.ts`（20s）在满并发下会超时，
+  单独跑 9.2s / 5.4s 通过，`--maxWorkers=4` 全绿；两个模块本轮没有逻辑改动。
+- 未验证/边界：没跑 e2e（本轮只动类型与导出可见性）；`atlas/hydrology.test.ts` 未声明的
+  `@maplibre/maplibre-gl-style-spec` 仍在；knip 的 4 个入口文件与 3 条依赖误报没处理。
+- 下一步第一条命令：提交在分支 `slim/deadcode` 上（本 worktree 原来是 detached HEAD）。
+  在主检出里 `git checkout master && git merge --ff-only slim/deadcode`，再 `git push origin master`（需用户点头）。
+
+## AI 缺陷全修（2026-11-24，本轮完成）
+
+- 做到哪：按 `docs` 审计清单逐项修复，分支 `fix/ai-defects-2026-11-24`（8 个实现/文档提交）。
+  ① 问答把前几轮作为不可信 `conversation` 带进检索改写与回答，且删掉检索前的全书预读（只读有划线的章核对批注）。
+  ② 语义索引总段数随索引落盘，状态查询不再读全书；找场景复用预览剪枝（最多 24 章），语义候选只读最终前 8 条复核。
+  ③ 自动追剧只把真正送进模型的章标 `memoryApplied`，正文失效的章留在待整理；读完一屏/最后一章即刻上报，不再等换章；没 Key 时停住并记住，设置变更只捡这些书。
+  ④ AI/向量/TTS/封面图改用 `aiFetch`：Electron 走 `net.fetch`，并把同一份代理应用到 `defaultSession`，浏览与模型服务共用出口。
+  ⑤ 自定义 OpenAI 兼容端点也发 `response_format` / `stream_options`（400/422 仍自动降级）；502/504 计入瞬时重试。
+  ⑥ 地名抽取的系统提示 + 候选 JSON 硬压 30000 字，超出从末尾裁候选；清正文按批发 `ai.stage` 进度，应用前校验正文未变；TierSense 压缩只改带正文的那条消息；连接测试成功后才写信任地址。
+- 验证：`npm run typecheck` 0；`npm run build` 0；`npx vitest run --maxWorkers=2` → **208 文件 / 2069 用例全绿**。
+  默认并行全量跑在本机曾出现 3 条 60s/20s 超时（布隆 800 章、追剧 5 章批次、概览批处理），单独重跑 40/40 全绿；与改动无关，是本机负载抖动。
+- 新增回归：问答历史裁剪与 system 保留、追剧部分批次不盖章、502/504 重试、地名预算、TierSense 消息保留、清正文批次进度、`aiFetch` 回退。
+- 未验证/边界：真实代理链路下 `net.fetch` 的 e2e 未跑（只到单测）；Electron 打包版未重装冒烟；「推荐同类书」仍明确出范围（与只答书内证据的隐私边界冲突）。
+- 下一步第一条命令：`git log --oneline -8` 复核提交；需要发布时再打 `npm run dist:local`。
+
 
 ## 章节导图：整屏查看 + 可读缩放（2026-11-28，本轮完成）
 
@@ -55,6 +150,25 @@
   7 条因 master 的 Reader.vue 新增 `ai.onExternalSources` 而测试桩没跟上。
 - 未验证：超长章（2000 段）只走了 jsdom；触屏捏合未在真机试。
 - 下一步第一条命令：在主目录 `git merge --ff-only feat/mindmap-fullscreen`（需用户点头，之后再 `git push`）。
+## Crafty 联动：把读书笔记推成文档（2026-11-28，本轮完成）
+
+- 做到哪：新增 `craft.status` / `craft.configure` / `craft.push` 三频道。一本书的全书概览、人物与关系、
+  伏笔、关键事件、章节笔记、划线批注拼成一篇 Markdown，走 `POST <endpoint>/api/v1/import/markdown`
+  推成 Crafty（`ygrhxrhf/craft`）里的一篇文档；**书库正文不上传**。
+- 幂等：每本书 `<bookDir>/ai/craft-link.json` 记 `{docId, endpoint, contentHash, pushedAt}`，
+  第二次推同一本带 `documentId` 更新上次那篇；对端回 404（那篇被删）时自动退回新建一次。
+  换了站点不复用旧 docId。
+- 令牌：`userData/craft-push.json`，令牌走 `safeStorage`（与 `apiKeyEnc` 同规格），渲染层只拿布尔位；
+  `token: ''` 等于清除。对端读令牌在本机先挡住（对端还会回 403）。
+- 入口：设置页「Crafty 联动」面板（地址 / 令牌 / 状态）；书库书卡「⋯ → 推送到 Crafty」。
+- 契约：`agentCapabilities.ts` 三条（status=读、configure=破+令牌确认、push=写）、
+  `docs/agent-integration-design.md` §4.12.2、`docs/ipc-contract.md`「Crafty 联动」与 preload 形状段。
+  频道数 163 → 166，脚本复核 `code=166 doc=181`、`sec4Rows=166 unique=166`。
+- 验证：`npm run typecheck` 0；craft 相关单测 24 条全绿（craftMarkdown 7 / craftPush 12 / craftIpc 5）；
+  契约测试 4 组全绿（agentCapabilities / ipcChannels / preload / libraryCard）；
+  `npm test` 2384 passed / 4 failed，4 条红 `git stash` 后在 HEAD 上重现，与本轮无关。
+- 下一步第一条命令：`npx vitest run src/main/craftMarkdown.test.ts src/main/craftPush.test.ts src/main/craftIpc.test.ts`
+- 未验证：真机对端联调（本机到 github/craft 的代理不通，没起 Crafty 实例）；`npm run build` 未跑。
 
 ## 工作区收口 + 启动自动追更（2026-11-21，本轮完成）
 
@@ -577,3 +691,74 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 规则市场面板的「已订阅来源」只记在本次会话内（契约里没有「列出订阅来源」的频道），
   重开应用后地址由主机的 `rule-market.json` 保留，重新订阅同址即可。
 
+
+## 只读检索改指向本地 Crafty（2026-11-29，本轮完成）
+
+- 做到哪：阅读 Agent 的笔记库检索不再连 `mcp.craft.do`，改连同一 Crafty 站点的 `POST /api/mcp`，
+  与「推送到 Crafty」共用一份地址 + 一枚写入令牌；`settings.craftMcpUrl` 这一格整体删掉
+  （settings 加密读写、shared types 三个字段、agentBridge 禁止键、Reader 侧栏面板改成跟随 Crafty 连接）。
+  1. `craftPush.ts`：`normalizeCraftEndpoint` 剥掉 `/api/mcp` 与 `/api/v1/import/markdown` 后缀，
+     新增 `craftMcpUrl(endpoint)`——读与写不可能指向两个站点。
+  2. `mcpClient/types.ts`：白名单换成 Crafty 的 `documents_list` / `documents_search` / `document_read`；
+     `isCraftyMcpUrl` 认 http/https 的 `/api/mcp`、拒带 userinfo 的 URL（本机自建常是 http://localhost:3000）。
+  3. `mcpClient/craftSession.ts`：会话带 `Authorization: Bearer`；SDK 建连后会再开一条 GET SSE 流，
+     Crafty 的 GET 是说明页，所以用自定义 `fetch` 把 GET 回成 405（规范允许服务端不提供该流）。
+  4. `mcpClient/index.ts`：目标从 `craft-push.json` 的地址 + 令牌同一次读取推导；地址或令牌变化即重建会话。
+  5. `agentTools.ts`：Crafty 回的是 `JSON.stringify`，引用改成按 id/标题/片段抽（`crafty:<id>`），
+     解析不出 JSON 才回退到原来的行启发式。
+  6. `craft.configure` 成功后主动 `disconnectCraft()`：同一份凭据，不能让旧连接还指着旧站点。
+- 验证：`npm run typecheck`（node + web）0；`npm run build` 0；`npx vitest run src/main/mcpClient` 7/7、
+  `craftPush` + `craftIpc` 21/21；全量 `npm test` 2436 通过（`aiEvidenceIndex` / `browseState` 两条
+  在满并发下超时，单独重跑 13/13、7/7 绿，属本文件已知负载假红）。
+  真机：本机 `next dev` + 自证令牌，`initialize`→`tools/list`→`tools/call` 三跳全通，
+  write 档令牌能读（该路由不校验档位）、坏令牌 401。
+- 未验证/边界：Electron 界面没有点开走一遍（面板沿用原结构，类型与构建通过）；外部引用暂不带可点击 URL
+  （Crafty 文档页路由本轮没核实）。
+- 下一步第一条命令：`git log --oneline -3` 复核；分支 `feat/crafty-mcp-read` 已开 PR，
+  等 CI 与评审后再合。建议二（Crafty 导出端点 → 阅读器）另开一轮。
+
+## Crafty 稿子拉回书库（2026-11-29，本轮完成）
+
+- 做到哪：补上「写 → 读」那半程。Crafty 侧新增只读导出端点，xsxz 侧新增拉取与入口。
+  1. `craft` 仓：`GET /api/v1/documents/<id>/markdown`，复用 `verifyMcpToken`（两档令牌都收）与
+     `serializeDocument(content, 'markdown')`；别人的/已删除的一律 404 不区分原因。
+  2. `src/main/craftPull.ts`：按 `#`~`###` 切章（`####` 及更深不切，免得目录被小标题切碎）；
+     bookId 由「站点 + 文档 id」派生；`withPullLock` 串行化同一本书的拉取。
+  3. 原地更新：替换章节表 → 删多余章节文件 → 进度落在还在的章上就保留，落在被删的章上才清空。
+  4. `craft.listDocs` 走只读 MCP 的 `documents_list`（解析在 `parseCraftDocList`），
+     `craft.pullDoc` 用同一份 craft-push 凭据；两个频道进能力清单与两份文档。
+  5. `CraftPanel.vue` 增加「拉到书库」：选一篇 → 拉取 → 提示章数与是否新建。
+- 验证：`npx vitest run src/main/craftPull.test.ts` 12/12、`craftPullIpc` 5/5、
+  `agentCapabilities` / `ipcChannels` / `preload/ipcContract` 契约全绿；
+  `npm run typecheck`（node + web）0；`npm run build` 0；全量 `npm test` 2449 通过
+  （`download` / `extract.pager` / `mirror` / `paywallUnlock` / `download.hydrate` 五条 jsdom 用例
+  在满并发下超时，单独重跑 40/40 绿，属本机负载假红）。
+  craft 侧：`npx vitest run src/app/api/v1/documents` 6/6、`npx tsc --noEmit` 0、
+  `eslint` 该目录仅 1 条测试 mock 的 `no-explicit-any` warning。
+- 未验证/边界：真实数据库的导出往返没跑（要造用户与文档）；Electron 界面没点开走查；
+  拉取会覆盖本地改过的章节正文（按设计，回写不做）。
+- 下一步第一条命令：`git log --oneline -3` 复核；两个 PR —— craft#5（导出端点）与
+  xsxz#12（拉取）。合并顺序无所谓，但 xsxz 的拉取要等 craft 的端点上线才真正可用。
+
+### 事后评审的两处修复（2026-11-29）
+
+- `craftPull`：`created` 的判定从锁外挪进 `withPullLock`——连点两次「拉到书库」时锁外判定对两次都成立，
+  第二次会重跑 `createBookFromBootstrap` 把第一次的书推平。新增用例「连点两次只建一本」，
+  先按旧代码跑出红（1 failed），改回修复后 13/13 绿。
+- `CraftPanel`：`save()` 成功后按 `res.state.configured` 补一次 `loadDocs()`，否则首次保存后
+  选择器一直空着，要关掉面板再进来才有列表。
+- 未验证：界面仍未点开走查；这两处都只影响拉取与面板首屏，不影响读写主路径。
+
+- **真实书籍「上一页的字影」已定位并修（2026-11-29）**：
+  - 现象：用户反馈真实书籍阅读界面常驻「上一页的字的背影」。
+  - 根因：`realBookPaperMaterial.ts` 纸材质按 `uShowThrough=0.16` 把叶子另一面的墨迹
+    乘进当前面（拟真透印）。左页是叶背面 → 透出上一页（奇数页）的字影，强度足以读清。
+    DOM 阶段同款效果 11 月初已压到 0.08（`e0e6d6c`），WebGL 侧没跟。
+  - 修法：材质默认 0.16 → 0.05；`BookModel.setShowThrough` / `scene.setInkShowThrough`
+    全链路下发（acquire 的新叶统一覆写，窄屏单页仍强制 0）；`realBookLook.showThrough`
+    本机记忆；外观面板新增「透墨」三档（关 0 / 淡 0.05 默认 / 强 0.16）。
+  - 提交：`7fa6a12` fix(reader): 真实书籍透墨强度可调，默认压到 0.05
+  - 验证：typecheck 0；新增 realBookLook/BookModel/材质/接线契约 13 用例全绿；
+    全量 238 文件 2494 用例全绿；`npm run build` 0。
+  - 注意：复现陷阱——样书每页版式相同，背影恰好藏在正文正下方；要用版式互异的书验证。
+  - 计划：`.multi-agent/plan/realbook-show-through.md`。

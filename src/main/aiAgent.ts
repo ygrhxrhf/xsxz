@@ -9,7 +9,11 @@
  * 1. 取数工具只读「已读前沿」以内（`readChapter` 调的是主进程夹好的正文），未读正文不进模型。
  * 2. 引用的段落坐标由检索工具算出并回传给界面，模型不能自己编坐标。
  */
-import { Agent, type AgentTool } from '@mariozechner/pi-agent-core'
+import type { AgentTool } from '@mariozechner/pi-agent-core'
+import { lazyRequire } from './lazyRequire'
+
+/** agent 内核首次 require 实测 1039ms，只在真的发问时才需要。 */
+const piAgent = () => lazyRequire<typeof import('@mariozechner/pi-agent-core')>('@mariozechner/pi-agent-core')
 import { Type } from '@mariozechner/pi-ai'
 import type { AiCitation, AiMemoryFile, ExternalSource } from '../shared/types'
 
@@ -41,7 +45,7 @@ export function buildReaderAgentSystemPrompt(
   const noteTools = [
     noteLibraries?.imaNotes ? '- ima_search_notes：在读者自己的 ima 笔记里按标题搜索并读出正文。' : '',
     noteLibraries?.imaKnowledgeBase ? '- ima_search_knowledge：在读者选定的 ima 知识库里搜内容，结果带高亮片段。' : '',
-    noteLibraries?.craft ? '- craft__craft_read：在读者的 Craft 笔记里检索文档与页面。' : '',
+    noteLibraries?.craft ? '- craft__documents_search：在读者的 Crafty 文档里按关键词搜（还可用 craft__documents_list 列最近文档、craft__document_read 读一篇全文）。' : '',
   ].filter(Boolean).join('\n')
   const noteRule = noteTools ? `
 
@@ -51,7 +55,7 @@ ${noteTools}
 笔记库使用规则（不要跳过）：
 - 只在读者自己提到「我的笔记」「我之前记过」「查一下我写的」「知识库里有没有」这类指向他个人记录的说法时才查；本书剧情问题一律用上面的书内工具。
 - 不要把书里读到的内容拿到笔记库反查，也不要把笔记库里的内容当成小说原文引用。
-- 问题确实横跨多个笔记库时（例如读者问「我笔记里关于 X 的记录」，而 ima 与 Craft 都连着），在同一次回复里同时发起多个检索调用，让它们并行跑完再综合；只有一个来源够用时不要为了凑齐而全都调。
+- 问题确实横跨多个笔记库时（例如读者问「我笔记里关于 X 的记录」，而 ima 与 Crafty 都连着），在同一次回复里同时发起多个检索调用，让它们并行跑完再综合；只有一个来源够用时不要为了凑齐而全都调。
 - 引用笔记时必须写明来源标题（哪份笔记、哪个知识库），并说明它来自读者的笔记库而不是本书正文。` : ''
   return `你是《${bookTitle}》这本书的阅读搭子，读者正读到这里：${currentChapterTitle}。
 
@@ -330,6 +334,7 @@ export async function runReaderAgent(options: RunReaderAgentOptions): Promise<Ag
     },
   }))
 
+  const Agent = piAgent().Agent
   const agent = new Agent({
     initialState: {
       systemPrompt: options.systemPrompt,

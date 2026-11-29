@@ -12,8 +12,9 @@ export type LibraryMenuKey =
   | 'view-failed'
   | 'export-txt'
   | 'export-epub'
+  | 'craft-push'
   | 'trash'
-export type LibraryMenuEntry = LibraryMenuKey | 'divider-export' | 'divider-trash'
+type LibraryMenuEntry = LibraryMenuKey | 'divider-export' | 'divider-trash'
 
 const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const LATIN_OR_NUMBER_CHARACTER = /[\p{Script=Latin}\p{Number}]/u
@@ -91,7 +92,7 @@ export function libraryMenuEntries(
   if (!book.coverPath) entries.push('gen-cover')
   if (isDownloadBook(book)) entries.push('quality', 'check-update')
   if (hasFailedChapters(book)) entries.push('retry-failed', 'view-failed')
-  entries.push('divider-export', 'export-txt', 'export-epub', 'divider-trash', 'trash')
+  entries.push('divider-export', 'export-txt', 'export-epub', 'craft-push', 'divider-trash', 'trash')
   return entries
 }
 
@@ -156,7 +157,7 @@ export function checkUpdateNeedsBrowse(code?: FailCode | string): boolean {
   return code === 'NeedLogin' || code === 'Paywall' || code === 'Intercepted'
 }
 
-export type FailedChapterGroup = { code: FailCode | ''; label: string; count: number }
+type FailedChapterGroup = { code: FailCode | ''; label: string; count: number }
 
 /**
  * 失败章按失败码收敛成计数：一本站外页能刷出几十条同一面墙的明细，逐条列没人看。
@@ -189,7 +190,7 @@ export function isLibraryFindShortcut(e: {
 }
 
 /** 站点常把同义词用斜杠串成一个标签，拆开后书架才筛得动。 */
-export function splitLibraryTag(raw: string): string[] {
+function splitLibraryTag(raw: string): string[] {
   return raw.split(/[/／]/).map((part) => part.trim()).filter(Boolean)
 }
 
@@ -288,7 +289,7 @@ export function mapLibraryCoverError(message?: string | null): string {
   return '保存失败，已保留原来的信息'
 }
 
-export type LibraryDuplicateGroup = {
+type LibraryDuplicateGroup = {
   key: string
   title: string
   author: string

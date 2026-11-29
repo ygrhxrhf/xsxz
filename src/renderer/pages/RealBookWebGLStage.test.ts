@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createApp, h, nextTick, ref } from 'vue'
+import { createApp, h, KeepAlive, nextTick, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RealBookTexturePage } from './realBookTexture'
 
@@ -490,6 +490,37 @@ describe('RealBookWebGLStage', () => {
 
     const lineRule = /\.real-book-text-line \{([^}]*)\}/.exec(source)?.[1] ?? ''
     expect(lineRule).toContain('pointer-events: auto')
+  })
+
+  it('KeepAlive 切出暂停场景和命中帧，切回复用同一个 WebGL 场景', async () => {
+    fakeWebGL()
+    const frames = fakeFrames()
+    const visible = ref(true)
+    const otherPage = { render: () => h('div', '其他页面') }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({ render: () => h(KeepAlive, null, {
+      default: () => visible.value ? h(RealBookWebGLStage, {
+        leftPage: null, rightPage: null, flipFrontPage: null, flipBackPage: null,
+      }) : h(otherPage),
+    }) })
+    app.mount(host)
+    try {
+      await settle()
+      expect(sceneLog.created).toBe(1)
+      expect(frames.queue.length).toBeGreaterThan(0)
+      visible.value = false
+      await settle()
+      expect(sceneLog.active.at(-1)).toBe(false)
+      expect(frames.queue).toHaveLength(0)
+      expect(sceneLog.disposed).toBe(0)
+      visible.value = true
+      await settle()
+      expect(sceneLog.active.at(-1)).toBe(true)
+      expect(frames.queue.length).toBeGreaterThan(0)
+      expect(sceneLog.created).toBe(1)
+    } finally { app.unmount() }
+    expect(sceneLog.disposed).toBe(1)
   })
 
   it('active=false 时不排命中层 rAF，切回 true 后恢复', async () => {

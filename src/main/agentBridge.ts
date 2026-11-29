@@ -59,6 +59,10 @@ const FORBIDDEN_SETTING_KEYS = [
   'ttsApiKey',
   'tierSenseApiKey',
   'proxyPassword',
+  // 外部服务凭据（Crafty 写入令牌、ima 客户端 ID 与 Key）：设置页保存的口径是
+  // 「UI 里配」，与上面几条一样不允许 agent 通过 settings_set 递交或清除。
+  'imaClientId',
+  'imaApiKey',
 ]
 
 const handlerRegistry = new Map<string, unknown>()
@@ -133,7 +137,7 @@ function consumeConfirmToken(tool: string, token: string, args: unknown): Confir
 }
 
 /** settings.get 的返回值进白名单：密文字段与任何明文凭据字段一律剥掉。 */
-export function sanitizeSettingsPayload(value: unknown): unknown {
+function sanitizeSettingsPayload(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sanitizeSettingsPayload)
   if (value !== null && typeof value === 'object') {
     const output: Record<string, unknown> = {}

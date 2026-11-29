@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch, nextTick, computed } from 'vue'
+import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch, nextTick, computed } from 'vue'
 import { NButton, NColorPicker, NConfigProvider, NDrawer, NDrawerContent, NEmpty, NInput, NList, NListItem, NModal, NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSlider, NSpace, NSwitch, NTabPane, NTabs, NTag, darkTheme, useMessage } from 'naive-ui'
 import { DEFAULT_READER_PREFS, FAIL_CODE_ZH } from '@shared/types'
 import { READER_THEME_COLORS } from '@shared/readerTheme'
@@ -38,6 +38,7 @@ import type {
 } from '@shared/types'
 import {
   approximateBookRatio,
+  catalogWindowRange,
   chapterScrollRatio,
   clampRatio,
   failAdvice,
@@ -99,6 +100,7 @@ import {
 } from './realBookRenderer'
 import {
   DEFAULT_REALBOOK_LOOK,
+  REALBOOK_SHOW_THROUGH_OPTIONS,
   readRealBookLook,
   writeRealBookLook,
   type RealBookLook,
@@ -184,7 +186,13 @@ const emit = defineEmits<{
  *
  * 缺省 true：直接挂 Reader 的地方（测试、独立预览）行为不变。
  */
-const readerActive = computed(() => props.active !== false)
+const readerKeptActive = ref(true)
+onActivated(() => { readerKeptActive.value = true })
+onDeactivated(() => {
+  readerKeptActive.value = false
+  stopAutoScroll()
+})
+const readerActive = computed(() => props.active !== false && readerKeptActive.value)
 const message = useMessage()
 
 const book = ref<Book | null>(null)
@@ -210,11 +218,43 @@ const resumeCardView = ref<AiResumeCardView | null>(null)
 const resumeCardLoading = ref(false)
 const resumeCardWarning = ref('')
 const showDrawer = ref(false)
+// 导图整屏时控件被 Teleport 到 body：抽屉的焦点陷阱会让让位，否则 Tab 会被拽回抽屉。
+const mindmapFullscreen = ref(false)
 /** 书中地图抽屉；两种阅读模式共用同一份入口与内容。 */
 const showMap = ref(false)
 /** 章节抽屉的两个视图：目录（章节列表）与导图（本章结构）。 */
 const drawerTab = ref<'catalog' | 'mindmap'>('catalog')
 const catalogItemRefs = new Map<string, HTMLElement>()
+/**
+ * 目录行的固定高度与滚动状态：目录动辄几千章（本机最大的一本 6928 章），
+ * 一次性渲染几千个 n-list-item 时点开抽屉要卡好几秒。这里只渲染视口内的行。
+ * 行高写死成常量，索引与像素一一对应，不必逐行测量。
+ */
+const CATALOG_ROW_HEIGHT = 40
+const catalogScrollRef = ref<HTMLElement | null>(null)
+const catalogScrollTop = ref(0)
+const catalogViewportHeight = ref(600)
+const catalogRange = computed(() =>
+  catalogWindowRange(
+    filteredCatalog.value.length,
+    catalogScrollTop.value,
+    catalogViewportHeight.value,
+    CATALOG_ROW_HEIGHT,
+  ),
+)
+const catalogWindowStart = computed(() => catalogRange.value.start)
+const catalogWindow = computed(() => filteredCatalog.value.slice(catalogRange.value.start, catalogRange.value.end))
+
+function syncCatalogViewport() {
+  const el = catalogScrollRef.value
+  if (el) catalogViewportHeight.value = el.clientHeight || catalogViewportHeight.value
+}
+
+function onCatalogScroll(event: Event) {
+  const el = event.target as HTMLElement
+  catalogScrollTop.value = el.scrollTop
+  if (el.clientHeight) catalogViewportHeight.value = el.clientHeight
+}
 
 // Reader prefs (from settings)
 const fontSize = ref(DEFAULT_READER_PREFS.fontSize)
@@ -319,6 +359,7 @@ const realBookPitchPresets = [
   { value: DEFAULT_TILT_DEG, label: '默认' },
   { value: 52, label: '斜视' },
 ]
+const showThroughActive = (value: number) => Math.abs(realBookLook.value.showThrough - value) < 0.001
 const sheetColumns = ref<ReaderSheetColumns>(DEFAULT_READER_PREFS.sheetColumns ?? 'double')
 /** 分页渲染层：书页模式与真实书籍共用同一套页表舞台，分支点集中在这一个判据上。 */
 const pagedView = computed(() => isRealBook.value || (isClassic.value && readingMode.value === 'screen'))
@@ -348,6 +389,9 @@ const viewportCenterPara = ref(-1)
 // AI state
 const aiLoading = ref(false)
 const cleanRunning = ref(false)
+const cleanJobId = ref('')
+const cleanProgress = ref('')
+const lastCleanOriginal = ref('')
 const aiResult = ref('')
 const aiResultTitle = ref('')
 const cleanBudget = ref<AiBudgetEstimate | null>(null)
@@ -1150,6 +1194,7 @@ function runSelectionAction(id: import('./readerSelection').SelectionActionId) {
     case 'translate': void translateSelectedText(); return
     case 'who': void askSelectedText('person'); return
     case 'backstory': void askSelectedText('backstory'); return
+    case 'relations': openMemoryGraphAt(selectedExcerpt.value); return
     case 'chat': void askSelectionInAgent(); return
   }
 }
@@ -1653,6 +1698,65 @@ const memoryGraphCounts = computed(() => {
   return { people: shown.nodes.length, edges: shown.edges.length }
 })
 
+/**
+ * 关系图的展开状态与「看谁」。
+ *
+ * 入口有三个（人物条目、关系行、正文划词），最后都要落到同一个人身上，
+ * 所以只留一份 focus：谁最近点了谁，图就以谁为中心。
+ */
+const memoryGraphOpen = ref(true)
+const memoryGraphFocus = ref<string | null>(null)
+const memoryGraphPanel = ref<HTMLDetailsElement | null>(null)
+
+/** 选区里出现的最长人名/别名；一个都没命中就取前 12 个字，图会退回默认中心。 */
+function graphNameFromText(text: string): string {
+  const hay = text.trim()
+  if (!hay) return ''
+  let best = ''
+  for (const item of memoryData.value?.characters ?? []) {
+    for (const candidate of [item.name, ...item.aliases]) {
+      const name = candidate.trim()
+      if (name && name.length > best.length && hay.includes(name)) best = name
+    }
+  }
+  return best || Array.from(hay).slice(0, 12).join('')
+}
+
+/** 打开记忆页，并让关系图以某人为中心。 */
+function openMemoryGraphAt(name: string): void {
+  aiAssistantTab.value = 'memory'
+  showAiAssistant.value = true
+  memoryGraphFocus.value = graphNameFromText(name) || null
+  memoryGraphOpen.value = true
+  void nextTick(() => memoryGraphPanel.value?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+}
+
+
+/**
+ * 记忆列表里的显示名：真名揭晓门在列表上同样生效。
+ *
+ * 图在「读到第 N 章」处用代称，列表却写真名的话，同一页会出现两个名字，
+ * 而且列表是最容易被顺手截图外传的地方——它必须和图用同一个口径。
+ */
+const memoryRevealNames = computed(() => {
+  const names = new Map<string, string>()
+  for (const item of memoryData.value?.characters ?? []) {
+    if (!item.reveal) continue
+    const revealIndex = book.value?.chapters?.find((chapter) => chapter.id === item.reveal!.source.chapterId)?.index
+    // 认不出揭晓章 = 证明不了可以显示真名，和图上口径一致。
+    if (revealIndex === undefined || revealIndex > memoryGraphUpto.value) names.set(item.name, item.reveal.alias)
+  }
+  return names
+})
+
+function memoryName(name: string): string {
+  return memoryRevealNames.value.get(name) ?? name
+}
+
+function memoryCharacterLabel(item: AiMemoryCharacter): string {
+  return memoryName(item.name)
+}
+
 async function jumpToAnnotation(a: Annotation) {
   if (!book.value) return
   const ch = chapters.value.find((c) => c.id === a.chapterId)
@@ -1846,9 +1950,8 @@ function stopReaderVisibilityWatch() {
 /**
  * 切出本页：自动滚屏这类帧循环必须停。
  *
- * Reader 在 App 里是 v-show 常驻的，不主动停的话切到书库/设置页后
- * 滚屏仍在背后跑 requestAnimationFrame，渲染进程一直占着 CPU。
- * 阅读位置、沉浸模式、面板状态全部保留，切回不会丢进度。
+ * Reader 的实例由 KeepAlive 保留，或在嵌入场景由 active 控制。
+ * 切出页面时暂停滚屏，避免后台继续占用 CPU；切回仍保留阅读状态。
  */
 watch(readerActive, (active) => {
   if (active) return
@@ -2595,9 +2698,6 @@ async function generateChapterAiMindmap(force: boolean): Promise<void> {
   }
 }
 
-/** 导图全屏时抽屉不能响应 Esc，否则一按 Esc 连抽屉一起关掉。 */
-const mindmapFullscreen = ref(false)
-
 watch(showDrawer, (open) => { if (!open) mindmapFullscreen.value = false })
 
 watch(
@@ -2661,6 +2761,20 @@ const progressSummary = computed(() =>
   readerProgressLabel(chapters.value, currentChapter.value?.id, positionRatio.value),
 )
 const chapterFailHint = computed(() => failAdvice(currentChapter.value?.failCode))
+/**
+ * 全书字数的后台取数。openChapter 会自增 navEpoch，所以这里用自己的序号判断「这次结果还算不算数」，
+ * 不能拿 navEpoch 比——那样开完章立刻就被判成过期，统计永远填不上。
+ */
+let charStatsSeq = 0
+
+async function loadChapterCharStats(bookId: string) {
+  const seq = ++charStatsSeq
+  const stats = await window.api.library.readBookStats?.(bookId).catch(() => null)
+  if (seq !== charStatsSeq || book.value?.id !== bookId) return
+  // 读到结果时当前章已经就地填过字数，二者同源，覆盖不会跳变。
+  bookChapterChars.value = Object.fromEntries((stats?.stats ?? []).map((item) => [item.chapterId, Math.max(0, item.chars)]))
+}
+
 async function loadBook(bookId: string) {
   assistantBudgets.value = {}
   // 换书也是一次「进入阅读页」：新书不能沿用上一本展开着的工具层。
@@ -2707,9 +2821,10 @@ async function loadBook(bookId: string) {
     // 追剧状态是主进程的真源：开书就拉一次，界面才知道该显示哪种模式、排了几章。
     void loadAssistantMaterial()
     chapters.value = res.book.chapters
-    const stats = await window.api.library.readBookStats?.(bookId).catch(() => null)
-    if (epoch !== navEpoch) return
-    bookChapterChars.value = Object.fromEntries((stats?.stats ?? []).map((item) => [item.chapterId, Math.max(0, item.chars)]))
+    // 全书字数只喂加权阅读进度，换了本书也不能把旧书的数带过来。
+    bookChapterChars.value = {}
+    // 6928 章的书要读十几秒盘：绝不挡在开章之前，开完章再后台补。
+    void loadChapterCharStats(bookId)
     currentChapter.value = null
     lostHighlightIds.value = new Set()
     await reloadAnnotations()
@@ -2779,6 +2894,9 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
     if (res.chapter) {
       currentChapter.value = { ...ch, status: res.chapter.status, failCode: res.chapter.failCode }
       chapterBody.value = res.chapter.body || ''
+      // 当前章的字数就地填上（正文就在手里）：全书统计还在后台读盘时，
+      // 进度条的分子也不该是 0。
+      if (currentChapter.value.id) bookChapterChars.value[currentChapter.value.id] = chapterBody.value.length
       hasBodyRaw.value = Boolean(res.chapter.bodyRaw) && res.chapter.bodyRaw !== res.chapter.body
       
       // Trigger fade-in animation by toggling class
@@ -3442,6 +3560,16 @@ function setCatalogItemRef(chapterId: string, element: unknown) {
 
 async function scrollCatalogToCurrent() {
   await nextTick()
+  const rows = filteredCatalog.value
+  const index = currentChapter.value ? rows.findIndex((chapter) => chapter.id === currentChapter.value!.id) : -1
+  const scroller = catalogScrollRef.value
+  // 虚拟滚动下当前章那一行可能还没渲染，scrollIntoView 找不到元素：直接按行高定位。
+  if (index >= 0 && scroller) {
+    syncCatalogViewport()
+    scroller.scrollTop = Math.max(0, index * CATALOG_ROW_HEIGHT - scroller.clientHeight / 2 + CATALOG_ROW_HEIGHT / 2)
+    catalogScrollTop.value = scroller.scrollTop
+    await nextTick()
+  }
   const id = currentChapter.value?.id
   if (id) catalogItemRefs.get(id)?.scrollIntoView({ block: 'center' })
 }
@@ -3589,9 +3717,13 @@ async function runCleanBody(confirmOverBudget: boolean) {
   cleanRunning.value = true
   aiResultTitle.value = '清正文'
   try {
-    const res = await window.api.ai.clean(book.value.id, currentChapter.value.id, confirmOverBudget)
+    const jobId = `clean-${Date.now()}`
+    cleanJobId.value = jobId
+    cleanProgress.value = '准备清理…'
+    const res = await window.api.ai.clean(book.value.id, currentChapter.value.id, confirmOverBudget, jobId)
     if (res.ok) {
       aiResult.value = res.result.cleaned
+      lastCleanOriginal.value = res.result.original
       lastCleanBudget.value = res.budget
       showAiOutput()
       void loadAssistantMaterial()
@@ -3611,6 +3743,8 @@ async function runCleanBody(confirmOverBudget: boolean) {
   } finally {
     aiLoading.value = false
     cleanRunning.value = false
+    cleanJobId.value = ''
+    cleanProgress.value = ''
   }
 }
 
@@ -3645,6 +3779,12 @@ async function copyAiResult() {
 
 async function applyCleanedBody() {
   if (!book.value || !currentChapter.value || !aiResult.value) return
+  // 清理结果基于当时那份正文：中途换源、重下或手修过就拒绝覆盖，让用户重新清一次。
+  const current = await window.api.library.readChapter(book.value.id, currentChapter.value.id)
+  if (lastCleanOriginal.value && (!current.chapter || current.chapter.body !== lastCleanOriginal.value)) {
+    message.error('正文在清理后已发生变化，已拒绝覆盖。请重新生成清理预览。')
+    return
+  }
   await window.api.library.updateChapterBody(book.value.id, currentChapter.value.id, aiResult.value)
   chapterPrefetch.invalidate(book.value.id, currentChapter.value.id)
   chapterBody.value = aiResult.value
@@ -3984,13 +4124,12 @@ async function testAiConnection() {
  * 笔记库（Craft）：端点含私有 linkid，视同凭据。
  * 渲染层只拿「已配置」布尔值，明文永远不回显；填写后立即测试连接。
  */
-const craftUrl = ref('')
 const craftTesting = ref(false)
 const craftMessage = ref('')
 const craftMessageType = ref<'success' | 'error'>('success')
 const craftTools = ref<Array<{ toolName: string; title: string; description: string; readOnly: boolean }>>([])
 const craftConfigured = ref(false)
-const craftUnreadable = ref(false)
+const craftEndpoint = ref('')
 
 /**
  * ima（腾讯 ima.copilot）：两个凭据字段 + 可选知识库。
@@ -4012,6 +4151,12 @@ async function refreshImaState() {
     imaConfigured.value = settings.imaConfigured === true
     imaUnreadable.value = settings.imaUnreadable === true
     imaKnowledgeBaseId.value = settings.imaKnowledgeBaseId ?? ''
+    // 重开阅读器时选择器要有选项：只恢复了 configured 与选中 id 的话，下拉框里
+    // 只剩「只用笔记检索」，读者没法换库，也没法把清掉的选项恢复回来。
+    if (imaConfigured.value) {
+      const bases = await window.api.ima.listKnowledgeBases()
+      if (bases.ok) imaKnowledgeBases.value = bases.knowledgeBases
+    }
   } catch {
     // 读设置失败不打断侧栏。
   }
@@ -4080,26 +4225,20 @@ async function removeIma() {
 
 async function refreshCraftState() {
   try {
-    const settings = await window.api.settings.get()
-    craftConfigured.value = settings.craftMcpUrlConfigured === true
-    craftUnreadable.value = settings.craftMcpUrlUnreadable === true
+    const res = await window.api.craft.status()
+    craftConfigured.value = res.state.configured
+    craftEndpoint.value = res.state.endpoint
   } catch {
-    // 读设置失败不打断侧栏使用，按未配置显示。
+    // 读状态失败不打断侧栏使用，按未配置显示。
   }
 }
 
-async function saveCraft() {
-  const trimmed = craftUrl.value.trim()
-  if (!trimmed) {
-    craftMessage.value = '请填写 Craft MCP 端点'
-    craftMessageType.value = 'error'
-    return
-  }
+/** 读侧不另配端点：连的就是「Crafty 联动」里的地址与写入令牌，这里只测试与断开。 */
+async function testCraft() {
   if (craftTesting.value) return
   craftTesting.value = true
   craftMessage.value = ''
   try {
-    await window.api.settings.set({ craftMcpUrl: trimmed })
     const tested = await window.api.mcp.testConnection()
     if (!tested.ok) {
       craftMessage.value = tested.message
@@ -4108,33 +4247,29 @@ async function saveCraft() {
     }
     const listed = await window.api.mcp.listTools()
     if (listed.ok) craftTools.value = listed.tools
-    craftUrl.value = ''
-    craftConfigured.value = true
-    craftUnreadable.value = false
     craftMessage.value = `已连接，${tested.tools} 个只读工具可用`
     craftMessageType.value = 'success'
   } catch (error) {
-    craftMessage.value = error instanceof Error ? error.message : '保存失败'
+    craftMessage.value = error instanceof Error ? error.message : '测试失败'
     craftMessageType.value = 'error'
   } finally {
     craftTesting.value = false
   }
 }
 
-async function removeCraft() {
+/** 只断开会话，不清 Crafty 连接配置：推送还在用它。 */
+async function disconnectCraftSession() {
   craftTesting.value = true
   try {
     await window.api.mcp.disconnect()
-    await window.api.settings.set({ craftMcpUrl: '' })
-    craftConfigured.value = false
-    craftUnreadable.value = false
     craftTools.value = []
-    craftMessage.value = '已断开'
+    craftMessage.value = '已断开本轮连接'
     craftMessageType.value = 'success'
   } finally {
     craftTesting.value = false
   }
 }
+
 
 /** 状态条上的「已读至」：没有进度就直说，别显示一个空章节名。 */
 const readUptoTitle = computed(() => {
@@ -4149,6 +4284,10 @@ const readUptoTitle = computed(() => {
  */
 /** 问答列表里真正能滚的容器：body 自己 overflow:hidden，得往上找第一个真会滚的祖先。 */
 function chatScrollContainer(): HTMLElement | null {
+  // 真正滚动的是消息列表：输入行在 .sider-bottom-dock 里，和消息区是兄弟，
+  // 从输入行往上找永远找不到滚动容器。
+  const list = document.querySelector<HTMLElement>('.chat-messages')
+  if (list) return list
   let el = document.querySelector('.chat-input-row')?.parentElement ?? null
   while (el && el !== document.body) {
     if (el.scrollHeight > el.clientHeight + 4 && getComputedStyle(el).overflowY !== 'visible') break
@@ -4174,14 +4313,36 @@ async function pinChatToBottom() {
  * 用户主动上滚翻历史就不打断他，免得回答一出来就被拽回底部。
  */
 async function followChatIfAtBottom() {
-  await nextTick()
   const el = chatScrollContainer()
-  if (!el || chatNearBottom(el)) {
-    if (el) el.scrollTop = el.scrollHeight
-  }
+  // 更新前记录是否停在底部，内容增长后保持跟随。
+  const stick = el ? chatNearBottom(el) : false
+  await nextTick()
+  if (el && stick) el.scrollTop = el.scrollHeight
 }
 watch(showAiAssistant, (open) => { if (open) void pinChatToBottom() })
 watch(aiAssistantTab, (tab) => { if (tab === 'qa' && showAiAssistant.value) void pinChatToBottom() })
+watch(() => assistantStages.value[cleanJobId.value], (stage) => {
+  if (cleanJobId.value && stage?.detail) cleanProgress.value = stage.detail
+})
+
+// 末章读完也要即时上报，不依赖切到下一章。
+const finishedReported = new Set<string>()
+watch(positionRatio, async (ratio) => {
+  const target = book.value
+  const chapter = currentChapter.value
+  if (!target || !chapter || !chapterReady.value || ratio < 0.999 || finishedReported.has(chapter.id)) return
+  finishedReported.add(chapter.id)
+  const outcome = await readerProgress.writeNow().catch(() => 'failed')
+  if (outcome === 'failed') {
+    finishedReported.delete(chapter.id)
+    return
+  }
+  if (book.value?.id === target.id && currentChapter.value?.id === chapter.id) {
+    void reportFinishedChapter({ bookId: target.id, chapterId: chapter.id, ratio })
+  }
+})
+watch(() => book.value?.id, () => finishedReported.clear())
+
 // 跟随的触发点：消息条数变化（新的一轮）与流式过程中 content 增长都拉一次，
 // 但都只在本就靠近底部时才真正滚动。
 watch(() => chatMessages.value.length, () => { if (showAiAssistant.value && aiAssistantTab.value === 'qa') void followChatIfAtBottom() })
@@ -4243,8 +4404,20 @@ watch(renderedCount, (count) => {
     scrollRatioView.value = currentChapterRatio(contentRef.value)
   }
 })
-watch(showDrawer, (open) => { if (open && drawerTab.value === 'catalog') void scrollCatalogToCurrent() })
-watch(drawerTab, (tab) => { if (tab === 'catalog' && showDrawer.value) void scrollCatalogToCurrent() })
+watch(showDrawer, (open) => {
+  if (!open) return
+  void nextTick(syncCatalogViewport)
+  if (drawerTab.value === 'catalog') void scrollCatalogToCurrent()
+})
+watch(drawerTab, (tab) => {
+  if (tab !== 'catalog' || !showDrawer.value) return
+  void nextTick(syncCatalogViewport)
+  void scrollCatalogToCurrent()
+})
+watch(catalogQuery, () => {
+  catalogScrollTop.value = 0
+  if (catalogScrollRef.value) catalogScrollRef.value.scrollTop = 0
+})
 watch([showDrawer, showMap, showAiAssistant, showSearch, showMarks], (open) => {
   if (!isRealBook.value || !open.some(Boolean)) return
   activeBottomPanel.value = null
@@ -4402,6 +4575,9 @@ onMounted(async () => {
           : `本次处理 ${event.memoryUpdate.processedChapters} 章，新增或更新 ${event.memoryUpdate.changedItems} 条记忆。`
             + (event.memoryUpdate.remainingChapters > 0
               ? `剩余 ${event.memoryUpdate.remainingChapters} 章未处理。`
+              : '')
+            + (event.memoryUpdate.rejectedItems > 0
+              ? `另有 ${event.memoryUpdate.rejectedItems} 条因缺证据或字段不全被丢弃。`
               : ''))
       } else if (!event.ok) {
         message.error(event.message)
@@ -4683,6 +4859,7 @@ onUnmounted(() => {
             :renderer="bookView === 'realbook' ? realBookRenderer : 'css'"
             :desk="realBookLook.desk"
             :endpaper="realBookLook.endpaper"
+            :show-through="realBookLook.showThrough"
             :book-title="book?.title ?? ''"
             :book-author="book?.author ?? ''"
             :book-id="book?.id ?? ''"
@@ -4886,6 +5063,11 @@ onUnmounted(() => {
                   <template v-if="realBookRenderer === 'webgl'">
                     <div class="control-label">书桌</div>
                     <div class="option-grid" role="group" aria-label="书桌材质"><button v-for="item in realBookDeskOptions" :key="item.id" type="button" :class="{ active: realBookLook.desk === item.id }" :aria-pressed="realBookLook.desk === item.id" @click="realBookLook.desk = item.id"><i class="real-book-swatch" :style="{ background: item.swatch }"></i>{{ item.label }}</button></div>
+                    <div class="control-label">透墨</div>
+                    <div class="option-grid" role="group" aria-label="透墨强度">
+                      <button v-for="item in REALBOOK_SHOW_THROUGH_OPTIONS" :key="item.value" type="button" :class="{ active: showThroughActive(item.value) }" :aria-pressed="showThroughActive(item.value)" @click="realBookLook.showThrough = item.value">{{ item.label }}</button>
+                    </div>
+                    <div class="control-label">透墨模拟纸张透印：「关」完全关闭，「强」接近旧版效果。</div>
                     <div class="control-label">衬纸</div>
                     <div class="option-grid" role="group" aria-label="衬纸颜色"><button v-for="item in realBookEndpaperOptions" :key="item.id" type="button" :class="{ active: realBookLook.endpaper === item.id }" :aria-pressed="realBookLook.endpaper === item.id" @click="realBookLook.endpaper = item.id"><i class="real-book-swatch" :style="{ background: item.swatch }"></i>{{ item.label }}</button></div>
                   </template>
@@ -5042,6 +5224,7 @@ onUnmounted(() => {
         :width="drawerTab === 'mindmap' ? 560 : 320"
         :theme="realBookDrawerTheme"
         :theme-overrides="realBookDrawerThemeOverrides"
+        :trap-focus="!mindmapFullscreen"
       >
         <n-config-provider abstract :theme="realBookDrawerTheme" :theme-overrides="realBookDrawerThemeOverrides">
         <n-drawer-content :class="{ 'reader-drawer-realbook': isRealBook }" :title="drawerTab === 'mindmap' ? '章节导图' : '目录'">
@@ -5067,23 +5250,29 @@ onUnmounted(() => {
           </div>
           <template v-if="drawerTab === 'catalog'">
             <n-input v-model:value="catalogQuery" clearable placeholder="过滤目录" style="margin-bottom:12px" />
-            <n-list hoverable clickable>
-              <n-list-item
-                v-for="ch in filteredCatalog"
-                :key="ch.id"
-                @click="goToChapterId(ch.id)"
-              >
-                <div :ref="(element) => setCatalogItemRef(ch.id, element)" :class="['ch-item', { active: ch.id === currentChapter?.id }]">
-                  <span>{{ ch.title }}</span>
-                  <n-tag v-if="catalogBadge(ch) === 'failed'" size="tiny" type="error">{{ ch.failCode ? FAIL_CODE_ZH[ch.failCode] : '失败' }}</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'pending'" size="tiny">未下</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'empty'" size="tiny" type="warning">空</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'unlocked'" size="tiny" type="success">恢复</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'current'" size="tiny" type="info">当前</n-tag>
-                  <n-tag v-else-if="catalogBadge(ch) === 'read'" size="tiny">已读</n-tag>
+            <!-- 只渲染视口内的章节行：几千章的书一次性挂满 DOM 会让点开目录卡好几秒 -->
+            <div ref="catalogScrollRef" class="catalog-scroll" data-catalog-scroll @scroll.passive="onCatalogScroll">
+              <div class="catalog-spacer" :style="{ height: `${filteredCatalog.length * CATALOG_ROW_HEIGHT}px` }">
+                <div class="catalog-rows" :style="{ transform: `translateY(${catalogWindowStart * CATALOG_ROW_HEIGHT}px)` }">
+                  <div
+                    v-for="ch in catalogWindow"
+                    :key="ch.id"
+                    class="catalog-row"
+                    @click="goToChapterId(ch.id)"
+                  >
+                    <div :ref="(element) => setCatalogItemRef(ch.id, element)" :class="['ch-item', { active: ch.id === currentChapter?.id }]">
+                      <span class="catalog-title">{{ ch.title }}</span>
+                      <n-tag v-if="catalogBadge(ch) === 'failed'" size="tiny" type="error">{{ ch.failCode ? FAIL_CODE_ZH[ch.failCode] : '失败' }}</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'pending'" size="tiny">未下</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'empty'" size="tiny" type="warning">空</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'unlocked'" size="tiny" type="success">恢复</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'current'" size="tiny" type="info">当前</n-tag>
+                      <n-tag v-else-if="catalogBadge(ch) === 'read'" size="tiny">已读</n-tag>
+                    </div>
+                  </div>
                 </div>
-              </n-list-item>
-            </n-list>
+              </div>
+            </div>
           </template>
           <ReaderMindmap
             v-else
@@ -5224,6 +5413,7 @@ onUnmounted(() => {
               <template v-else>服务未返回 token 用量。</template>
             </div>
             <div v-if="bookUsage" class="subtle">本书累计 {{ bookUsage.calls }} 次模型调用，服务已报告输入 {{ bookUsage.inputTokens }} / 输出 {{ bookUsage.outputTokens }} tokens。</div>
+            <div v-if="currentAssistantBudget" class="subtle"><strong>本次发送范围</strong>：{{ currentAssistantBudget.range }} · {{ currentAssistantBudget.sentCharacters }} 字 / {{ currentAssistantBudget.estimatedTokens }} tokens（估算）</div>
             <div v-if="currentAssistantBudget && currentAssistantBudget.sentCharacters > 20000" class="subtle">本次预计 {{ currentAssistantBudget.sentCharacters }} 字，接近 30000 字单次预算。</div>
             <div v-if="autoBudget" class="subtle">
               本书 {{ autoBudget.month }} 自动任务：已用约 {{ autoBudget.usedTokens }} / {{ autoBudget.limitTokens }} tokens，剩余约 {{ autoBudget.remainingTokens }} tokens。
@@ -5269,8 +5459,14 @@ onUnmounted(() => {
                   图放在这里只是第二个入口，不该让每次进记忆页都要滚过一张画。
                   只有真的有 relations 才渲染，空记忆不该占一个折叠标题。
                 -->
-                <details v-if="memoryData?.characters?.length || memoryData?.relations?.length" class="memory-graph-panel" open>
-                  <summary class="memory-graph-panel-summary">人物关系网 · {{ memoryGraphCounts.people }} 人 / {{ memoryGraphCounts.edges }} 条关系</summary>
+                <details
+                  v-if="memoryData?.characters?.length || memoryData?.relations?.length"
+                  ref="memoryGraphPanel"
+                  class="memory-graph-panel"
+                  :open="memoryGraphOpen"
+                  @toggle="memoryGraphOpen = ($event.target as HTMLDetailsElement).open"
+                >
+                  <summary class="memory-graph-panel-summary">人物关系图 · {{ memoryGraphCounts.people }} 人 / {{ memoryGraphCounts.edges }} 条关系</summary>
                   <!--
                     进度控制：默认停在当前章，图里只有读者已经读到的关系。
                     滑块上界就是当前章，读者也不能把自己往前拨（那就又是剧透）。
@@ -5293,6 +5489,7 @@ onUnmounted(() => {
                     :memory="memoryData"
                     :chapters="book?.chapters"
                     :upto-chapter-index="memoryGraphUpto"
+                    :focus="memoryGraphFocus"
                     @jump="jumpToMemorySource"
                   />
                 </details>
@@ -5337,12 +5534,13 @@ onUnmounted(() => {
                   <section v-if="visibleMemoryCharacters.length" class="memory-section is-characters">
                     <h3>人物</h3>
                     <details v-for="item in visibleMemoryCharacters" :key="item.id" class="memory-item">
-                      <summary><strong>{{ item.name }}</strong><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
+                      <summary><strong>{{ memoryCharacterLabel(item) }}</strong><span v-if="memoryRevealNames.has(item.name)" class="memory-reveal-tag">真名未揭晓</span><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
                       <p>{{ item.role }} · {{ item.status }}</p><p v-if="item.aliases.length">别名：{{ item.aliases.join('、') }}<span v-if="item.userEditedAliases">（用户修正）</span></p><p>{{ item.summary }}<span v-if="item.userEditedSummary">（用户修正）</span></p>
                       <button v-for="source in item.sources" :key="source.id" class="memory-source" type="button" :disabled="memorySourceJumping" @click="jumpToMemorySource(source)">{{ source.chapterTitle }} · 第 {{ source.paragraphIndex + 1 }} 段：{{ source.excerpt }} · 查看原文</button>
                       <div class="memory-item-actions">
                         <button class="chat-chip" type="button" @click="editingMemoryId = editingMemoryId === item.id ? '' : item.id">{{ editingMemoryId === item.id ? '收起修正' : '修正' }}</button>
                         <n-button v-if="item.accuracy === 'normal'" text type="warning" :disabled="assistantSaveRetrying" @click="markMemoryItem('character', item)">标记不准确</n-button>
+                        <button class="chat-chip" type="button" @click="openMemoryGraphAt(item.name)">在图中查看</button>
                       </div>
                       <div v-if="editingMemoryId === item.id" class="memory-edit-form">
                       <n-input :value="aliasDrafts[item.id] ?? item.aliases.join('、')" size="small" placeholder="纠正别名，用顿号分隔" @update:value="(value: string) => { aliasDrafts[item.id] = value }" />
@@ -5358,12 +5556,13 @@ onUnmounted(() => {
                   <section v-if="visibleMemoryRelations.length" class="memory-section is-relations">
                     <h3>关系</h3>
                     <details v-for="item in visibleMemoryRelations" :key="item.id" class="memory-item">
-                      <summary><strong>{{ item.from }} — {{ item.to }}：{{ item.relation }}</strong><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
+                      <summary><strong>{{ memoryName(item.from) }} — {{ memoryName(item.to) }}：{{ item.relation }}</strong><span v-if="item.accuracy !== 'normal'" class="memory-accuracy-tag">{{ item.accuracy === 'review' ? '待复核' : '存疑' }}</span></summary>
                       <p>{{ item.status }} · {{ item.summary }}<span v-if="item.userEditedSummary">（用户修正）</span></p>
                       <button v-for="source in item.sources" :key="source.id" class="memory-source" type="button" :disabled="memorySourceJumping" @click="jumpToMemorySource(source)">{{ source.chapterTitle }} · 第 {{ source.paragraphIndex + 1 }} 段：{{ source.excerpt }} · 查看原文</button>
                       <div class="memory-item-actions">
                         <button class="chat-chip" type="button" @click="editingMemoryId = editingMemoryId === item.id ? '' : item.id">{{ editingMemoryId === item.id ? '收起修正' : '修正' }}</button>
                         <n-button v-if="item.accuracy === 'normal'" text type="warning" :disabled="assistantSaveRetrying" @click="markMemoryItem('relation', item)">标记不准确</n-button>
+                        <button class="chat-chip" type="button" @click="openMemoryGraphAt(item.from)">在图中查看</button>
                       </div>
                       <div v-if="editingMemoryId === item.id" class="memory-edit-form">
                       <n-input v-model:value="summaryDrafts[item.id]" type="textarea" :rows="2" placeholder="修正这条记忆的说明" />
@@ -5689,6 +5888,7 @@ onUnmounted(() => {
                   <div v-if="aiResultTitle === '清正文' && lastCleanBudget">
                     预计发送：{{ lastCleanBudget.chapterCount }} 章 / {{ lastCleanBudget.paragraphCount }} 段，约 {{ lastCleanBudget.sentCharacters }} 字 / {{ lastCleanBudget.estimatedTokens }} tokens（估算）
                   </div>
+                  <div v-if="aiResultTitle === '清正文' && cleanProgress" class="subtle">{{ cleanProgress }}</div>
                   <div v-else-if="!aiResult" class="subtle">清正文、翻译这类一次性结果会显示在这里。</div>
                 </div>
                 <div v-if="aiResult && aiResultTitle === '清正文'" class="ai-result output-result-card">{{ aiResult }}</div>
@@ -5815,25 +6015,16 @@ onUnmounted(() => {
             </div>
           </section>
 
-          <!-- 笔记库（Craft）：端点含私有 linkid，视同凭据，只加密存本机；这里只做填写与测试。 -->
+          <!-- 检索与推送共用 Crafty 联动凭据。 -->
           <section class="ai-settings-section">
-            <div class="ai-settings-label">笔记库（Craft）</div>
+            <div class="ai-settings-label">笔记库（Crafty）</div>
             <div class="ai-settings-hint">
-              <span v-if="craftConfigured">已连接，对话里可以检索你的 Craft 笔记。</span>
-              <span v-else-if="craftUnreadable">已保存的端点在本机无法解密，请重新填写。</span>
-              <span v-else>填入 Craft 分享的 MCP 端点，对话时 AI 可检索你的笔记。</span>
+              <span v-if="craftConfigured">已连接 {{ craftEndpoint }}，对话里可以检索你的 Crafty 文档；推送与检索共用这一份凭据。</span>
+              <span v-else>还没配置。到 设置 →「Crafty 联动」填地址与写入令牌，检索会跟着一起可用。</span>
             </div>
-            <n-input
-              v-model:value="craftUrl"
-              type="password"
-              size="small"
-              show-password-on="click"
-              placeholder="https://mcp.craft.do/links/…/mcp"
-              :disabled="craftTesting"
-            />
             <div class="ai-settings-row">
-              <n-button size="tiny" type="primary" :loading="craftTesting" @click="saveCraft">保存并测试</n-button>
-              <n-button v-if="craftConfigured" size="tiny" :disabled="craftTesting" @click="removeCraft">断开</n-button>
+              <n-button size="tiny" type="primary" :loading="craftTesting" :disabled="!craftConfigured" @click="testCraft">测试检索</n-button>
+              <n-button v-if="craftTools.length" size="tiny" :disabled="craftTesting" @click="disconnectCraftSession">断开本轮连接</n-button>
             </div>
             <div v-if="craftMessage" class="ai-settings-hint" :class="{ 'is-error': craftMessageType === 'error' }">{{ craftMessage }}</div>
             <div v-if="craftTools.length" class="ai-settings-hint">
@@ -7477,6 +7668,38 @@ onUnmounted(() => {
 }
 
 /* 底片也用字色半透明：浅底深字、暗底浅字都成立，不会出现「浅底 + 浅字」 */
+/* 目录虚拟滚动：外层只负责滚动，内层按「行数 × 行高」撑出整本目录的高度，
+   渲染窗口用 translateY 定位到当前视口起点。 */
+.catalog-scroll {
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.catalog-spacer {
+  position: relative;
+}
+
+.catalog-row {
+  height: 40px;
+  overflow: hidden;
+}
+
+.catalog-row .ch-item {
+  height: 40px;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+.catalog-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 8px;
+}
+
 .drawer-tabs {
   display: flex;
   gap: 4px;
@@ -7821,6 +8044,18 @@ onUnmounted(() => {
 .wordbook-term:focus-visible {
   outline: 2px solid var(--r-focus);
   outline-offset: 2px;
+}
+
+/* 「真名未揭晓」是提示不是警告：用中性灰，别和存疑/待复核抢注意力。 */
+.memory-reveal-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(120, 128, 112, 0.14);
+  color: #6b7264;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .memory-accuracy-tag {

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NConfigProvider, NMessageProvider, darkTheme, lightTheme, zhCN, dateZhCN } from 'naive-ui'
 import type { GlobalThemeOverrides } from 'naive-ui'
 import type { Skin } from '@shared/types'
-import BrowsePage from './pages/Browse.vue'
-import LibraryPage from './pages/Library.vue'
-import ReaderPage from './pages/Reader.vue'
-import SettingsPage from './pages/Settings.vue'
+// 四个页面按需加载：阅读器带着 three.js / WebGL 舞台、书库带着整张书架视图，
+// 静态 import 会让开机时先解析近 5MB 的 JS 才出现第一屏。
+const BrowsePage = defineAsyncComponent(() => import('./pages/Browse.vue'))
+const LibraryPage = defineAsyncComponent(() => import('./pages/Library.vue'))
+const ReaderPage = defineAsyncComponent(() => import('./pages/Reader.vue'))
+const SettingsPage = defineAsyncComponent(() => import('./pages/Settings.vue'))
 import type { DownloadProgress } from '@shared/types'
 
 type Tab = 'browse' | 'library' | 'reader' | 'settings'
@@ -229,16 +231,6 @@ onMounted(async () => {
   } catch {
     /* 设置读不到就沿用快照 */
   }
-  try {
-    const { books } = await window.api.library.list()
-    const withProgress = books.filter((b) => b.progress)
-    if (withProgress.length === 0) return
-    withProgress.sort((a, b) => (b.progress!.updatedAt || '').localeCompare(a.progress!.updatedAt || ''))
-    currentBookId.value = withProgress[0].id
-    tab.value = 'reader'
-  } catch {
-    /* first launch / empty library */
-  }
 })
 
 onUnmounted(() => {
@@ -287,8 +279,11 @@ onUnmounted(() => {
           </div>
         </aside>
         <section class="main">
+          <!-- KeepAlive + v-if：页面首次进入才加载代码，之后保留实例状态（滚动位置、未提交的编辑）。
+               原先四个页面用 v-show 同时常驻，等于开机就把整站的 JS 全解析一遍。 -->
+          <KeepAlive>
           <BrowsePage
-            v-show="tab === 'browse'"
+            v-if="tab === 'browse'"
             :active="tab === 'browse'"
             :prefill-url="browsePrefillUrl"
             :prefill-nonce="browsePrefillNonce"
@@ -298,7 +293,7 @@ onUnmounted(() => {
             @open-web-book="openWebBook"
           />
           <LibraryPage
-            v-show="tab === 'library'"
+            v-else-if="tab === 'library'"
             :active="libraryActive"
             @open-book="openBook"
             @go-browse="goBrowse"
@@ -306,7 +301,7 @@ onUnmounted(() => {
             @go-settings="tab = 'settings'"
           />
           <ReaderPage
-            v-show="tab === 'reader'"
+            v-else-if="tab === 'reader'"
             :active="tab === 'reader'"
             :book-id="currentBookId"
             @back="backToLibrary"
@@ -315,13 +310,14 @@ onUnmounted(() => {
             @go-settings="tab = 'settings'"
           />
           <SettingsPage
-            v-show="tab === 'settings'"
+            v-else
             :active="tab === 'settings'"
             :prefill-host="ruleHostPrefill"
             :prefill-nonce="ruleHostNonce"
             :skin="skin"
             @change-skin="onChangeSkin"
           />
+          </KeepAlive>
         </section>
       </div>
     </n-message-provider>

@@ -1,4 +1,11 @@
-import { FiltersEngine, Request } from '@ghostery/adblocker'
+import type { FiltersEngine } from '@ghostery/adblocker'
+import { lazyRequire } from './lazyRequire'
+
+/**
+ * 广告拦截引擎首次 require 实测 1.7s，而它只在浏览页真的开始拦请求时才需要：
+ * 开机、书库、阅读器都用不到，所以推迟到第一次解析 / 反序列化时再加载。
+ */
+const adblock = () => lazyRequire<typeof import('@ghostery/adblocker')>('@ghostery/adblocker')
 import type { Session } from 'electron'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -73,6 +80,7 @@ async function fetchAdGuardList(fetchImpl: typeof fetch): Promise<string> {
 }
 
 function parseNetworkRules(list: string): FiltersEngine {
+  const { FiltersEngine } = adblock()
   return FiltersEngine.parse(list, {
     loadNetworkFilters: true,
     loadExceptionFilters: true,
@@ -118,7 +126,7 @@ export class BrowserAdRequestFilter {
     const pageHost = hostOf(pageUrl)
     if (!pageHost || this.disabledHosts.has(pageHost) || !hostOf(details.url)) return false
     try {
-      const request = Request.fromRawDetails({
+      const request = adblock().Request.fromRawDetails({
         url: details.url,
         sourceUrl: sourceUrl(details, pageUrl),
         type: details.resourceType,
@@ -145,7 +153,7 @@ export class BrowserAdRequestFilter {
         readFile(join(this.cacheDir, ENGINE_FILE)),
         readFile(join(this.cacheDir, META_FILE), 'utf-8').catch(() => ''),
       ])
-      this.engine = FiltersEngine.deserialize(binary)
+      this.engine = adblock().FiltersEngine.deserialize(binary)
       const meta = JSON.parse(metaRaw) as CacheMeta
       if (meta.source === ADGUARD_BASE_URL && Number.isFinite(meta.updatedAt)) this.updatedAt = meta.updatedAt
     } catch { /* no compatible cache; CSS filtering still works */ }

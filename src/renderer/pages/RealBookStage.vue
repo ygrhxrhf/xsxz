@@ -57,6 +57,7 @@ import {
   type RealBookDesk,
   type RealBookEndpaper,
 } from './realBookWebGLModel'
+import { DEFAULT_INK_SHOW_THROUGH } from './realBookPaperMaterial'
 import { localOfMerged, windowIndexOf, type RealBookWindow, type RealBookWindowChapter } from './realBookWindow'
 import { readerWheelIntent } from './realBookViewGestures'
 import { canPageFrom, pageKeyDirection } from './realBookReaderKeyboard'
@@ -128,6 +129,8 @@ const props = withDefaults(defineProps<{
   desk?: RealBookDesk
   /** WebGL 封内衬纸；CSS 3D 回退忽略。 */
   endpaper?: RealBookEndpaper
+  /** WebGL 透墨强度：纸的另一面墨迹以多大权重透进当前面（0 = 关）；CSS 3D 回退忽略。 */
+  showThrough?: number
   /** 合上时的封面书名与作者。 */
   bookTitle?: string
   bookAuthor?: string
@@ -181,6 +184,7 @@ const props = withDefaults(defineProps<{
   renderer: 'css',
   desk: 'walnut',
   endpaper: 'ivory',
+  showThrough: DEFAULT_INK_SHOW_THROUGH,
   bookTitle: '',
   bookAuthor: '',
   bookId: '',
@@ -2336,6 +2340,7 @@ defineExpose({
         :muted="webglMuted"
         :desk="desk"
         :endpaper="endpaper"
+        :show-through="showThrough"
         :single-page="phone"
         :page-width="layout.pageWidth"
         :page-height="layout.pageHeight"

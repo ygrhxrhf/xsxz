@@ -297,7 +297,7 @@
 
 `SettingsUpdate.proxyPassword` 单独提交明文密码，落盘经 `safeStorage`；空串清除。`settings.get` 永不返回代理密码明文，只给 `passwordConfigured`。
 
-作用范围是浏览与下载共用的 `persist:novel` 分区（`src/main/proxy.ts` 的 `applyProxyToSession`）：一处设置，浏览能打开的页面下载就走得通。应用代理后会调 `closeAllConnections()` 断开在途连接——Chromium 的 `setProxy` 只影响**之后**建立的连接，不断旧连接会出现「改了设置但还要开系统代理才生效」。
+作用范围是浏览与下载共用的 `persist:novel` 分区（`src/main/proxy.ts` 的 `applyProxyToSession`）：一处设置，浏览能打开的页面下载就走得通。同一份设置也应用到 `defaultSession`：AI / 向量 / TTS / 封面图在主进程用 `net.fetch`（`src/main/aiFetch.ts`）发出，跟随这个会话的代理，因此需要代理才能访问的模型服务与浏览共用同一条出口。应用代理后会调 `closeAllConnections()` 断开在途连接——Chromium 的 `setProxy` 只影响**之后**建立的连接，不断旧连接会出现「改了设置但还要开系统代理才生效」。
 
 **断连前必须先等一小段**（`PROXY_SETTLE_BEFORE_CLOSE_MS`，当前 300ms）。实测（Electron 43 / Chrome 150，2026-11-03）：当代理指向一个**已经死掉**的本地进程（内核被 kill 但配置还指着它）时，网络层积压着大量到死端口的连接，此时「改代理 + **立刻** `closeAllConnections`」会让 network service 崩掉（`Network service crashed or was terminated`），会话随即不可用，用户看到的是「整个软件的网络坏了」。复现矩阵：只 close 不改代理 → 不崩；改 direct 不 close → 不崩；改 direct + 立刻 close → **崩 2 次**；改 direct + 等 300ms + close → **不崩且会话可用**。断连本身失败不当作换代理失败（代理已经切过去了），`setProxy` 失败才返回 `{ ok: false }`。
 
@@ -458,6 +458,52 @@
 - `sync.signOut` 只清本机令牌，不动云端已存的数据。
 - 登录与同步状态落盘在 `%APPDATA%/spbf/sync-account.json`（与 `settings.json` 同目录）。
 
+## Crafty 联动
+
+把一本书的**读书产物**推成 Crafty（`ygrhxrhf/craft`）里的一篇文档，并让阅读 Agent 用**同一个站点**做只读检索。
+**书库正文永不上传**：只推全书概览、人物与关系、伏笔、关键事件、章节笔记、划线批注。
+
+| 频道 | 方向 | 请求 | 响应 |
+|---|---|---|---|
+| `craft.status` | invoke | 无 | `{ ok: true; state: CraftState }` |
+| `craft.configure` | invoke | `{ endpoint?: string; token?: string }` | `{ ok: true; state: CraftState } \| { ok: false; message: string }` |
+| `craft.push` | invoke | `{ bookId: string }` | `{ ok: true; result: CraftPushResult } \| { ok: false; message: string }` |
+| `craft.listDocs` | invoke | 无 | `{ ok: true; docs: CraftDocSummary[] } \| { ok: false; message: string }` |
+| `craft.pullDoc` | invoke | `{ docId: string }` | `{ ok: true; result: CraftPullResult } \| { ok: false; message: string }` |
+
+- `CraftState` 只有 `{ configured, endpoint, tokenConfigured, tokenUnreadable? }`：**令牌永不返回渲染层**。
+- 令牌与地址落 `%APPDATA%/spbf/craft-push.json`，令牌走 `safeStorage`（与 `apiKeyEnc` 同规格）；`token: ''` 等于清除。
+- `endpoint` 必须是 `http(s)` 地址；粘对端完整导入地址（`…/api/v1/import/markdown`）或 MCP 地址（`…/api/mcp`）也认，
+  三种写法都归一到同一个站点根，所以「读」与「写」不可能指向两个地方。
+- 推送走 `POST <endpoint>/api/v1/import/markdown`，头 `Authorization: Bearer <写入令牌>`；对端只读令牌回 403、`documentId` 不存在回 404。
+- 幂等：每本书的 `ai/craft-link.json` 记 `{ docId, endpoint, contentHash, pushedAt }`；第二次推同一本带 `documentId` 更新上次那篇，对端 404 时自动退回新建一次。
+- 单篇上限 450000 字符（对端上限 500000）；超限直接拒绝，不发请求。
+- 反方向 `craft.pullDoc`：`GET <endpoint>/api/v1/documents/<docId>/markdown`（同一枚令牌，该路由只读）拿到 Markdown，
+  按 `#`~`###` 标题切成章节建成一本书。书 id 由「站点 + 文档 id」派生，所以同一篇反复拉取更新同一本；
+  稿子改过时替换章节表、删掉多出来的章节文件，读到的位置落在还在的章上就保留。单篇上限 5000000 字符。
+- `craft.listDocs` 走只读 MCP 的 `documents_list`，返回 `{ id, title, updatedAt }` 三项。
+- 拉取会覆盖本地这本书的章节正文：阅读器里的改动只留在本地，不回写 Crafty —— 回写会和那边的协作编辑语义（LWW + CRDT）相撞，留给明确的产品决策。稿子本身超过 500 万字符时拒绝入库。
+
+## Crafty 只读检索（MCP）与 ima 客户端
+
+两处外部服务的探测：Crafty 的只读 MCP（`mcp.*`）与 ima 知识库（`ima.*`）。**都不回传凭据明文**；
+`mcp.*` 没有自己的端点配置，目标由上面的 Crafty 连接推导（`<站点>/api/mcp`），令牌同源。
+
+| 频道 | 方向 | 请求 | 响应 |
+|---|---|---|---|
+| `mcp.testConnection` | invoke | 无 | `{ ok: true; tools: number } \| { ok: false; message: string }` |
+| `mcp.listTools` | invoke | 无 | `{ ok: true; tools: Array<{ toolName: string; title: string; description: string; readOnly: boolean }> } \| { ok: false; message: string }` |
+| `mcp.disconnect` | invoke | 无 | `{ ok: true }` |
+| `ima.testConnection` | invoke | 无 | `{ ok: true; knowledgeBases: Array<{ id: string; name: string }> } \| { ok: false; message: string }` |
+| `ima.listKnowledgeBases` | invoke | 无 | `{ ok: true; knowledgeBases: Array<{ id: string; name: string }> } \| { ok: false; message: string }` |
+
+- `mcp.disconnect` 只丢缓存会话，下次访问按当前 Crafty 连接重建，不改配置与令牌。
+- `ima.testConnection` 用一次不会命中的笔记搜索证明凭据可用，不写任何数据。
+- 对端 `POST <站点>/api/mcp` 是 MCP Streamable HTTP 的**无状态子集**（一次一条 JSON-RPC、回 JSON、无 session），
+  头 `Authorization: Bearer <令牌>`；该路由不校验档位，所以推送用的写入令牌同样能读。
+- 工具三枚，全只读：`documents_list`、`documents_search`、`document_read`；白名单外的工具不下发给模型。
+- `craft.configure` 成功后会主动断开只读会话，避免继续用指向旧站点/旧令牌的连接。
+
 ## 付费墙自动解锁
 
 下载与预览共用，实现在 `src/main/paywallUnlock.ts`，只处理「正文已经发到浏览器、只是被页面挡住」的情况。
@@ -511,7 +557,7 @@
 
 | 频道 | 方向 | 请求 | 响应 |
 |---|---|---|---|
-| `ai.clean` | invoke | `{ bookId: string; chapterId: string; confirmOverBudget?: boolean }` | `{ ok: true; result: AiCleanResult; budget: AiBudgetEstimate } \| { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate } \| { ok: false; stopped?: boolean; message: string }` |
+| `ai.clean` | invoke | `{ bookId: string; chapterId: string; confirmOverBudget?: boolean; jobId?: string }` | `{ ok: true; result: AiCleanResult; budget: AiBudgetEstimate } \| { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate } \| { ok: false; stopped?: boolean; message: string }` |
 | `ai.test` | invoke | `{ baseUrl?: string; model?: string; apiKey?: string; provider?: AiProvider; thinkingEnabled?: boolean }`（均可空，空则用已保存设置） | `{ ok: true; text: string } \| { ok: false; message: string }` |
 | `ai.listModels` | invoke | `{ baseUrl?: string }`（可空，空则用已保存设置） | `{ ok: true; models: string[] } \| { ok: false; message: string }` |
 | `ai.summarizeChapter` | invoke | `{ bookId: string; chapterId: string; confirmOverBudget?: boolean }` | `AiJobStart \| { ok:false; confirmationRequired:true; message:string; budget:AiBudgetEstimate }` |
@@ -558,6 +604,7 @@
 | `ai.stage` | 主→渲染 | — | `AiStageEvent` |
 | `ai.budget` | 主→渲染 | — | `AiBudgetEvent`（增量兼容；仅含 jobId、任务 `recap \| chapterSummary \| chapterNote \| memory \| qa` 和估算，不含 prompt、Key 或正文。`ai.summarizeChapter` 报 `chapterSummary`，`ai.chapterNote` 报 `chapterNote`） |
 | `ai.done` | 主→渲染 | — | `AiDoneEvent` |
+| `ai.externalSources` | 主→渲染 | — | `{ jobId: string; externalSources: ExternalSource[] }`（本轮问答引用的外部材料；ima 知识库来源，问答结束后随流推送）
 
 未配置 Key 或网络失败：返回 `{ ok: false; message }`，不得影响浏览/下载/阅读。
 
@@ -567,17 +614,17 @@
 
 `ai.listModels` 读 `GET {baseUrl}/models` 给侧边栏模型选择器做候选，同样走可信端点校验。只读、不排队：失败（离线 / HTTP 错误 / 非 JSON / 空列表 / 超时）一律返回 `ok:false`，界面回退内置候选，不弹错误、不阻塞面板。
 
-`ai.extractPlaces` 只扫描已读边界内的正文：模型只允许引用候选段落 id 并给出逐字引文，段号与段内偏移由主进程按引文在段内的真实位置计算，模型不返回坐标；引文不在原文、地点名不在引文、候选 id 不认识的条目直接丢弃。结果按书落盘到书目录 `ai/places.json`，供书中地图页列出地名、后续地理编码与跳回原文复用，不重复花模型配额；达到输入预算提醒阈值时先返回 `confirmationRequired`。
+`ai.extractPlaces` 只扫描已读边界内的正文：模型只允许引用候选段落 id 并给出逐字引文，段号与段内偏移由主进程按引文在段内的真实位置计算，模型不返回坐标；引文不在原文、地点名不在引文、候选 id 不认识的条目直接丢弃。结果按书落盘到书目录 `ai/places.json`，供书中地图页列出地名、后续地理编码与跳回原文复用，不重复花模型配额；达到输入预算提醒阈值时先返回 `confirmationRequired`。系统提示与候选 JSON 合计必须压在 30000 字硬预算内，超出时从末尾裁候选并把 `truncated` 置真，不得把超预算请求发出去。
+
+`ai.findScenes` 在本书明确开启语义索引后，将已读原文向量与本地字面结果合并，服务失败时返回本地结果。索引按本书增量建立，缺 Key、损坏或暂停原因由状态频道显示。状态与找场景不得为了计算总段数把全书正文读一遍：总段数随索引落盘，找场景复用证据剪枝（最多 24 章投机候选），语义候选只在最终前 8 条上读正文复核。`ai.resumeCard` 只在上次阅读间隔至少 24 小时且附近有读完章节时提供缓存或生成入口；`ai.generateResumeCard` 由读者手动触发，来源变化时缓存过期。`ai.timeline` 读取现有记忆更新顺带记录的人物与伏笔状态，来源变化的条目隐藏并提示重建。问答 `AiDoneEvent.claims` 与聊天 v2 的 `claims` 逐条列结论和引用 ID；引用坐标经主进程校验，语义支持关系仍需读者核查。
 
 `ai.getMindmap` 只读取本章已生成并保存的思维导图；`ai.generateMindmap` 按本章正文生成并落盘，默认命中缓存（`cached: true`），`force: true` 才绕过缓存重新请求模型。新生成结果按本章事件推进梳理人物行动、动机、冲突与有依据的线索。模型收到与阅读器同源的编号段落；节点来源须在指定段落内逐字且唯一匹配，主进程才写入可选的 `paragraphIndex` / `paragraphOffset`，不采用模型直接返回的坐标。无效来源不影响节点显示，但不能跳转原文；摘录匹配只核对位置，不保证剧情解读正确。旧缓存没有来源字段仍可显示，由用户手动重新生成补来源；生成范围为本章全文，可能包含本章未读情节。
 
 **书中原图自动识别**：`map.recognize` 把书目录里的原图（`map/original.<ext>`，只接受 jpeg/png/gif/webp，上限 6 MB）与书名发给设置里的聊天模型，读图名、年代、区域与图中清晰可读的地名，再由 `resources/atlas-cities.json`（Natural Earth 1:10m 城座标库，7342 条）按「国家 + 规范化名称」唯一匹配落坐标；模型给出的经纬度一律不采信，匹配不到的条目只是 `map.recognition.unresolved` 里的提示。结果按书缓存在 `ai/atlas-recognition.json`，缓存键包含原图 SHA-256 与识别版本：成功的识别 30 天、不确定结果 1 天、确定的「不是地图」长期有效；失败与输出截断的结果不缓存，`refresh: true` 绕过缓存重新识别。缓存命中不调用模型，也不产生用量记录。`map.getRecognition` 只读上次结论（不调用模型），供打开地图页与左下角胶囊恢复状态；没有保存过结论时返回 `recognition: null`。
 
-`ai.findScenes` 在本书明确开启语义索引后，将已读原文向量与本地字面结果合并，服务失败时返回本地结果。索引按本书增量建立，缺 Key、损坏或暂停原因由状态频道显示。`ai.resumeCard` 只在上次阅读间隔至少 24 小时且附近有读完章节时提供缓存或生成入口；`ai.generateResumeCard` 由读者手动触发，来源变化时缓存过期。`ai.timeline` 读取现有记忆更新顺带记录的人物与伏笔状态，来源变化的条目隐藏并提示重建。问答 `AiDoneEvent.claims` 与聊天 v2 的 `claims` 逐条列结论和引用 ID；引用坐标经主进程校验，语义支持关系仍需读者核查。
-
 自动概览、自动整理、自动语义索引共享每书每自然月估算 tokens 上限，默认 100000。请求前预留、按服务用量结算；未报告用量或结果不明时计入预留估算。手动任务显示估算后可确认继续。token 上限不等于服务商账单金额。
 
-`AiBudgetEstimate` 统计 Unicode 字符；token 估算按中日韩字符数 ÷ 1.5、其他字符数 ÷ 4，合计乘 1.1 后向上取整，不计算金额。`ai.clean` 的完整未分批请求超过 30000 字且 `confirmOverBudget` 不为 true 时，必须在任何模型请求前返回 `confirmationRequired` 与缩减后的实际发送范围。确认后按规范化段落分批，每批仅携带目标前后各一段只读上下文；只合并模型返回的目标段。任一批失败、取消或截断时不返回可应用的 `AiCleanResult`。`ai.storySoFar` 使用同一确认门禁：只缩减已存摘要和正常记忆材料，不读取正文；确认前不得读取 Key、创建任务或联网。
+`AiBudgetEstimate` 统计 Unicode 字符；token 估算按中日韩字符数 ÷ 1.5、其他字符数 ÷ 4，合计乘 1.1 后向上取整，不计算金额。`ai.clean` 的完整未分批请求超过 30000 字且 `confirmOverBudget` 不为 true 时，必须在任何模型请求前返回 `confirmationRequired` 与缩减后的实际发送范围。确认后按规范化段落分批，每批仅携带目标前后各一段只读上下文；只合并模型返回的目标段。渲染层可传可选 `jobId`，主进程只据此发 `ai.stage`（`requesting`，`detail` 为「清理第 n/m 批」），不改变返回形状；渲染层应用预览前必须确认当前正文仍等于 `AiCleanResult.original`，变了就拒绝覆盖。任一批失败、取消或截断时不返回可应用的 `AiCleanResult`。`ai.storySoFar` 使用同一确认门禁：只缩减已存摘要和正常记忆材料，不读取正文；确认前不得读取 Key、创建任务或联网。
 
 任何按「截至某章」组织材料的 AI 任务，都必须先把章节列表夹紧到已存阅读进度 `book.progress.chapterId`（若有）：只读该截止内 `ready` 章正文，再取其中最近 10 章。不得把进度之后的未读章送进模型。无进度时以请求的 `uptoChapterId` 为截止。
 
@@ -585,7 +632,7 @@
 
 `ai.chapterNotes` 返回的 `notes` 过滤掉目录里已不存在的章并按章节序排列；`stale` 只对请求的 `chapterId` 判定，因为只有主进程能拿当前正文重算 hash，其余章节一律不带过期结论，界面不得替它们谎报新鲜度。
 
-`ai.chatStream` 的本地检索按章剪枝：先用 `ai/index/` 的布隆清单决定哪些已读章值得读盘，一次提问最多读 24 章投机候选；记忆或摘要指向的章、当前章与进度章属于必选集，不受该额度限制。问句里的字面信号短到测不出词形时（单字短语，或被归一化压成单字的「」引用）取消剪枝资格，照旧全量读已读章。索引缺失、损坏、没建完或书库正在恢复一律当「不知道」，退回全扫。**剪枝永远不可能是少给引用的原因**：只有过滤器判「一定不含」才跳过读盘，判「可能含」仍要读原文复核。位图与清单只在本机参与决策，不得进入任何提示词或发往模型服务。
+`ai.chatStream` 的本地检索按章剪枝：先用 `ai/index/` 的布隆清单决定哪些已读章值得读盘，一次提问最多读 24 章投机候选；记忆或摘要指向的章、当前章与进度章属于必选集，不受该额度限制。**不得在检索前预读全部已读章**：只有带划线的章为了核对批注原文可以单独读，数量由批注所在章决定。问句里的字面信号短到测不出词形时（单字短语，或被归一化压成单字的「」引用）取消剪枝资格，照旧全量读已读章。索引缺失、损坏、没建完或书库正在恢复一律当「不知道」，退回全扫。**剪枝永远不可能是少给引用的原因**：只有过滤器判「一定不含」才跳过读盘，判「可能含」仍要读原文复核。位图与清单只在本机参与决策，不得进入任何提示词或发往模型服务。
 
 人物卡 / 伏笔追踪的生成侧已下线：`ai.characterCard` 与 `ai.getCharacterCard` 不再是契约频道，界面也没有对应入口。旧书遗留的 `<bookDir>/ai/characters.json` 只由 `ai.getMemory` 经 `readAiMemoryCompat` 在 `memory.json` 缺失或无效时兼容读取一次，主进程不再生成或改写该文件，`CharacterCard` 类型仅为这份兼容读取保留。
 
@@ -593,7 +640,7 @@
 
 `AiRequestStage` 固定为 `preparing`、`queued`、`indexing`、`rewriting`、`searching`、`requesting`、`saving`。`queued` 与 `indexing` 只携带 `detail` 文案、不改变终态，也不参与成败判断；界面必须为每个阶段留兜底文案，`detail` 缺失或全空白时按阶段名显示，不得显示空白。`ai.getMemory` 在 `memory.json` 存在时只返回新记忆；不存在时可返回旧 `characters.json` 兼容视图。`ai.updateMemory` / `rebuildMemory` 成功时通过 `ai.done.memoryUpdate` 传递 `AiMemoryUpdateResult`；生成成功但保存失败时仍返回 `ok:true`、完整 `memoryUpdate` 和 `saveToken`，旧正式文件不变；取消或模型/解析失败返回 `ok:false`，不得携带可误认为正式结果的 `memoryUpdate`。`ai.retrySave` 只能使用当前主进程内存中的一次性令牌，不得重新请求模型。`memoryUpdate.remainingChapters` 是被 `followMaxChaptersPerRun` 截断后仍未处理的已读章节数，不是「每次固定 5 章」的排队余量；增量更新一次可以跑完多批，重建恒为 `0`。
 
-`ai.chatStream`（已读证据问答）成功时通过 `ai.done` 同时返回 `text`、候选白名单内的 `citations`、`uptoChapterId` 与 `stopped`。保存失败仍保留这些字段并追加 `saveToken`；重开后 `ai.getChat` 返回 `AiGetChatResult`，v1 消息按无来源兼容读取，v2 消息保留引用、已读截止和停止状态。
+`ai.chatStream`（已读证据问答）会把同一本书之前的问答作为不可信 `conversation` 上下文带进查询改写与最终回答，只用于还原追问里的指代，不进入证据白名单、不得当作剧情事实；只有最后一条 user 消息是本次问题。成功时通过 `ai.done` 同时返回 `text`、候选白名单内的 `citations`、`uptoChapterId` 与 `stopped`。保存失败仍保留这些字段并追加 `saveToken`；重开后 `ai.getChat` 返回 `AiGetChatResult`，v1 消息按无来源兼容读取，v2 消息保留引用、已读截止和停止状态。
 
 `ai.chatStream` 的回答按 `ai.chunk` 流式推送：任务要求 `response_format` 为 JSON，因此只转发 `answer` 字段中已完成解码的部分（不完整的 `\`、`\uXXXX` 或代理对必须挂起等后续帧），改写与检索阶段不发 `ai.chunk`；服务不守 JSON 约定时不转发任何字符，改由 `ai.done.text` 一次性给出，两种路径下终态文本必须一致。用户在任意时刻停止（阶段之间或流中途 abort）时，`ai.done` 仍必须恰好一个：已流出非空正文时走 `ok:true` 分支，携带 `stopped:true`、停止前的 `text`、当次候选 `citations` 与 `uptoChapterId`，并把这条部分回答写进该会话（`ai/chats.json`）；只有正文为空才允许 `text:''` 且不留空消息。
 
@@ -635,12 +682,15 @@ window.api = {
   proxy: { test, scan, subscribe, parseSubscription, selectNode, kernelState, installKernel, stopKernel, autoUpdateState, setAutoUpdate, refreshSubscription, speedTest },
   ruleMarket: { list, apply, subscribe, unsubscribe },
   sync: { status, signIn, signOut, run },
+  craft: { status, configure, push, listDocs, pullDoc },
+  mcp: { testConnection, listTools, disconnect },
+  ima: { testConnection, listKnowledgeBases },
   backup: { create, restore, runAuto },
   ocr: { status },
   annotations: { list, add, update, remove },
   webAnnotations: { list, add, update, remove },
   siteRules: { list, preview, upsert, remove },
-  ai: { clean, getChat, listThreads, createThread, deleteThread, clearChat, replaceChat, test, summarizeChapter, chapterNote, chapterNotes, saveChapterNote, storySoFar, getSummaries, chatStream, agentChat, generalChat, translateStream, explainText, getMemory, updateMemory, rebuildMemory, rebuildMemoryFrom, markMemoryInaccurate, correctCharacterAliases, correctMemorySummary, getMaterialCoverage, chapterFinished, followSet, followRetry, getUsage, semanticIndexStatus, semanticIndexSet, findScenes, resumeCard, timeline, extractPlaces, getMindmap, generateMindmap, generateResumeCard, retrySave, cancel, onChunk, onStage, onBudget, onDone },
+  ai: { clean, getChat, listThreads, createThread, deleteThread, clearChat, replaceChat, test, listModels, summarizeChapter, chapterNote, chapterNotes, saveChapterNote, storySoFar, getSummaries, chatStream, agentChat, generalChat, translateStream, explainText, getMemory, updateMemory, rebuildMemory, rebuildMemoryFrom, markMemoryInaccurate, correctCharacterAliases, correctMemorySummary, getMaterialCoverage, chapterFinished, followSet, followRetry, getUsage, semanticIndexStatus, semanticIndexSet, findScenes, resumeCard, timeline, extractPlaces, getMindmap, generateMindmap, generateResumeCard, retrySave, cancel, onChunk, onStage, onBudget, onExternalSources, onDone },
 }
 ```
 

@@ -1,4 +1,4 @@
-import { JSDOM } from 'jsdom'
+import { JSDOM } from './jsdomLazy'
 import type { BrowseChapterLink, BrowseReadingPage, SiteRule } from '../shared/types'
 import { extractBody } from './extract'
 

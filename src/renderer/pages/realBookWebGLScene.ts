@@ -36,9 +36,9 @@ import type { PageScreenQuad } from './realBookTextLayer'
 import { BookModel } from './realBookBookModel'
 import { makeCover, type CoverSet } from './realBookCover'
 import { createDesk, type DeskHandle } from './realBookDesk'
-import { shadowRig } from './realBookPaperMaterial'
+import { DEFAULT_INK_SHOW_THROUGH, shadowRig } from './realBookPaperMaterial'
 
-export interface RealBookScenePages {
+interface RealBookScenePages {
   left: RealBookTexturePage | null
   right: RealBookTexturePage | null
 }
@@ -58,7 +58,7 @@ export interface RealBookSceneFlip {
   back: RealBookTexturePage | null
 }
 
-export interface RealBookSceneOptions {
+interface RealBookSceneOptions {
   style: RealBookTextureStyle
   pages: RealBookScenePages
   /** 任意页的纹理页对象：BookModel 会按需取 2k / 2k+1。 */
@@ -67,6 +67,8 @@ export interface RealBookSceneOptions {
   turned?: number
   desk: RealBookDesk
   endpaper: RealBookEndpaper
+  /** 透墨强度（0 = 关），缺省用材质默认。 */
+  showThrough?: number
   singlePage?: boolean
   tiltDeg: number
   zoom: number
@@ -76,7 +78,7 @@ export interface RealBookSceneOptions {
   bookAuthor: string
 }
 
-export interface BookScreenRect {
+interface BookScreenRect {
   left: number
   top: number
   width: number
@@ -84,7 +86,7 @@ export interface BookScreenRect {
 }
 
 /** 与参考站 BookModel.zoneAt 的返回值同形。 */
-export interface BookZone {
+interface BookZone {
   zone: 'page' | 'cover'
   side: 1 | -1
   u: number
@@ -150,6 +152,7 @@ export class RealBookWebGLScene {
   private resizeObserver: ResizeObserver | null = null
   private hover: { side: 1 | -1; target: number; amount: number; v: number } | null = null
   private readonly solidPapers = new Map<string, THREE.Texture>()
+  private showThrough = DEFAULT_INK_SHOW_THROUGH
 
   onSettle?: (turned: number, open: boolean) => void
   /** 场景被唤醒（需要重画一帧）时通知宿主，DOM 文本层据此跟上。 */
@@ -161,6 +164,7 @@ export class RealBookWebGLScene {
     this.pageAt = options.pageAt ?? null
     this.deskId = options.desk
     this.endpaperId = options.endpaper
+    this.showThrough = options.showThrough ?? DEFAULT_INK_SHOW_THROUGH
     this.singlePage = options.singlePage ?? false
     this.pageHeightWorld = BOOK_WIDTH * (options.style.pageHeight ?? PAGE_TEXTURE_HEIGHT) / (options.style.pageWidth ?? PAGE_TEXTURE_WIDTH)
     this.pageCount = Math.max(1, options.pageCount)
@@ -312,6 +316,7 @@ export class RealBookWebGLScene {
     }
     this.scene.add(book.group)
     this.book = book
+    book.setShowThrough(this.showThrough)
   }
 
   private disposeBook(): void {
@@ -421,6 +426,12 @@ export class RealBookWebGLScene {
     this.endpaperId = endpaper
     this.book?.setEndpaper(endpaper)
     this.wake()
+  }
+
+  /** 透墨强度：重建书体（rebuildBook）后也要沿用，所以记在场景上。 */
+  setInkShowThrough(value: number): void {
+    this.showThrough = value
+    this.book?.setShowThrough(value)
   }
 
   /** 页数变化统一走 setPageSource；这里只保留兼容签名。 */

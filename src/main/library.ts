@@ -4,6 +4,7 @@ import { basename, extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { atomicWriteText, type AtomicWriteOptions } from './atomicFile'
 import { withLibraryWrite } from './libraryMaintenance'
+import { runLimited } from './concurrency'
 export { atomicWriteText } from './atomicFile'
 import type {
   AiBookUsage,
@@ -24,6 +25,8 @@ import type {
   ChapterMeta,
   ChapterStatus,
   ExternalSource,
+  AiChatContextAnchor,
+  AiChatStep,
   FailCode,
   ImportType,
   ReadingProgress,
@@ -63,7 +66,7 @@ export async function setLibraryPath(next: string): Promise<void> {
  *  收紧在路径拼装的唯一出口，既挡住 IPC 传来的 `../` 穿越，也挡住内部误传。 */
 const BOOK_ID_RE = /^[A-Za-z0-9_]+$/
 
-export function assertBookId(bookId: string): string {
+function assertBookId(bookId: string): string {
   if (typeof bookId !== 'string' || !BOOK_ID_RE.test(bookId)) {
     throw new Error(`非法的书籍编号：${String(bookId)}`)
   }
@@ -431,6 +434,14 @@ interface IndexData {
 /** 2 起 BookListItem 带 sourceUrl；旧索引缺这一列，必须重建一次。 */
 const INDEX_VERSION = 2
 
+/**
+ * 书库级读盘的并发上限。
+ *
+ * 1048 本逐本 `stat` 串行在本机要 160ms，真机上还要过杀毒软件；并行 32 路只要 24ms。
+ * 上限压住是因为并发太高会让机械盘 / 杀软排队，反而更慢。
+ */
+const LIBRARY_IO_CONCURRENCY = 32
+
 async function readIndex(): Promise<IndexData | null> {
   try {
     const parsed = JSON.parse(await readFile(indexFile(), 'utf-8')) as IndexData
@@ -513,39 +524,52 @@ export async function rebuildIndex(): Promise<BookListItem[]> {
   // 缓存命中判据：书目录集合一致，且每本 book.json 的 mtime 都没变过。
   // 走缓存时只做一次 stat；不走缓存要逐本 loadBook + 逐章对账（1600 章要读 1600 个文件）。
   const mtimes: Record<string, number> = {}
-  for (const id of entries) {
+  await runLimited(entries, LIBRARY_IO_CONCURRENCY, async (id) => {
     const mtime = await bookJsonMtime(id)
     if (mtime !== null) mtimes[id] = mtime
-  }
+  })
   const ids = Object.keys(mtimes)
   const cached = await readIndex()
+  const cachedMtimes = cached?.version === INDEX_VERSION ? cached.mtimes : undefined
   if (
-    cached?.version === INDEX_VERSION &&
-    cached?.mtimes &&
+    cached &&
+    cachedMtimes &&
     cached.books.length === ids.length &&
-    Object.keys(cached.mtimes).length === ids.length &&
-    ids.every((id) => cached.mtimes![id] === mtimes[id])
+    Object.keys(cachedMtimes).length === ids.length &&
+    ids.every((id) => cachedMtimes[id] === mtimes[id])
   ) {
     return cached.books
   }
 
+  // 增量重建：读书存进度会让 book.json 的 mtime 变一次，而旧实现此时要整库重扫 1047 本
+  // （实测 3.9s，正在下载的书还要逐章对账，冷启动 23.9s）。mtime 没变的书直接复用缓存行，
+  // 只对变过 / 新出现 / 状态未定的书做 loadBook + 对账。
+  const reusable = new Map<string, BookListItem>()
+  if (cached && cachedMtimes) {
+    for (const item of cached.books) if (item?.id) reusable.set(item.id, item)
+  }
   const items: BookListItem[] = []
+  const fresh: Record<string, number> = {}
   for (const id of ids) {
+    const hit = reusable.get(id)
+    if (hit && cachedMtimes?.[id] === mtimes[id] && hit.status === 'ready') {
+      items.push(hit)
+      fresh[id] = mtimes[id]!
+      continue
+    }
     try {
       await reconcilePendingChapters(id)
       const book = await loadBook(id)
       items.push(bookToList(book))
     } catch {
-      /* skip corrupt */
+      // 坏书不进列表，但 mtime 照记：否则索引的 id 集合永远对不上，每次都要重扫整库。
+      fresh[id] = mtimes[id]!
+      continue
     }
+    // 对账可能改写了 book.json，落盘前重新取一遍 mtime
+    fresh[id] = (await bookJsonMtime(id)) ?? mtimes[id]!
   }
   items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  // 对账过程可能改写了 book.json，落盘前重新取一遍 mtime
-  const fresh: Record<string, number> = {}
-  for (const id of ids) {
-    const mtime = await bookJsonMtime(id)
-    if (mtime !== null) fresh[id] = mtime
-  }
   await writeIndex({ version: INDEX_VERSION, books: items, writtenAt: new Date().toISOString(), mtimes: fresh })
   return items
 }
@@ -615,6 +639,20 @@ export async function listBooks(): Promise<BookListItem[]> {
  * 书库目录本身能不能读。listBooks() 把“目录读不到”和“目录里没书”都返回成 []，
  * 界面就只能说“还没有书”——换了书库路径或盘符掉线时，用户会以为自己的书全没了。
  */
+/**
+ * 书库索引的版本签名（index.json 的 mtime）。
+ *
+ * 任何一本书的 book.json 变了，索引都会被增量重写，所以「索引 mtime 没变」就说明
+ * 整个书库的书目状态没变——上层可以据此整段复用上一轮的结果，不必再逐本读盘。
+ */
+export async function libraryIndexMtime(): Promise<number | null> {
+  try {
+    return (await stat(indexFile())).mtimeMs
+  } catch {
+    return null
+  }
+}
+
 export async function libraryDirState(): Promise<{ path: string; readable: boolean }> {
   const path = getLibraryPath()
   try {
@@ -709,7 +747,7 @@ async function dirSizeBytes(dir: string): Promise<number> {
 }
 
 /** 回收站条目保留天数：超过就由启动时的清理删掉。 */
-export const TRASH_MAX_AGE_DAYS = 30
+const TRASH_MAX_AGE_DAYS = 30
 
 /** 清掉回收站里过期的条目：回收站不是长期仓库，占的是同一块盘。 */
 export async function purgeExpiredTrash(maxAgeDays = TRASH_MAX_AGE_DAYS): Promise<number> {
@@ -774,15 +812,146 @@ export async function purgeTrash(name?: string): Promise<number> {
  * 旧书可能存着 CRLF（早期导入端没做换行规范化）：读出来先统一，
  * 否则阅读器按空行分段时整章会挤成一段。只改内存里的副本，不改磁盘格式。
  */
-export function normalizeChapterNewlines(file: ChapterFile): ChapterFile {
+function normalizeChapterNewlines(file: ChapterFile): ChapterFile {
   if (file.body?.includes('\r')) file.body = file.body.replace(/\r\n?/g, '\n')
   if (file.bodyRaw?.includes('\r')) file.bodyRaw = file.bodyRaw.replace(/\r\n?/g, '\n')
   return file
 }
 
+/** 全书字数的单章结果；`chars` 只服务界面上的加权阅读进度。 */
+export interface ChapterCharStat {
+  chapterId: string
+  chars: number
+}
+
+const CHAPTER_STATS_FILE = 'read-stats.json'
+const CHAPTER_STATS_VERSION = 1
+
+/**
+ * 磁盘上的字数缓存：每章记「字数 + 文件 mtime」，只有 mtime 变过的章才需要重新读。
+ *
+ * `bookMtimeMs` 是算这张表时 book.json 的 mtime：字数只跟章正文有关，而正文改动
+ * （下载、解锁、AI 清理、修补）都会写 book.json，所以它对得上就整张表直接用，
+ * 一个章节文件都不用碰。
+ */
+interface ChapterStatsCacheFile {
+  version: number
+  bookMtimeMs?: number
+  chapters: Record<string, { chars: number; mtimeMs: number }>
+}
+
+/** 进程内记忆：同一本书同一次运行里只算一版，连 book.json 都不用再 stat。 */
+const chapterStatsMemo = new Map<string, { bookMtimeMs: number; stats: ChapterCharStat[] }>()
+
+/** 正文被改写后调用：下次取字数必须重算，不能拿旧表。 */
+function invalidateChapterStats(bookId: string): void {
+  chapterStatsMemo.delete(bookId)
+  void rm(chapterStatsPath(bookId), { force: true }).catch(() => {})
+}
+
+function chapterStatsPath(bookId: string): string {
+  return join(bookDir(bookId), 'ai', CHAPTER_STATS_FILE)
+}
+
+async function readChapterStatsCache(bookId: string): Promise<ChapterStatsCacheFile> {
+  try {
+    const parsed = JSON.parse(await readFile(chapterStatsPath(bookId), 'utf-8')) as ChapterStatsCacheFile
+    if (parsed?.version === CHAPTER_STATS_VERSION && parsed.chapters && typeof parsed.chapters === 'object') return parsed
+  } catch {
+    /* 缓存缺失或损坏：按全量重算 */
+  }
+  return { version: CHAPTER_STATS_VERSION, chapters: {} }
+}
+
+/**
+ * 全书各章字数。旧实现在 IPC 里逐章调 `readChapter`：每章都要重新 `loadBook`
+ * （解析一次整本 book.json，6928 章的书是 1MB 级 JSON），实测 21ms/章 → 单本 147s。
+ *
+ * 这里整本只解析一次 book.json，再按章文件的 mtime 复用缓存：正文没变的章连读都不读，
+ * 只 stat 一次（2000 章约 60ms）。首次（或正文刚改过）才会真的读章节文件。
+ */
+export async function readChapterCharStats(bookId: string): Promise<ChapterCharStat[]> {
+  const bookMtimeMs = await bookJsonMtime(bookId)
+  const memo = chapterStatsMemo.get(bookId)
+  if (bookMtimeMs !== null && memo && memo.bookMtimeMs === bookMtimeMs) return memo.stats
+  const book = await loadBookUnlocked(bookId)
+  const cache = await readChapterStatsCache(bookId)
+  // 正文只在 book.json 被改写时才会变（字数是固定的，不跟着阅读变）：
+  // 表里的 bookMtimeMs 对得上、且每章都有记录，就直接用，无需逐个 stat 章节文件。
+  if (
+    bookMtimeMs !== null &&
+    cache.bookMtimeMs === bookMtimeMs &&
+    book.chapters.every((meta) => cache.chapters[meta.id])
+  ) {
+    const stats = book.chapters.map((meta) => ({ chapterId: meta.id, chars: cache.chapters[meta.id]!.chars }))
+    chapterStatsMemo.set(bookId, { bookMtimeMs, stats })
+    return stats
+  }
+  const chars = new Map<string, number>()
+  const next: Record<string, { chars: number; mtimeMs: number }> = {}
+  const stale: ChapterMeta[] = []
+  // stat 并发高一些：每个只是一次元数据查询，和正文读取的量级不同。
+  await runLimited(book.chapters, LIBRARY_IO_CONCURRENCY, async (meta) => {
+    let mtimeMs: number
+    try {
+      mtimeMs = (await stat(chapterPath(bookId, meta.file))).mtimeMs
+    } catch {
+      // 章文件不存在（还没下载 / 已被清理）：按 0 字算，也不写缓存，等它出现再算。
+      chars.set(meta.id, 0)
+      return
+    }
+    const hit = cache.chapters[meta.id]
+    if (hit && hit.mtimeMs === mtimeMs) {
+      chars.set(meta.id, hit.chars)
+      next[meta.id] = hit
+      return
+    }
+    stale.push(meta)
+  })
+  await runLimited(stale, 8, async (meta) => {
+    try {
+      const raw = await readFile(chapterPath(bookId, meta.file), 'utf-8')
+      const body = (JSON.parse(raw) as ChapterFile).body ?? ''
+      chars.set(meta.id, body.length)
+      const mtimeMs = (await stat(chapterPath(bookId, meta.file))).mtimeMs
+      next[meta.id] = { chars: body.length, mtimeMs }
+    } catch {
+      // 坏 JSON：按 0 字算，别把整张表拖成失败
+      chars.set(meta.id, 0)
+    }
+  })
+  const stats = book.chapters.map((meta) => ({ chapterId: meta.id, chars: chars.get(meta.id) ?? 0 }))
+  if (bookMtimeMs !== null) chapterStatsMemo.set(bookId, { bookMtimeMs, stats })
+  if (stale.length > 0 || cache.bookMtimeMs !== bookMtimeMs || Object.keys(cache.chapters).length !== Object.keys(next).length) {
+    await mkdir(join(bookDir(bookId), 'ai'), { recursive: true }).catch(() => {})
+    await atomicWriteText(
+      chapterStatsPath(bookId),
+      JSON.stringify({ version: CHAPTER_STATS_VERSION, bookMtimeMs, chapters: next }, null, 2),
+    ).catch(() => {})
+  }
+  return stats
+}
+
+/**
+ * 章节元数据的进程内索引：章节 id → 章节目录项。
+ *
+ * 读一章原本要 `loadBook` 一次，也就是把整本 book.json（6928 章约 1MB）重新解析一遍，
+ * 实测每章 20ms。翻页、预取邻章都走这里，book.json 的 mtime 没变就复用同一张表。
+ */
+const chapterMetaCache = new Map<string, { bookMtimeMs: number | null; byId: Map<string, ChapterMeta> }>()
+
+async function chapterMetaFor(bookId: string, chapterId: string): Promise<ChapterMeta | undefined> {
+  const bookMtimeMs = await bookJsonMtime(bookId)
+  const cached = chapterMetaCache.get(bookId)
+  if (cached && bookMtimeMs !== null && cached.bookMtimeMs === bookMtimeMs) return cached.byId.get(chapterId)
+  const book = await loadBookUnlocked(bookId)
+  const byId = new Map(book.chapters.map((chapter) => [chapter.id, chapter]))
+  chapterMetaCache.set(bookId, { bookMtimeMs, byId })
+  return byId.get(chapterId)
+}
+
 export async function readChapter(bookId: string, chapterId: string): Promise<ChapterFile> {
-  const book = await loadBook(bookId)
-  const meta = book.chapters.find((c) => c.id === chapterId)
+  const meta = await chapterMetaFor(bookId, chapterId)
   if (!meta) throw new Error(`章节 ${chapterId} 不存在`)
   try {
     const raw = await readFile(chapterPath(bookId, meta.file), 'utf-8')
@@ -826,6 +995,8 @@ export async function updateChapterBody(bookId: string, chapterId: string, body:
       file.body = body
     }
     await atomicWriteText(chapterPath(bookId, meta.file), JSON.stringify(file, null, 2))
+  // 正文改了：字数表作废（book.json 不一定跟着变，不能只靠它的 mtime）。
+  invalidateChapterStats(bookId)
     return before === file.body ? null : { oldBody: before, newBody: file.body }
   })
   if (changed) await bodyChangeHook?.(bookId, chapterId, changed.oldBody, changed.newBody).catch(() => {})
@@ -881,7 +1052,7 @@ function stringEntries(value: unknown): Record<string, string> | null {
  * Convert the legacy `byChapter = whole story so far` shape into v2 without
  * ever exposing legacy text as a per-chapter summary to a model caller.
  */
-export async function migrateSummariesV1(bookId: string, legacy: Record<string, string>): Promise<AiSummaries> {
+async function migrateSummariesV1(bookId: string, legacy: Record<string, string>): Promise<AiSummaries> {
   const migrated = emptySummaries()
   let book: Book | null = null
   try {
@@ -1066,7 +1237,13 @@ function parseChatClaims(value: unknown): AiEvidenceClaim[] | undefined {
 function parseChatMessage(value: unknown, v2: boolean): AiEvidenceChatMessage | null {
   if (!isRecord(value) || (value.role !== 'user' && value.role !== 'assistant') || typeof value.content !== 'string') return null
   const message: AiEvidenceChatMessage = { role: value.role, content: value.content }
-  if (!v2 || value.role !== 'assistant') return message
+  if (!v2) return message
+  // 选区锚点挂在**用户**那条消息上（这一问基于哪段原文），所以不能跟着助手的早退一起丢。
+  const userContext = parseChatContext(value.context)
+  if (value.role !== 'assistant') {
+    if (userContext) message.context = userContext
+    return message
+  }
   if ('citations' in value) {
     if (!Array.isArray(value.citations) || !value.citations.every(isChatCitation)) return null
     message.citations = value.citations
@@ -1095,7 +1272,47 @@ function parseChatMessage(value: unknown, v2: boolean): AiEvidenceChatMessage | 
     message.scope = value.scope
   }
   message.externalSources = parseExternalSources(value.externalSources)
+  // 思考链与选区锚点同样要跟着回放：丢了它们，重开侧栏后回答看不出跑过哪些工具，
+  // 追问也找不到原文出处。
+  const steps = parseChatSteps(value.steps)
+  if (steps) message.steps = steps
+  if (userContext) message.context = userContext
   return message
+}
+
+/** 思考链的宽容读取：坏掉的单步丢掉，绝不让整条消息作废。 */
+function parseChatSteps(value: unknown): AiChatStep[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const steps: AiChatStep[] = []
+  for (const step of value) {
+    if (!isRecord(step)) continue
+    if (typeof step.label !== 'string' || !step.label) continue
+    if (step.state !== 'running' && step.state !== 'done' && step.state !== 'error') continue
+    steps.push({ label: step.label, state: step.state })
+  }
+  return steps.length ? steps : undefined
+}
+
+/** 选区锚点的宽容读取；一条都不合法时返回 undefined（与旧记录同义）。 */
+function parseChatContext(value: unknown): AiChatContextAnchor[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const anchors: AiChatContextAnchor[] = []
+  for (const item of value) {
+    if (!isRecord(item) || item.kind !== 'selection') continue
+    if (typeof item.chapterId !== 'string' || typeof item.chapterTitle !== 'string') continue
+    if (typeof item.excerpt !== 'string' || typeof item.label !== 'string') continue
+    const anchor: AiChatContextAnchor = {
+      kind: 'selection',
+      chapterId: item.chapterId,
+      chapterTitle: item.chapterTitle,
+      excerpt: item.excerpt,
+      label: item.label,
+    }
+    if (typeof item.start === 'number') anchor.start = item.start
+    if (typeof item.end === 'number') anchor.end = item.end
+    anchors.push(anchor)
+  }
+  return anchors.length ? anchors : undefined
 }
 
 /**
@@ -1504,7 +1721,7 @@ export async function deleteChatThread(
 }
 
 export type AiMemoryCollection = 'characters' | 'relations' | 'foreshadows' | 'events'
-export type AiMemoryIdKind = 'character' | 'relation' | 'foreshadow' | 'event'
+type AiMemoryIdKind = 'character' | 'relation' | 'foreshadow' | 'event'
 
 function isAiCitation(value: unknown): boolean {
   return isRecord(value) &&
@@ -1529,14 +1746,24 @@ function isAiMemoryBase(value: unknown): value is AiMemoryBase & Record<string, 
 export function isAiMemoryFile(value: unknown): value is AiMemoryFile {
   if (!isRecord(value) || value.version !== 1 || typeof value.updatedAt !== 'string') return false
   if (value.uptoChapterId !== undefined && typeof value.uptoChapterId !== 'string') return false
+  if (value.coveredChapterIds !== undefined &&
+    (!Array.isArray(value.coveredChapterIds) || !value.coveredChapterIds.every((id) => typeof id === 'string'))) return false
+  const isReveal = (reveal: unknown): boolean => reveal === undefined
+    || (isRecord(reveal) && typeof reveal.alias === 'string' && isAiCitation(reveal.source))
+  const isFaction = (faction: unknown): boolean => faction === undefined
+    || (isRecord(faction) && typeof faction.name === 'string' && isAiCitation(faction.source))
   if (!Array.isArray(value.characters) || !value.characters.every((item) =>
     isAiMemoryBase(item) && typeof item.name === 'string' && Array.isArray(item.aliases) &&
     (item.userEditedAliases === undefined || typeof item.userEditedAliases === 'boolean') &&
     item.aliases.every((alias) => typeof alias === 'string') && typeof item.role === 'string' &&
-    typeof item.status === 'string')) return false
+    typeof item.status === 'string' && isReveal(item.reveal) && isFaction(item.faction))) return false
+  const isStages = (stages: unknown): boolean => stages === undefined
+    || (Array.isArray(stages) && stages.every((stage) =>
+      isRecord(stage) && typeof stage.type === 'string' && isAiCitation(stage)))
   if (!Array.isArray(value.relations) || !value.relations.every((item) =>
     isAiMemoryBase(item) && typeof item.from === 'string' && typeof item.to === 'string' &&
-    typeof item.relation === 'string' && typeof item.status === 'string')) return false
+    typeof item.relation === 'string' && typeof item.status === 'string' &&
+    isStages(item.stages))) return false
   if (!Array.isArray(value.foreshadows) || !value.foreshadows.every((item) =>
     isAiMemoryBase(item) && typeof item.desc === 'string' &&
     (item.status === 'open' || item.status === 'resolved' || item.status === 'uncertain'))) return false
@@ -1600,7 +1827,7 @@ function finiteToken(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
 }
 
-export function isAiBookUsage(value: unknown): value is AiBookUsage {
+function isAiBookUsage(value: unknown): value is AiBookUsage {
   return isRecord(value) &&
     finiteToken(value.calls) === value.calls &&
     finiteToken(value.inputTokens) === value.inputTokens &&
@@ -1694,7 +1921,7 @@ export async function markAiMemoryAccuracy(
   })
 }
 
-export async function readCharacterCard(bookId: string): Promise<CharacterCard | null> {
+async function readCharacterCard(bookId: string): Promise<CharacterCard | null> {
   try {
     return JSON.parse(await readFile(join(bookDir(bookId), 'ai', 'characters.json'), 'utf-8')) as CharacterCard
   } catch {
@@ -1840,6 +2067,8 @@ export async function writeChapterFile(bookId: string, chapterId: string, data: 
       delete toWrite.failCode
     }
     await persistChapterJson(bookId, meta.file, toWrite)
+    // 正文刚刚被改写：字数表作废（book.json 不一定跟着变，光靠它的 mtime 挡不住）。
+    invalidateChapterStats(bookId)
     const nextStatus = toWrite.status
     let dirty = false
     if (nextStatus && meta.status !== nextStatus) {
@@ -1872,10 +2101,6 @@ export async function writeChapterFile(bookId: string, chapterId: string, data: 
     }
     if (dirty) await saveBookUnlocked(book)
   })
-}
-
-export async function markChapterReady(bookId: string, chapterId: string, status: ChapterStatus): Promise<void> {
-  await markChapterStatus(bookId, chapterId, status)
 }
 
 /**

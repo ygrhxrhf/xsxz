@@ -38,7 +38,3 @@ export function detectWebGL(): boolean {
     return false
   }
 }
-
-export function defaultRealBookRenderer(): RealBookRenderer {
-  return detectWebGL() ? 'webgl' : 'css'
-}

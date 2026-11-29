@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick } from 'vue'
+import { createApp, h, KeepAlive, nextTick, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NMessageProvider } from 'naive-ui'
 import Reader from './Reader.vue'
@@ -24,6 +24,7 @@ Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
 afterEach(() => {
   // 选区是全局的：残留的选区会让后续用例的「点纸面翻页」全部失灵（选字时本就不该翻页）。
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   window.getSelection()?.removeAllRanges()
   document.body.innerHTML = ''
 })
@@ -84,8 +85,7 @@ function installReaderApi(initialBookView?: BookView, initialHandwritingFont: Ha
       },
       download: { onProgress: () => () => {} },
       ai: {
-        onChunk: () => () => {}, onStage: () => () => {}, onBudget: () => () => {}, onDone: () => () => {},
-        onExternalSources: () => () => {},
+        onChunk: () => () => {}, onStage: () => () => {}, onExternalSources: () => () => {}, onBudget: () => () => {}, onDone: () => () => {},
         getMaterialCoverage: async () => ({ ok: true, coverage: null }),
         getUsage: async () => ({ ok: true, usage: { calls: 0 } }),
         chapterFinished: async () => ({ ok: false, message: '测试桩：不追剧' }),
@@ -131,6 +131,42 @@ function columnButtons(): HTMLElement[] {
 }
 
 describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍）', () => {
+  it('KeepAlive 切走时暂停自动滚屏，切回保留阅读器实例', async () => {
+    installReaderApi('classic', 'none', LONG_BODY)
+    const getBook = vi.spyOn(window.api.library, 'get')
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 12345))
+    const cancelFrame = vi.fn()
+    vi.stubGlobal('cancelAnimationFrame', cancelFrame)
+    const visible = ref(true)
+    const otherPage = { render: () => h('div', '其他页面') }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({ render: () => h(NMessageProvider, null, {
+      default: () => h(KeepAlive, null, { default: () => visible.value
+        ? h(Reader, { bookId: 'book-1' }) : h(otherPage) }),
+    }) })
+    app.mount(host)
+    try {
+      await nextTick(); await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
+      await openFontPanel()
+      const start = [...document.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === '开始自动滚屏')
+      expect(start).toBeDefined()
+      start!.click()
+      await nextTick()
+      expect(document.body.textContent).toContain('暂停自动滚屏')
+      const loadsBefore = getBook.mock.calls.length
+      cancelFrame.mockClear()
+      visible.value = false
+      await nextTick(); await nextTick()
+      expect(cancelFrame).toHaveBeenCalledWith(12345)
+      visible.value = true
+      await nextTick(); await nextTick()
+      expect(getBook).toHaveBeenCalledTimes(loadsBefore)
+      expect(document.body.textContent).toContain('开始自动滚屏')
+    } finally { app.unmount() }
+  })
+
   it('默认经典模式：经典按钮选中、真实书籍未选中，且不显示占位提示', async () => {
     installReaderApi('classic')
     const app = await mountReader()

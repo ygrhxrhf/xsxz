@@ -1,4 +1,4 @@
-import type { AiChatContextAnchor, AiChatStep, AiEvidenceChatMessage, AiEvidenceClaim, AiEvidenceVerification } from '../shared/types'
+import type { AiChatContextAnchor, AiChatStep, AiEvidenceChatMessage, AiEvidenceClaim, AiEvidenceVerification, ExternalSource } from '../shared/types'
 
 /**
  * `ai.replaceChat` 的入参校验。
@@ -23,6 +23,11 @@ export const REPLACE_CHAT_MAX_STEPS = 40
 export const REPLACE_CHAT_MAX_STEP_LABEL = 120
 /** 选区锚点条数上限：一条消息通常最多一两个出处，留余量。 */
 export const REPLACE_CHAT_MAX_CONTEXT = 5
+/**
+ * 一轮回答的外部来源条数上限：一次 Craft 检索能返回几十篇文档标题，正常历史就会超过 20——
+ * 上限只防把 chat.json 撑爆，不能拒掉应用自己刚写下的记录。
+ */
+export const REPLACE_CHAT_MAX_SOURCES = 200
 /** 选区摘录上限：与 selectionContext 的截断长度对齐。 */
 export const REPLACE_CHAT_MAX_EXCERPT = 2000
 /**
@@ -142,6 +147,34 @@ function parseMessage(value: unknown, index: number): AiEvidenceChatMessage {
       throw new Error(`${at}的问答范围标记无效`)
     }
     message.scope = value.scope
+  }
+  // 外部来源（Craft 等）必须跟着消息落盘：编辑或删除另一轮时会整段重写历史，
+  // 在这里丢掉，读者保留下来的那条回答就再也点不回出处了。
+  if (value.externalSources !== undefined) {
+    if (!Array.isArray(value.externalSources)) throw new Error(`${at}的外部来源列表格式无效`)
+    // 超上限只截断、不拒绝：正常问答保存本来就不限量，这里拒绝会让「删一轮」直接存不回去。
+    message.externalSources = value.externalSources
+      .slice(0, REPLACE_CHAT_MAX_SOURCES)
+      .map((source, sourceIndex): ExternalSource => {
+      const where = `${at}第 ${sourceIndex + 1} 条外部来源`
+      if (!isRecord(source)) throw new Error(`${where}格式无效`)
+      if (
+        typeof source.id !== 'string'
+        || typeof source.providerName !== 'string'
+        || typeof source.title !== 'string'
+        || typeof source.excerpt !== 'string'
+      ) {
+        throw new Error(`${where}缺少必填字段`)
+      }
+      const parsed: ExternalSource = {
+        id: source.id,
+        providerName: source.providerName,
+        title: source.title,
+        excerpt: source.excerpt,
+      }
+      if (typeof source.url === 'string') parsed.url = source.url
+      return parsed
+    })
   }
   if (value.steps !== undefined) {
     if (!Array.isArray(value.steps)) throw new Error(`${at}的思考链格式无效`)

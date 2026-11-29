@@ -43,6 +43,10 @@ import type {
   BrowseReadingChapter,
   BrowseReadingPage,
   ChapterFile,
+  CraftDocSummary,
+  CraftPullResult,
+  CraftPushResult,
+  CraftState,
   DownloadBlocked,
   DownloadProgress,
   ReadingProgress,
@@ -470,6 +474,31 @@ const api = {
     run: () =>
       ipcRenderer.invoke('sync.run') as Promise<{ ok: true; result: SyncResult } | { ok: false; message: string }>,
   },
+  /** Crafty 联动：把一本书的读书笔记推成 Crafty 文档；令牌只存本机。 */
+  craft: {
+    status: () =>
+      ipcRenderer.invoke('craft.status') as Promise<{ ok: true; state: CraftState }>,
+    /** 保存地址与写入令牌；`token` 传空串即清除。 */
+    configure: (payload: { endpoint?: string; token?: string }) =>
+      ipcRenderer.invoke('craft.configure', payload) as Promise<
+        { ok: true; state: CraftState } | { ok: false; message: string }
+      >,
+    /** 推一本书；第二次推同一本会更新上次那篇。 */
+    push: (bookId: string) =>
+      ipcRenderer.invoke('craft.push', { bookId }) as Promise<
+        { ok: true; result: CraftPushResult } | { ok: false; message: string }
+      >,
+    /** Crafty 里最近改过的文档，给「拉到书库」挑一篇。 */
+    listDocs: () =>
+      ipcRenderer.invoke('craft.listDocs') as Promise<
+        { ok: true; docs: CraftDocSummary[] } | { ok: false; message: string }
+      >,
+    /** 把一篇 Crafty 文档拉成书库里的一本书；同一篇反复拉取更新同一本。 */
+    pullDoc: (docId: string) =>
+      ipcRenderer.invoke('craft.pullDoc', { docId }) as Promise<
+        { ok: true; result: CraftPullResult } | { ok: false; message: string }
+      >,
+  },
   siteRules: {
     list: () => ipcRenderer.invoke('siteRules.list') as Promise<{ rules: SiteRule[] }>,
     preview: (rule: SiteRule) => ipcRenderer.invoke('siteRules.preview', rule) as Promise<
@@ -483,8 +512,8 @@ const api = {
       ipcRenderer.invoke('siteRules.remove', { host }) as Promise<{ ok: true } | { ok: false; message: string }>,
   },
   ai: {
-    clean: (bookId: string, chapterId: string, confirmOverBudget = false) =>
-      ipcRenderer.invoke('ai.clean', { bookId, chapterId, confirmOverBudget }) as Promise<
+    clean: (bookId: string, chapterId: string, confirmOverBudget = false, jobId?: string) =>
+      ipcRenderer.invoke('ai.clean', { bookId, chapterId, confirmOverBudget, ...(jobId ? { jobId } : {}) }) as Promise<
         | { ok: true; result: AiCleanResult; budget: AiBudgetEstimate }
         | { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate }
         | { ok: false; stopped?: boolean; message: string }

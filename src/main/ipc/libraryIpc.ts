@@ -10,6 +10,7 @@ import {
   listTrash,
   purgeTrash,
   readChapter,
+  readChapterCharStats,
   repairChapterBody,
   restoreFromTrash,
   setCover,
@@ -86,13 +87,9 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
   })
   register('library.readBookStats', async (_e, { bookId }: { bookId: string }) => {
     try {
-      const book = await getBook(bookId)
-      const stats = []
-      for (const chapter of book.chapters) {
-        const file = await readChapter(bookId, chapter.id)
-        stats.push({ chapterId: chapter.id, chars: file.body?.length ?? 0 })
-      }
-      return { stats }
+      // 只解析一次 book.json 再并发读章节（见 readChapterCharStats）；
+      // 旧写法逐章调 readChapter 会每章重解析整本 book.json，6928 章的书要 147s。
+      return { stats: await readChapterCharStats(bookId) }
     } catch (e: unknown) {
       return { ok: false, message: String(e) }
     }

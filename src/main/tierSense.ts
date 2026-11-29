@@ -1,17 +1,17 @@
 import type { AiTaskKind } from './ai'
 import type { Settings, TierSensePrefs } from '../shared/types'
 
-export interface TierSenseDifficulty {
+interface TierSenseDifficulty {
   score: number
   suggestedThinking?: boolean
 }
 
-export interface TierSenseCompression {
+interface TierSenseCompression {
   compressed: string
   savedRatio?: number
 }
 
-export interface TierSenseDecision {
+interface TierSenseDecision {
   action: 'proceed' | 'skip'
   reason?: string
 }
@@ -29,6 +29,8 @@ export interface AiRequestAdvisor {
     prompt: string
     task: AiTaskKind
     signal?: AbortSignal
+    /** 原始消息：压缩只能改带正文的那条，不能把 system 规则整段丢掉。 */
+    messages?: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
   }): Promise<{
     messages?: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
     maxTokensOverride?: number
@@ -42,7 +44,7 @@ export interface AiRequestAdvisor {
   }): void
 }
 
-export const TIER_SENSE_TASKS: ReadonlySet<AiTaskKind> = new Set([
+const TIER_SENSE_TASKS: ReadonlySet<AiTaskKind> = new Set([
   'evidenceQa',
   'chapterNote',
   'recap',
@@ -62,7 +64,7 @@ interface TierSenseClientHooks {
   timeoutMs?: number
 }
 
-export function createTierSenseClient(
+function createTierSenseClient(
   config: TierSenseClientConfig,
   hooks?: TierSenseClientHooks,
 ): TierSenseClient {
@@ -174,7 +176,7 @@ export function createTierSenseClient(
   }
 }
 
-export function splitCompressibleBody(prompt: string): { head: string; body: string } | null {
+function splitCompressibleBody(prompt: string): { head: string; body: string } | null {
   const markers = ['当前章节内容：', '章节内容：', '正文：', '内容：']
   for (const marker of markers) {
     const idx = prompt.indexOf(marker)
@@ -195,7 +197,7 @@ export function createTierSenseAdvisor(
   if (!client || !TIER_SENSE_TASKS.has(task)) return undefined
 
   return {
-    async consult({ prompt, signal }) {
+    async consult({ prompt, signal, messages }) {
       let difficultyResult: TierSenseDifficulty | null = null
       let compressionResult: TierSenseCompression | null = null
 
@@ -207,8 +209,19 @@ export function createTierSenseAdvisor(
         )
       }
 
-      const split = splitCompressibleBody(prompt)
-      if (split) {
+      let target: { index: number; head: string; body: string } | null = null
+      for (const [index, message] of (messages ?? []).entries()) {
+        const split = splitCompressibleBody(message.content)
+        if (!split) continue
+        target = { index, ...split }
+        break
+      }
+      if (!target) {
+        const split = splitCompressibleBody(prompt)
+        if (split) target = { index: -1, ...split }
+      }
+      if (target) {
+        const split = target
         compressionResult = await client.compress(split.body, task, signal)
         if (compressionResult) {
           report(
@@ -235,8 +248,11 @@ export function createTierSenseAdvisor(
         }
       }
 
-      if (compressionResult && split) {
-        result.messages = [{ role: 'user', content: split.head + compressionResult.compressed }]
+      if (compressionResult && target) {
+        const compressed = target.head + compressionResult.compressed
+        result.messages = target.index >= 0 && messages
+          ? messages.map((message, index) => index === target.index ? { ...message, content: compressed } : message)
+          : [{ role: 'user', content: compressed }]
       }
 
       return result
