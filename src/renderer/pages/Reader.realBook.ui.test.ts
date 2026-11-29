@@ -239,7 +239,7 @@ describe('Reader 真实书籍模式接线', () => {
     const app = await mountReader()
     expect(document.querySelector('.reader-content')).not.toBeNull()
 
-    document.querySelector<HTMLElement>('.bottom-button[aria-label="字体"]')?.click()
+    document.querySelector<HTMLElement>('.bottom-button[aria-label="排版"]')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
     document.querySelector<HTMLElement>('[aria-label="阅读界面"] button:nth-child(3)')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
@@ -267,7 +267,7 @@ describe('Reader 真实书籍模式接线', () => {
     await nextTick()
     document.querySelector<HTMLElement>('.reader-bottombar [aria-label="更多"]')?.click()
     await nextTick()
-    buttonByText(document.querySelector('.bottom-panel')!, '字体 / 排版')?.click()
+    buttonByText(document.querySelector('.bottom-panel')!, '排版')?.click()
     await nextTick()
     expect(document.querySelector('.bottom-panel')?.textContent).toContain('阅读界面')
     expect(settingsWrites.every((write) => !('realBookPitch' in (write.reader ?? {})))).toBe(true)
@@ -278,7 +278,7 @@ describe('Reader 真实书籍模式接线', () => {
     const settingsWrites: SettingsWrite[] = []
     installReaderApi({ bookView: 'classic', settingsWrites })
     const app = await mountReader()
-    document.querySelector<HTMLElement>('.bottom-button[aria-label="字体"]')?.click()
+    document.querySelector<HTMLElement>('.bottom-button[aria-label="排版"]')?.click()
     await nextTick()
     document.querySelector<HTMLElement>('[aria-label="阅读界面"] button:nth-child(3)')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
@@ -460,7 +460,7 @@ describe('Reader 真实书籍模式接线', () => {
     document.querySelector<HTMLElement>('.reader-bottombar [aria-label="更多"]')?.click()
     await nextTick()
     const text = document.querySelector('.bottom-panel')?.textContent ?? ''
-    for (const label of ['搜索', '标记', '书中地图', '朗读', 'AI', '字体 / 排版', '快捷键', '设置', '浏览', '书架']) {
+    for (const label of ['搜索', '标记', '书中地图', '朗读', 'AI', '排版', '快捷键', '设置', '浏览', '书架']) {
       expect(text).toContain(label)
     }
     app.unmount()
@@ -608,7 +608,7 @@ describe('Reader 真实书籍模式接线', () => {
     await nextTick()
     document.querySelector<HTMLElement>('.reader-bottombar [aria-label="更多"]')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
-    buttonByText(document.querySelector('.bottom-panel')!, '字体 / 排版')?.click()
+    buttonByText(document.querySelector('.bottom-panel')!, '排版')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
 
     const panel = document.querySelector('.bottom-panel')?.textContent ?? ''
