@@ -29,6 +29,13 @@ export const SH_SLOTS = 2
 export const SH_ROWS = 5
 
 /**
+ * 透墨强度：纸的另一面（左页透上一页、右页透下一张的左页）的墨迹以多大权重乘进当前面。
+ * 0.16 时字影清晰可读，会被当成「上一页的残影」；真实纸张的透印几乎不可辨，
+ * 默认压到 0.05 留一点纸感，阅读外观面板的「透墨」选项（关 0 / 淡 0.05 / 强 0.16）覆盖它。
+ */
+export const DEFAULT_INK_SHOW_THROUGH = 0.05
+
+/**
  * Soft analytic shadow of lifted leaves on the pages beneath them. Pages cannot receive from the shadow map
  * (a sheet resting on a sheet self-shadows with acne), so each flying leaf publishes a few polylines of its
  * section in a small float texture and every receiving page fragment marches the lamp ray against them.
@@ -73,7 +80,7 @@ export function createPaperMaterial(): { material: THREE.MeshStandardMaterial; u
     uLightDirV: { value: new THREE.Vector3(0, 0, 1) },
     uPaperTint: { value: new THREE.Color(0xffffff) },
     uGutter: { value: 0.14 },
-    uShowThrough: { value: 0.16 },
+    uShowThrough: { value: DEFAULT_INK_SHOW_THROUGH },
     uTransmit: { value: 0.62 },
     uPhone: { value: 0 },
     uShRecv: { value: 0 },

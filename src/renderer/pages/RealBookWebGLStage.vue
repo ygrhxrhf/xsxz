@@ -20,6 +20,7 @@ import {
   type CrossSelectionRange,
   type SelectionPoint,
 } from './realBookCrossSelection'
+import { DEFAULT_INK_SHOW_THROUGH } from './realBookPaperMaterial'
 import { BOOK_WIDTH, DEFAULT_ZOOM, type RealBookDesk, type RealBookEndpaper } from './realBookWebGLModel'
 import { curlReach } from './realBookLeafSim'
 import { clampPitch, DEFAULT_TILT_DEG, MAX_TILT_DEG, TILT_SENSITIVITY } from './realBookPitch'
@@ -45,6 +46,8 @@ const props = withDefaults(defineProps<{
   muted?: string
   desk?: RealBookDesk
   endpaper?: RealBookEndpaper
+  /** 透墨强度：纸的另一面墨迹以多大权重透进当前面（0 = 关）。 */
+  showThrough?: number
   /** 窄屏单页模式。 */
   singlePage?: boolean
   /** 逻辑页尺寸与版心，供窄屏重排。 */
@@ -81,6 +84,7 @@ const props = withDefaults(defineProps<{
   muted: 'rgba(36,28,21,0.52)',
   desk: 'walnut',
   endpaper: 'ivory',
+  showThrough: DEFAULT_INK_SHOW_THROUGH,
   singlePage: false,
   pageWidth: PAGE_TEXTURE_WIDTH,
   pageHeight: PAGE_TEXTURE_HEIGHT,
@@ -1072,6 +1076,7 @@ function syncScene(): void {
   scene.setOpen(props.open, false)
   scene.setProgress(props.progress, props.totalChars, props.pageCount)
   scene.setAppearance(props.desk, props.endpaper)
+  scene.setInkShowThrough(props.showThrough)
 }
 
 function updateHitRect(): void {
@@ -1430,6 +1435,7 @@ onMounted(async () => {
       turned: props.turned ?? 0,
       desk: props.desk,
       endpaper: props.endpaper,
+      showThrough: props.showThrough,
       singlePage: props.singlePage,
       tiltDeg: props.tilt,
       zoom: props.zoom,
@@ -1491,6 +1497,7 @@ watch(() => [props.tilt, props.zoom], () => scene?.setView(props.tilt, props.zoo
 watch(() => [props.singlePage, props.pageWidth, props.pageHeight], () => scene?.setSinglePage(props.singlePage, props.pageWidth, props.pageHeight))
 watch(() => [props.open], () => scene?.setOpen(props.open, false))
 watch(() => [props.desk, props.endpaper], () => scene?.setAppearance(props.desk, props.endpaper))
+watch(() => props.showThrough, () => scene?.setInkShowThrough(props.showThrough))
 watch(
   () => [props.pageAt, props.pageCount, props.turned, props.singlePage],
   () => {

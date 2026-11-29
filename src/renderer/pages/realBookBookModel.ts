@@ -10,7 +10,7 @@ import { CaseBinding } from './realBookCaseBinding'
 import { GutterFold } from './realBookGutterFold'
 import { LeafSim, curlReach, type SimEnv } from './realBookLeafSim'
 import { GRID_V, LeafMesh } from './realBookLeafMesh'
-import { SH_COLS, SH_ROWS, SH_SLOTS, shadowRig } from './realBookPaperMaterial'
+import { DEFAULT_INK_SHOW_THROUGH, SH_COLS, SH_ROWS, SH_SLOTS, shadowRig } from './realBookPaperMaterial'
 import { StackBlock } from './realBookStack'
 import type { CoverSet } from './realBookCover'
 import { BOARD_THICKNESS, BOOK_HEIGHT, BOOK_WIDTH, COVER_OVERHANG, ENDPAPER_PALETTES, type RealBookEndpaper } from './realBookWebGLModel'
@@ -122,6 +122,8 @@ export class BookModel {
   private getTexture: (page: number) => THREE.Texture
   /** 主题纸色（线性空间）：每张纸叶创建时写进 uPaperTint。 */
   private readonly paperTint: THREE.Color
+  /** 透墨强度：acquire 时写给每张叶，setShowThrough 统一更新。 */
+  private showThrough = DEFAULT_INK_SHOW_THROUGH
 
   psi: number
   psiTarget: number
@@ -215,6 +217,14 @@ export class BookModel {
     for (const [, leaf] of this.used) leaf.uniforms.uPaperTint.value.copy(this.paperTint)
   }
 
+  /** 透墨强度：写进已有纸叶并记住，新叶（含从池里复用的）在 acquire 时统一覆写。 */
+  setShowThrough(value: number): void {
+    this.showThrough = clamp(Number.isFinite(value) ? value : DEFAULT_INK_SHOW_THROUGH, 0, 1)
+    for (const lm of [...this.used.values(), ...this.pool]) {
+      lm.uniforms.uShowThrough.value = this.singlePage ? 0 : this.showThrough
+    }
+  }
+
   private fixBoardUV(geo: THREE.BufferGeometry, width: number) {
     // The BoxGeometry -z face has u running toward -x, v running toward -y... we want, after flipping the
     // board about the spine, an upright, unmirrored image. Rewrite the UVs of that face explicitly.
@@ -293,6 +303,7 @@ export class BookModel {
     lm.uniforms.uGutter.value = 0.14
     lm.uniforms.uPaperTint.value.copy(this.paperTint)
     if (this.singlePage) { lm.uniforms.uShowThrough.value = 0; lm.uniforms.uPhone.value = 1 }
+    else lm.uniforms.uShowThrough.value = this.showThrough
     lm.setTextures(this.getTexture(2 * k), this.getTexture(2 * k + 1))
     this.used.set(k, lm)
     return lm

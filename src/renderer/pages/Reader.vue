@@ -101,6 +101,7 @@ import {
 } from './realBookRenderer'
 import {
   DEFAULT_REALBOOK_LOOK,
+  REALBOOK_SHOW_THROUGH_OPTIONS,
   readRealBookLook,
   writeRealBookLook,
   type RealBookLook,
@@ -332,6 +333,7 @@ const realBookPitchPresets = [
   { value: DEFAULT_TILT_DEG, label: '默认' },
   { value: 52, label: '斜视' },
 ]
+const showThroughActive = (value: number) => Math.abs(realBookLook.value.showThrough - value) < 0.001
 const sheetColumns = ref<ReaderSheetColumns>(DEFAULT_READER_PREFS.sheetColumns ?? 'double')
 /** 分页渲染层：书页模式与真实书籍共用同一套页表舞台，分支点集中在这一个判据上。 */
 const pagedView = computed(() => bookView.value === 'sheet' || bookView.value === 'realbook')
@@ -4733,6 +4735,7 @@ onUnmounted(() => {
             :renderer="bookView === 'realbook' ? realBookRenderer : 'css'"
             :desk="realBookLook.desk"
             :endpaper="realBookLook.endpaper"
+            :show-through="realBookLook.showThrough"
             :book-title="book?.title ?? ''"
             :book-author="book?.author ?? ''"
             :book-id="book?.id ?? ''"
@@ -4914,6 +4917,11 @@ onUnmounted(() => {
                   <div class="option-grid" role="group" aria-label="衬纸颜色">
                     <button v-for="item in realBookEndpaperOptions" :key="item.id" type="button" :class="{ active: realBookLook.endpaper === item.id }" :aria-pressed="realBookLook.endpaper === item.id" @click="realBookLook.endpaper = item.id"><i class="real-book-swatch" :style="{ background: item.swatch }"></i>{{ item.label }}</button>
                   </div>
+                  <div class="control-label">透墨</div>
+                  <div class="option-grid" role="group" aria-label="透墨强度">
+                    <button v-for="item in REALBOOK_SHOW_THROUGH_OPTIONS" :key="item.value" type="button" :class="{ active: showThroughActive(item.value) }" :aria-pressed="showThroughActive(item.value)" @click="realBookLook.showThrough = item.value">{{ item.label }}</button>
+                  </div>
+                  <div class="control-label">透墨模拟纸张透印：上一页的字会淡淡透在当前页上。「关」完全没有，「强」最接近旧版效果。</div>
                   <div class="control-label">视角 {{ Math.round(realBookPitch) }}°</div>
                   <div class="option-grid" role="group" aria-label="书籍视角">
                     <button v-for="item in realBookPitchPresets" :key="item.value" type="button" :class="{ active: Math.abs(realBookPitch - item.value) < 0.5 }" :aria-pressed="Math.abs(realBookPitch - item.value) < 0.5" @click="realBookPitch = item.value">{{ item.label }}</button>
