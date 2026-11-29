@@ -22,8 +22,8 @@
       - 验：`npx vitest run src/renderer/pages/realBookPaperMaterial.test.ts src/renderer/pages/realBookLook.test.ts src/renderer/pages/realBookBookModel.test.ts src/renderer/pages/Reader.showThrough.contract.test.ts` → 13 用例全绿（2026-11-29 实跑）；src/renderer/pages 全量 93 文件 825 用例全绿
 - [x] 4. 提交：`fix(reader): 真实书籍透墨强度可调，默认压到 0.05`
       - 验：`git log --oneline -1` → `7fa6a12`（2026-11-29 实跑）
-- [ ] 5. 交付：PR（auto-merge --squash），正文附机制说明
-      - 验：PR 链接；必需检查全绿后自动落地
+- [x] 5. 交付：PR（auto-merge --squash），正文附机制说明
+      - 验：ygrhxrhf/xsxz#20 已开、`gh pr merge 20 --auto --squash` 已挂（2026-11-29 实跑）；必需检查全绿后自动落地
 
 ## 不做（显式出范围）
 
@@ -37,6 +37,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：已提交待推送 PR
-- 下一步第一条命令：`git push -u origin HEAD`（pr_create 接手）
-- 未验证项：真实书手测（透墨=关/淡 的观感）；PR 检查
+- 状态：收工（PR #20 auto-merge 已挂，等检查）
+- 下一步第一条命令：无（等 CI/Greptile）
+- 未验证项：真实书手测（透墨=关/淡 的观感，需用户实测）
