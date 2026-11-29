@@ -6,6 +6,7 @@ import {
   type RealBookDesk,
   type RealBookEndpaper,
 } from './realBookWebGLModel'
+import { DEFAULT_INK_SHOW_THROUGH } from './realBookPaperMaterial'
 
 const STORAGE_KEY = 'spore:reader-realbook-look:v1'
 
@@ -16,12 +17,12 @@ export interface RealBookLook {
   showThrough: number
 }
 
-export const DEFAULT_REALBOOK_LOOK: RealBookLook = { desk: 'walnut', endpaper: 'ivory', showThrough: 0.05 }
+export const DEFAULT_REALBOOK_LOOK: RealBookLook = { desk: 'walnut', endpaper: 'ivory', showThrough: DEFAULT_INK_SHOW_THROUGH }
 
 /** 透墨强度的档位（阅读外观面板「透墨」行）。 */
 export const REALBOOK_SHOW_THROUGH_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 0, label: '关' },
-  { value: 0.05, label: '淡' },
+  { value: DEFAULT_INK_SHOW_THROUGH, label: '淡' },
   { value: 0.16, label: '强' },
 ]
 

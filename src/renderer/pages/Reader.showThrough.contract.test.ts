@@ -15,12 +15,13 @@ describe('真实书籍透墨强度接线', () => {
     expect(source).toContain('showThroughActive(item.value)')
   })
 
-  it('档位表是 关 0 / 淡 0.05 / 强 0.16，默认淡', async () => {
+  it('档位表是 关 0 / 淡 0.05 / 强 0.16，默认淡，三处共用材质常量', async () => {
     const look = await readFile(new URL('./realBookLook.ts', import.meta.url), 'utf-8')
     expect(look).toContain("value: 0, label: '关'")
-    expect(look).toContain("value: 0.05, label: '淡'")
+    expect(look).toContain("value: DEFAULT_INK_SHOW_THROUGH, label: '淡'")
     expect(look).toContain("value: 0.16, label: '强'")
-    expect(look).toContain('showThrough: 0.05')
+    expect(look).toContain('showThrough: DEFAULT_INK_SHOW_THROUGH')
+    expect(look).toContain("from './realBookPaperMaterial'")
     expect(look).toContain('Math.min(1, Math.max(0, parsed.showThrough))')
   })
 
