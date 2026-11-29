@@ -20,10 +20,10 @@
       - 验：`npm run typecheck` → 退出码 0（2026-11-29 实跑）
 - [x] 3. 测试：透墨默认值 + realBookLook 读写回退 + BookModel 落叶写入 + 接线契约用例
       - 验：`npx vitest run src/renderer/pages/realBookPaperMaterial.test.ts src/renderer/pages/realBookLook.test.ts src/renderer/pages/realBookBookModel.test.ts src/renderer/pages/Reader.showThrough.contract.test.ts` → 13 用例全绿（2026-11-29 实跑）；src/renderer/pages 全量 93 文件 825 用例全绿
-- [ ] 4. 提交：`fix(reader): 真实书籍透墨强度可调，默认压到 0.05`
-      - 验：`git log --oneline -1`
-- [ ] 5. 交付：PR（auto-merge --squash），正文附机制说明与前后对比
-      - 验：PR 链接；`gh pr checks` 全绿后自动落地
+- [x] 4. 提交：`fix(reader): 真实书籍透墨强度可调，默认压到 0.05`
+      - 验：`git log --oneline -1` → `7fa6a12`（2026-11-29 实跑）
+- [ ] 5. 交付：PR（auto-merge --squash），正文附机制说明
+      - 验：PR 链接；必需检查全绿后自动落地
 
 ## 不做（显式出范围）
 
@@ -37,6 +37,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：进行中（全量测试 + 构建后台跑）
-- 下一步第一条命令：等 `npm run test` && `npm run build` 全绿后提交
-- 未验证项：全量测试、构建、真实书手测
+- 状态：已提交待推送 PR
+- 下一步第一条命令：`git push -u origin HEAD`（pr_create 接手）
+- 未验证项：真实书手测（透墨=关/淡 的观感）；PR 检查

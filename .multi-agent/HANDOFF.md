@@ -715,3 +715,17 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - `CraftPanel`：`save()` 成功后按 `res.state.configured` 补一次 `loadDocs()`，否则首次保存后
   选择器一直空着，要关掉面板再进来才有列表。
 - 未验证：界面仍未点开走查；这两处都只影响拉取与面板首屏，不影响读写主路径。
+
+- **真实书籍「上一页的字影」已定位并修（2026-11-29）**：
+  - 现象：用户反馈真实书籍阅读界面常驻「上一页的字的背影」。
+  - 根因：`realBookPaperMaterial.ts` 纸材质按 `uShowThrough=0.16` 把叶子另一面的墨迹
+    乘进当前面（拟真透印）。左页是叶背面 → 透出上一页（奇数页）的字影，强度足以读清。
+    DOM 阶段同款效果 11 月初已压到 0.08（`e0e6d6c`），WebGL 侧没跟。
+  - 修法：材质默认 0.16 → 0.05；`BookModel.setShowThrough` / `scene.setInkShowThrough`
+    全链路下发（acquire 的新叶统一覆写，窄屏单页仍强制 0）；`realBookLook.showThrough`
+    本机记忆；外观面板新增「透墨」三档（关 0 / 淡 0.05 默认 / 强 0.16）。
+  - 提交：`7fa6a12` fix(reader): 真实书籍透墨强度可调，默认压到 0.05
+  - 验证：typecheck 0；新增 realBookLook/BookModel/材质/接线契约 13 用例全绿；
+    全量 238 文件 2494 用例全绿；`npm run build` 0。
+  - 注意：复现陷阱——样书每页版式相同，背影恰好藏在正文正下方；要用版式互异的书验证。
+  - 计划：`.multi-agent/plan/realbook-show-through.md`。
