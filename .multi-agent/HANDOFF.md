@@ -1,5 +1,16 @@
 # HANDOFF
 
+## 合并 origin/master（2026-11-30）
+
+- 远端 `ae10180` 已合入 master，合并提交 `1b3e993`，未 push。
+- 备份：`backup/pre-merge-20261130` → `73695c0`；全部本地混合改动已 WIP 保存为 `14b6748`，分支 `backup/local-wip-20261130`。
+- 39 个冲突逐项处理，保留经典分页统一、工具栏/帧循环、情节导图、人物图谱视觉；合入 Crafty、势力/关系链/身份揭晓、AI修复、性能、透墨等远端功能。
+- 补齐 KeepAlive 失活时自动滚屏/WebGL 暂停与切回恢复，两条集成回归通过；默认 Vitest 排除不完整且用 node:test 的 third_party 参考摘录。
+- 验证：最终 `npm.cmd test -- --maxWorkers=4` **240文件 / 2554用例通过，退出0**；typecheck/build 退出0；git diff --cached --check 0，origin/master 祖先检查0，合并提交后工作区干净。
+- 报告 `.multi-agent/merge-origin-master-report.md`；日志 `.multi-agent/tmp/merge-origin-master/`。未做本轮真实Electron视觉/E2E，未调用付费模型。
+- plan:status仍有4条历史未勾选（人物图谱提交交接1、性能懒加载3），本次不虚勾旧任务。收尾文档随后单独提交，最终状态以 `git status` 为准。
+- 下一步第一条命令：`git status --short --branch`。发布/推送需另有用户指令，禁止直接推 master 绕过远端保护。
+
 ## 本章剧情梳理导图（2026-11-30，保留并优化，未提交）
 
 - 用户最终选择保留导图并优化“本章剧情梳理”；此前移除方案全部撤回，专属文件按删除前备份恢复，保留原有全屏/缩放优化。不得再执行删除计划。

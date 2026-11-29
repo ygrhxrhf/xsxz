@@ -6,10 +6,10 @@
 - [x] 备份现有 HEAD 和全部非忽略的本地改动。
   - 验：`git branch backup/pre-merge-20261130 HEAD`、`git add -A`、`git commit`、`git branch backup/local-wip-20261130 HEAD` → 均成功。原 HEAD `73695c0`，完整本地快照 `14b6748`。
   - 已执行 `git fetch origin`，远端目标 `ae10180`。
-- [ ] 合并远端，逐项处理冲突保留双方已有功能。
-  - 验：`git merge-base --is-ancestor origin/master HEAD`、`git diff --check` → 退出码 0。
-- [ ] 运行类型检查、测试、构建并记录真实结果。
-  - 验：`npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` → 记录退出码及失败边界，不伪称全绿。
+- [x] 合并远端，逐项处理冲突保留双方已有功能。
+  - 验：`git commit` → 合并提交 `1b3e993`；`git merge-base --is-ancestor origin/master HEAD`、`git diff --cached --check` → 退出码 0。
+- [x] 运行类型检查、测试、构建并记录真实结果。
+  - 验：`npm.cmd run typecheck`、`npm.cmd run build` → 均退出0；最终 `npm.cmd test -- --maxWorkers=4` → 退出0，240文件2554用例全过；日志 `.multi-agent/tmp/merge-origin-master/`。
 - [ ] 更新 HANDOFF 和合并报告、提交收尾并检查工作区。
   - 验：`git status --porcelain`、`npm.cmd run plan:status` → 记录真实结果；不篡改其他任务未完成项。
 
