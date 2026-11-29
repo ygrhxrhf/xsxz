@@ -203,7 +203,7 @@ describe('Reader 标记面板（模板 ↔ readerMarks 接线）', () => {
     ], 'classic', 'kai')
     const app = await mountReader()
 
-    document.querySelector<HTMLElement>('.bottom-button[aria-label="字体"]')?.click()
+    document.querySelector<HTMLElement>('.bottom-button[aria-label="排版"]')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
     document.querySelector<HTMLElement>('[aria-label="批注手写体"] button:nth-child(2)')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))

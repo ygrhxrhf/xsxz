@@ -243,6 +243,7 @@ export type ReaderKeyAction =
   | 'open-assistant'
   | 'open-note'
   | 'toggle-tts'
+  | 'open-shortcuts'
   | 'close-drawer'
 
 export type ReaderImmersiveMode = 'normal' | 'locked'
@@ -499,6 +500,7 @@ export function resolveReaderKey(opts: {
   if (opts.key.toLowerCase() === 'i') return 'open-assistant'
   if (opts.key.toLowerCase() === 'n') return 'open-note'
   if (opts.key.toLowerCase() === 'r') return 'toggle-tts'
+  if (opts.key === '?') return 'open-shortcuts'
   if (opts.key === '+' || opts.key === '=') return 'font-larger'
   if (opts.key === '-' || opts.key === '_') return 'font-smaller'
   return null

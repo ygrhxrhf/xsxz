@@ -103,7 +103,9 @@ async function mountReader() {
 }
 
 async function openFontPanel() {
-  const direct = document.querySelector<HTMLElement>('.bottom-button[aria-label="字体"]')
+  // 经典/书页竖栏与横条叫「排版」，真实书籍底栏图标带仍叫「字体」。
+  const direct = document.querySelector<HTMLElement>('.bottom-button[aria-label="排版"]')
+    ?? document.querySelector<HTMLElement>('.bottom-button[aria-label="字体"]')
   if (direct) {
     direct.click()
   } else {
@@ -113,7 +115,7 @@ async function openFontPanel() {
     document.querySelector<HTMLElement>('.reader-bottombar [aria-label="更多"]')?.click()
     await nextTick()
     ;[...document.querySelectorAll<HTMLElement>('.bottom-panel button')]
-      .find((button) => (button.textContent ?? '').trim() === '字体 / 排版')?.click()
+      .find((button) => (button.textContent ?? '').trim() === '排版')?.click()
   }
   await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
 }
@@ -354,19 +356,13 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     app.unmount()
   })
 
-  it('经典模式：启用微信读书式顶栏章名与右侧悬浮栏快捷切换（翻页/夜间）', async () => {
+  it('经典模式：右侧悬浮栏日/夜快切；翻页与单双栏收进「排版」面板', async () => {
     installReaderApi('classic')
     const app = await mountReader()
 
     expect(document.querySelector('.reader-wrap.is-classic')).not.toBeNull()
     expect(document.querySelector('.reader-bottombar.is-classic')).not.toBeNull()
     expect(document.querySelector('.classic-chapter-subtitle')?.textContent?.trim()).toBe('第一章')
-
-    const modeBtn = document.querySelector<HTMLButtonElement>('.classic-rail-mode')
-    expect(modeBtn?.getAttribute('aria-pressed')).toBe('false')
-    modeBtn?.click()
-    await nextTick()
-    expect(modeBtn?.getAttribute('aria-pressed')).toBe('true')
 
     const themeBtn = document.querySelector<HTMLButtonElement>('.classic-rail-theme')
     expect(themeBtn?.getAttribute('aria-pressed')).toBe('false')
@@ -381,19 +377,36 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     expect(themeBtn?.getAttribute('aria-pressed')).toBe('false')
     expect(document.querySelector('.reader-wrap.is-classic.is-night')).toBeNull()
 
-    // 默认启用微信读书式波浪线划线样式，右侧悬浮栏支持单/双栏一键切换
+    // 默认启用微信读书式波浪线划线样式；翻页方式与单双栏的真源在「排版」面板
     expect(document.querySelector('.reader-content.classic-mark-wavy')).not.toBeNull()
-    const columnsBtn = document.querySelector<HTMLButtonElement>('.classic-rail-columns')
+    document.querySelector<HTMLElement>('.bottom-button[aria-label="排版"]')?.click()
+    await nextTick()
+    const modeBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="阅读方式"] button')][1]
+    expect(modeBtn?.getAttribute('aria-pressed')).toBe('false')
+    modeBtn?.click()
+    await nextTick()
+    expect(modeBtn?.getAttribute('aria-pressed')).toBe('true')
+
+    const columnsBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="单双栏"] button')][1]
     expect(columnsBtn?.getAttribute('aria-pressed')).toBe('false')
     columnsBtn?.click()
     await nextTick()
     expect(columnsBtn?.getAttribute('aria-pressed')).toBe('true')
     expect(document.querySelector('.reader-content.is-classic-double')).not.toBeNull()
     expect(document.querySelector('.reader-bottombar.is-classic.is-classic-double')).not.toBeNull()
-    columnsBtn?.click()
+
+    // 点回「单栏」要能退回单栏，不能变成又一个「开双栏」按钮
+    const singleBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="单双栏"] button')][0]
+    singleBtn?.click()
     await nextTick()
-    expect(columnsBtn?.getAttribute('aria-pressed')).toBe('false')
+    expect(singleBtn?.getAttribute('aria-pressed')).toBe('true')
     expect(document.querySelector('.reader-content.is-classic-double')).toBeNull()
+
+    // 划线样式从面板选也要落盘，重启不丢
+    const markStyleBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="划线样式"] button')][1]
+    markStyleBtn?.click()
+    await nextTick()
+    expect(localStorage.getItem('xsxz.classic.markStyle')).toBe('line')
 
     // 单章测试书无上下章：章末导航区不应误渲染上一章或下一章按钮
     expect(document.querySelector('.classic-chapter-footer')).toBeNull()

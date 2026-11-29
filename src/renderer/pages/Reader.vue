@@ -309,11 +309,14 @@ const classicMarkStyle = ref<ClassicMarkStyle>((() => {
   } catch {}
   return 'wavy'
 })())
+/** 面板与划词条共用一个真源：改了就落盘，重启不丢。 */
+function setClassicMarkStyle(style: ClassicMarkStyle) {
+  classicMarkStyle.value = style
+  try { localStorage.setItem('xsxz.classic.markStyle', style) } catch {}
+}
 function cycleClassicMarkStyle() {
   const order: ClassicMarkStyle[] = ['wavy', 'line', 'bg']
-  const next = order[(order.indexOf(classicMarkStyle.value) + 1) % order.length]
-  classicMarkStyle.value = next
-  try { localStorage.setItem('xsxz.classic.markStyle', next) } catch {}
+  setClassicMarkStyle(order[(order.indexOf(classicMarkStyle.value) + 1) % order.length])
 }
 /** 真实书籍的底栏由 Reader 自己画（参考图的图标条），舞台内悬浮条让位。 */
 const isRealBook = computed(() => bookView.value === 'realbook')
@@ -2485,6 +2488,9 @@ function onReaderKeydown(e: KeyboardEvent) {
     case 'toggle-tts':
       toggleTtsFromShortcut()
       break
+    case 'open-shortcuts':
+      toggleToolPanel('shortcuts')
+      break
     case 'close-drawer':
       closeTopReaderOverlay()
       revealTools(immersiveMode.value === 'locked')
@@ -4548,19 +4554,13 @@ onUnmounted(() => {
         @mouseleave="onToolbarLeave"
       >
         <!-- 真实书籍走参考站的沉浸式 chrome：不摆应用顶栏，工具都收进底栏与书页。
-             页码只留一条隐藏文本：视觉上不占位，E2E 与测试仍能读到当前位置。 -->
+             页码只留一条隐藏文本：视觉上不占位，E2E 与测试仍能读到当前位置。
+             经典 / 书页的顶栏只留语境（书名、章节）与系统项（后台任务、沉浸、书架），
+             阅读工具全部住在底栏 / 竖栏与「更多」面板里。 -->
         <span v-if="isRealBook" class="real-book-page-label" aria-hidden="true">第 {{ realBookPage + 1 }} / {{ Math.max(1, realBookPageCount) }} 页</span>
         <template v-if="!isRealBook">
         <div class="reader-book-title" :title="book.title">{{ book.title }}</div>
         <span v-if="isClassic && currentChapter?.title" class="classic-chapter-subtitle" :title="currentChapter.title">{{ currentChapter.title }}</span>
-        <button class="tool-button tool-text" type="button" title="书架" aria-label="书架" @click="emit('back')">书架</button>
-        <button class="tool-button tool-icon-text" title="搜索" aria-label="搜索" @click="openSearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><span>搜索</span></button>
-        <button class="tool-button tool-icon-text" title="标记" aria-label="标记" @click="showMarks = true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg><span>标记</span></button>
-        <button class="tool-button tool-icon-text" title="书中地图" aria-label="书中地图" @click="showMap = true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg><span>地图</span></button>
-        <button class="tool-button tool-icon-text" title="朗读" aria-label="朗读" @click="toggleToolPanel('tts')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h4l5 4V6L9 10zM18 9a5 5 0 0 1 0 6"/></svg><span>朗读</span></button>
-        <button class="tool-button tool-icon-text" title="AI 助手" aria-label="AI" :class="{ active: showAiAssistant }" @click="toggleAiAssistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 9.8 8.8 4 11l5.8 2.2L12 19l2.2-5.8L20 11l-5.8-2.2z"/></svg><span>AI</span></button>
-        <button v-if="isRealBook" class="tool-button bottom-button" type="button" title="字体" aria-label="字体" :class="{ active: activeBottomPanel === 'font' }" @click="toggleBottomPanel('font')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg></button>
-        <button v-if="isRealBook" class="tool-button bottom-button real-book-btn" type="button" title="平放" aria-label="平放" @click="realBookStageRef?.resetPitch()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16"/><path d="M7 12V8h10v4"/></svg></button>
         <button
           v-if="backgroundAiLabel"
           class="tool-button tool-text"
@@ -4574,11 +4574,8 @@ onUnmounted(() => {
           <span class="tool-button tool-text" role="status" data-reader-dl="progress">已下 {{ downloadProgress!.done }} / {{ downloadProgress!.total }} 章</span>
           <button class="tool-button tool-text" type="button" data-reader-dl="cancel" @click="cancelReaderDownload">取消</button>
         </template>
-        <span class="toolbar-sep" aria-hidden="true"></span>
-        <button class="tool-button tool-text" type="button" title="设置" aria-label="设置" @click="emit('go-settings')">设置</button>
-        <button class="tool-button tool-text" type="button" title="浏览" aria-label="浏览" @click="emit('go-browse')">浏览</button>
-        <button class="tool-button tool-button-offstage" title="快捷键说明" aria-label="快捷键说明" @click="toggleToolPanel('shortcuts')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M7 10h1M10 10h1M13 10h1M16 10h1M7 14h7M16 14h1"/></svg></button>
         <button class="tool-button" :title="immersiveMode === 'locked' ? '退出沉浸模式' : '沉浸模式'" :aria-label="immersiveMode === 'locked' ? '退出沉浸模式' : '沉浸模式'" @click="toggleImmersiveLock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg></button>
+        <button class="tool-button tool-text" type="button" title="书架" aria-label="书架" @click="emit('back')">书架</button>
 
         </template>
         <div v-if="activeToolPanel" class="tool-panel" @click.stop>
@@ -4628,6 +4625,7 @@ onUnmounted(() => {
               <div><dt>I / N</dt><dd>AI 助手 / 本章笔记</dd></div>
               <div><dt>M / Alt / Esc</dt><dd>沉浸模式 / 临时唤回 / 关闭面板</dd></div>
               <div><dt>Ctrl+F，+ / -</dt><dd>本书搜索 / 调整字号</dd></div>
+              <div><dt>?</dt><dd>本清单</dd></div>
             </dl>
           </template>
         </div>
@@ -4795,14 +4793,24 @@ onUnmounted(() => {
         @mouseleave="onToolbarLeave"
       >
         <template v-if="!isRealBook">
+          <!-- 底栏骨架（经典竖栏 / 书页横条同序）：导航五个 ‖ 查找两个 ‖ AI 三个 ‖ 模式专属组。
+               快捷开关只是快捷方式，设置的真源在对应面板里。 -->
           <button class="bottom-button" type="button" aria-label="目录" title="目录" data-tip="目录" :class="{ active: activeBottomPanel === 'catalog' || showDrawer }" @click="toggleBottomPanel('catalog')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span class="bottom-button-text">目录</span></button>
           <button class="bottom-button" type="button" aria-label="进度" title="进度" data-tip="进度" :class="{ active: activeBottomPanel === 'progress' }" @click="toggleBottomPanel('progress')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span class="bottom-button-text">进度</span></button>
           <button class="bottom-button" type="button" aria-label="背景" title="背景" data-tip="背景" :class="{ active: activeBottomPanel === 'background' }" @click="toggleBottomPanel('background')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/></svg><span class="bottom-button-text">背景</span></button>
-          <button class="bottom-button" type="button" aria-label="字体" title="字体" data-tip="字体" :class="{ active: activeBottomPanel === 'font' }" @click="toggleBottomPanel('font')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg><span class="bottom-button-text">字体</span></button>
+          <button class="bottom-button" type="button" aria-label="排版" title="排版" data-tip="排版" :class="{ active: activeBottomPanel === 'font' }" @click="toggleBottomPanel('font')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg><span class="bottom-button-text">排版</span></button>
           <button class="bottom-button real-book-note-toggle" type="button" :aria-label="showInlineNotes ? '关闭批注模式' : '开启批注模式'" :title="showInlineNotes ? '关闭批注模式' : '开启批注模式'" data-tip="批注" :aria-pressed="showInlineNotes" :class="{ active: showInlineNotes }" @click="showInlineNotes = !showInlineNotes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.2L15.5 5.5l3 3L8.2 18.8 4 20z"/><path d="m13.5 7.5 3 3"/></svg><span class="bottom-button-text">批注</span></button>
-          <button v-if="isClassic" class="bottom-button classic-rail-columns" type="button" :aria-label="classicDoubleColumn ? '切换为单栏阅读' : '切换为双栏阅读'" :title="classicDoubleColumn ? '切换为单栏阅读' : '切换为双栏阅读'" :data-tip="classicDoubleColumn ? '切单栏' : '切双栏'" :aria-pressed="classicDoubleColumn" :class="{ active: classicDoubleColumn }" @click="toggleClassicColumns"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="7.5" height="15" rx="1.5"/><rect x="13.5" y="4.5" width="7.5" height="15" rx="1.5"/></svg><span class="bottom-button-text">{{ classicDoubleColumn ? '单栏' : '双栏' }}</span></button>
-          <button v-if="isClassic" class="bottom-button classic-rail-mode" type="button" :aria-label="readingMode === 'screen' ? '切换为滚动阅读' : '切换为翻页阅读'" :title="readingMode === 'screen' ? '切换为滚动阅读' : '切换为翻页阅读'" :data-tip="readingMode === 'screen' ? '切滚动' : '切翻页'" :aria-pressed="readingMode === 'screen'" :class="{ active: readingMode === 'screen' }" @click="toggleClassicReadingMode"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M12 5v14"/></svg><span class="bottom-button-text">{{ readingMode === 'screen' ? '滚动' : '翻页' }}</span></button>
-          <button v-if="isClassic" class="bottom-button classic-rail-theme" type="button" :aria-label="theme === 'night' ? '切换为浅色模式' : '切换为夜间模式'" :title="theme === 'night' ? '切换为浅色模式' : '切换为夜间模式'" :data-tip="theme === 'night' ? '浅色' : '夜间'" :aria-pressed="theme === 'night'" :class="{ active: theme === 'night' }" @click="toggleClassicNightTheme"><svg v-if="theme !== 'night'" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg v-else viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="bottom-button-text">{{ theme === 'night' ? '浅色' : '夜间' }}</span></button>
+          <span class="bottom-sep" aria-hidden="true"></span>
+          <button class="bottom-button" type="button" aria-label="搜索" title="搜索" data-tip="搜索" @click="openSearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><span class="bottom-button-text">搜索</span></button>
+          <button class="bottom-button" type="button" aria-label="标记" title="标记" data-tip="标记" @click="showMarks = true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg><span class="bottom-button-text">标记</span></button>
+          <span class="bottom-sep" aria-hidden="true"></span>
+          <button class="bottom-button" type="button" aria-label="AI" title="AI 助手" data-tip="AI" :class="{ active: showAiAssistant }" @click="toggleAiAssistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 9.8 8.8 4 11l5.8 2.2L12 19l2.2-5.8L20 11l-5.8-2.2z"/></svg><span class="bottom-button-text">AI</span></button>
+          <button class="bottom-button" type="button" aria-label="朗读" title="朗读" data-tip="朗读" @click="toggleToolPanel('tts')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h4l5 4V6L9 10zM18 9a5 5 0 0 1 0 6"/></svg><span class="bottom-button-text">朗读</span></button>
+          <button class="bottom-button" type="button" aria-label="更多" title="更多" data-tip="更多" :class="{ active: activeBottomPanel === 'more' }" @click="toggleBottomPanel('more')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg><span class="bottom-button-text">更多</span></button>
+          <template v-if="isClassic">
+            <span class="bottom-sep" aria-hidden="true"></span>
+            <button class="bottom-button classic-rail-theme" type="button" :aria-label="theme === 'night' ? '切换为浅色模式' : '切换为夜间模式'" :title="theme === 'night' ? '切换为浅色模式' : '切换为夜间模式'" :data-tip="theme === 'night' ? '浅色' : '夜间'" :aria-pressed="theme === 'night'" :class="{ active: theme === 'night' }" @click="toggleClassicNightTheme"><svg v-if="theme !== 'night'" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg v-else viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="bottom-button-text">{{ theme === 'night' ? '浅色' : '夜间' }}</span></button>
+          </template>
         </template>
         <template v-else>
           <!-- 真实书籍底栏：按参考图排成一条图标带——书库 / 目录 / 翻页 /
@@ -4931,6 +4939,8 @@ onUnmounted(() => {
               </template>
             </template>
             <template v-else-if="activeBottomPanel === 'more'">
+              <!-- 三模式共用的「更多」：低频功能与应用导航都收在这里，
+                   底栏 / 竖栏只留高频入口。平放只对有视角的真实书籍有意义。 -->
               <strong>更多</strong>
               <div class="control-label">{{ book.title }}</div>
               <div class="option-grid">
@@ -4939,8 +4949,8 @@ onUnmounted(() => {
                 <button type="button" @click="closeBottomPanel(); showMap = true">书中地图</button>
                 <button type="button" @click="toggleToolPanel('tts')">朗读</button>
                 <button type="button" @click="toggleAiAssistant">AI</button>
-                <button type="button" @click="toggleBottomPanel('font')">字体 / 排版</button>
-                <button type="button" @click="realBookStageRef?.resetPitch?.()">平放</button>
+                <button type="button" @click="toggleBottomPanel('font')">排版</button>
+                <button v-if="isRealBook" type="button" @click="realBookStageRef?.resetPitch?.()">平放</button>
                 <button type="button" @click="toggleToolPanel('shortcuts')">快捷键</button>
                 <button type="button" @click="toggleImmersiveLock(); closeBottomPanel()">沉浸模式</button>
                 <button type="button" @click="emit('go-settings')">设置</button>
@@ -4949,7 +4959,10 @@ onUnmounted(() => {
               </div>
             </template>
             <template v-else>
-              <strong>字体</strong>
+              <!-- 排版面板：分组呈现，不再是 20 项平铺。组序按「多久改一次」排：
+                   界面（换模式）→ 文字（排印）→ 滚屏 → 显示 → 划线 → 恢复默认。 -->
+              <strong>排版</strong>
+              <div class="panel-section-title">界面</div>
               <div class="control-label">阅读界面</div>
               <div class="option-grid" role="group" aria-label="阅读界面">
                 <button
@@ -4975,6 +4988,18 @@ onUnmounted(() => {
                 </div>
                 <div class="control-label">双栏是同一张纸上左右两栏续排，翻页按整张纸走。</div>
               </template>
+              <template v-if="bookView === 'classic'">
+                <div class="control-label">阅读方式</div>
+                <div class="option-grid" role="group" aria-label="阅读方式">
+                  <button v-for="item in [{v:'scroll',l:'连续滚动'},{v:'screen',l:'屏幕翻页'}]" :key="item.v" :class="{ active: readingMode === item.v }" :aria-pressed="readingMode === item.v" @click="readingMode = item.v as ReaderReadingMode">{{ item.l }}</button>
+                </div>
+                <div class="control-label">单双栏</div>
+                <div class="option-grid" role="group" aria-label="单双栏">
+                  <button type="button" :class="{ active: !classicDoubleColumn }" :aria-pressed="!classicDoubleColumn" @click="classicDoubleColumn && toggleClassicColumns()">单栏</button>
+                  <button type="button" :class="{ active: classicDoubleColumn }" :aria-pressed="classicDoubleColumn" @click="!classicDoubleColumn && toggleClassicColumns()">双栏</button>
+                </div>
+              </template>
+              <div class="panel-section-title">文字</div>
               <div class="control-label">批注手写体</div>
               <div class="option-grid" role="group" aria-label="批注手写体">
                 <button
@@ -4988,38 +5013,33 @@ onUnmounted(() => {
               </div>
               <div class="control-label">此设置用于页内批注与标记抽屉中的批注预览。</div>
               <div class="control-label">字体</div>
-              <div class="option-grid"><button v-for="item in [{v:'serif',l:'宋体阅读'},{v:'system',l:'系统黑体'},{v:'mono',l:'等宽'}]" :key="item.v" :class="{ active: fontFamily === item.v }" @click="fontFamily = item.v as ReaderFontFamily">{{ item.l }}</button></div>
+              <div class="option-grid"><button v-for="item in [{v:'serif',l:'宋体阅读'},{v:'system',l:'系统黑体'},{v:'mono',l:'等宽'}]" :key="item.v" :class="{ active: fontFamily === item.v }" :aria-pressed="fontFamily === item.v" @click="fontFamily = item.v as ReaderFontFamily">{{ item.l }}</button></div>
               <div class="control-label">字号 {{ fontSize }}</div><n-slider v-model:value="fontSize" :min="12" :max="36" :step="1" />
               <div class="control-label">行距 {{ lineHeight.toFixed(1) }}</div><n-slider v-model:value="lineHeight" :min="1.2" :max="3" :step="0.1" />
               <div class="control-label">列宽</div>
-              <div class="option-grid"><button v-for="item in [{v:'narrow',l:'窄'},{v:'medium',l:'中'},{v:'wide',l:'宽'}]" :key="item.v" :class="{ active: contentWidth === item.v }" @click="contentWidth = item.v as ReaderContentWidth">{{ item.l }}</button></div>
+              <div class="option-grid"><button v-for="item in [{v:'narrow',l:'窄'},{v:'medium',l:'中'},{v:'wide',l:'宽'}]" :key="item.v" :class="{ active: contentWidth === item.v }" :aria-pressed="contentWidth === item.v" @click="contentWidth = item.v as ReaderContentWidth">{{ item.l }}</button></div>
               <div class="control-label">段间距</div>
-              <div class="option-grid"><button v-for="item in [{v:'compact',l:'紧凑'},{v:'normal',l:'标准'},{v:'relaxed',l:'宽松'}]" :key="item.v" :class="{ active: paragraphSpacing === item.v }" @click="paragraphSpacing = item.v as ReaderParagraphSpacing">{{ item.l }}</button></div>
+              <div class="option-grid"><button v-for="item in [{v:'compact',l:'紧凑'},{v:'normal',l:'标准'},{v:'relaxed',l:'宽松'}]" :key="item.v" :class="{ active: paragraphSpacing === item.v }" :aria-pressed="paragraphSpacing === item.v" @click="paragraphSpacing = item.v as ReaderParagraphSpacing">{{ item.l }}</button></div>
               <div class="control-label"><n-switch v-model:value="paragraphIndent" /> 首行缩进</div>
-              <div class="control-label">行焦点</div>
-              <div class="option-grid four">
-                <button v-for="item in [{v:'off',l:'关'},{v:'one',l:'1 段'},{v:'three',l:'3 段'},{v:'five',l:'5 段'}]" :key="item.v" :class="{ active: focusMode === item.v }" @click="focusMode = item.v as ReaderFocusMode">{{ item.l }}</button>
-              </div>
               <template v-if="bookView === 'classic'">
-                <div class="control-label">阅读方式</div>
-                <div class="option-grid">
-                  <button v-for="item in [{v:'scroll',l:'连续滚动'},{v:'screen',l:'屏幕翻页'}]" :key="item.v" :class="{ active: readingMode === item.v }" @click="readingMode = item.v as ReaderReadingMode">{{ item.l }}</button>
-                </div>
-              </template>
-              <div class="control-label" v-if="bookView === 'classic'">
-                <n-button size="tiny" :type="autoScrolling ? 'warning' : 'default'" @click="toggleAutoScroll">{{ autoScrolling ? '暂停自动滚屏' : '开始自动滚屏' }}</n-button>
-              </div>
-              <template v-if="bookView === 'classic'">
+                <div class="panel-section-title">滚屏</div>
+                <div class="control-label"><n-button size="tiny" :type="autoScrolling ? 'warning' : 'default'" @click="toggleAutoScroll">{{ autoScrolling ? '暂停自动滚屏' : '开始自动滚屏' }}</n-button></div>
                 <div class="control-label">滚屏速度 {{ autoScrollSpeed }}</div>
                 <n-slider v-model:value="autoScrollSpeed" :min="1" :max="5" :step="1" />
                 <div class="control-label"><n-switch v-model:value="autoNextChapter" /> 滚到章末自动接下一章</div>
               </template>
+              <div class="panel-section-title">显示</div>
+              <div class="control-label">行焦点</div>
+              <div class="option-grid four">
+                <button v-for="item in [{v:'off',l:'关'},{v:'one',l:'1 段'},{v:'three',l:'3 段'},{v:'five',l:'5 段'}]" :key="item.v" :class="{ active: focusMode === item.v }" :aria-pressed="focusMode === item.v" @click="focusMode = item.v as ReaderFocusMode">{{ item.l }}</button>
+              </div>
               <div class="control-label"><n-switch v-model:value="hideSiteTail" /> 净化</div>
               <div class="control-label">
                 <n-switch v-model:value="showRawThisChapter" :disabled="!hideSiteTail" /> 本章显示原文
               </div>
               <div class="control-label">只影响当前章，换章或重开书恢复净化</div>
               <div class="control-label"><n-switch v-model:value="alwaysShowTools" /> 工具一直显示</div>
+              <div class="panel-section-title">划线</div>
               <div class="control-label">高亮色带颜色</div>
               <div class="option-grid" style="align-items:center;gap:8px">
                 <n-color-picker v-model:value="highlightColor" format="hex" />
@@ -5027,7 +5047,13 @@ onUnmounted(() => {
               </div>
               <div class="control-label">高亮透明度 {{ highlightOpacity }}%</div>
               <n-slider v-model:value="highlightOpacity" :min="0" :max="100" :step="1" />
-              <n-button size="small" @click="restoreDefaultReaderPrefs">恢复默认</n-button>
+              <template v-if="bookView === 'classic'">
+                <div class="control-label">划线样式</div>
+                <div class="option-grid" role="group" aria-label="划线样式">
+                  <button v-for="item in [{ v: 'wavy', l: '波浪线' }, { v: 'line', l: '直线' }, { v: 'bg', l: '荧光' }]" :key="item.v" type="button" :class="{ active: classicMarkStyle === item.v }" :aria-pressed="classicMarkStyle === item.v" @click="setClassicMarkStyle(item.v as ClassicMarkStyle)">{{ item.l }}</button>
+                </div>
+              </template>
+              <n-button size="small" class="panel-reset-button" @click="restoreDefaultReaderPrefs">恢复默认</n-button>
             </template>
           </div>
       </div>
@@ -8739,31 +8765,10 @@ onUnmounted(() => {
   transform: translateX(-50%) translateY(8px);
 }
 .toolbar-gap { flex: 1 1 auto; min-width: 8px; }
-/* 顶栏分组竖线：工具动作 | 设置 / 浏览 / 快捷键（和网页阅读模式同一条分隔线）。 */
-.toolbar-sep { width: 1px; height: 16px; margin: 0 6px; background: color-mix(in srgb, var(--text) 14%, transparent); }
+/* 底栏 / 竖栏分组分隔线：横条里是竖线，经典竖栏里是横短线。 */
+.bottom-sep { flex: 0 0 auto; align-self: center; width: 24px; height: 1px; margin: 0 2px; background: color-mix(in srgb, var(--text) 14%, transparent); }
+.reader-bottombar:not(.is-realbook):not(.is-classic) .bottom-sep { width: 1px; height: 16px; margin: 0 4px; }
 .tool-button.tool-text { width: auto; flex-basis: auto; padding: 0 10px; font: inherit; font-size: 13px; }
-/* 图标 + 文字：新用户光看图标认不出「搜索 / 标记 / 朗读 / AI」，补上文字标签。 */
-.tool-button.tool-icon-text {
-  width: auto;
-  flex: 0 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 8px;
-  font: inherit;
-  font-size: 13px;
-  white-space: nowrap;
-}
-.tool-button-offstage {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 
 .tool-button {
   width: 36px;
@@ -9065,6 +9070,18 @@ onUnmounted(() => {
 /* 浮层里的说明文字比正文弱一档就够：沿用全局 --r-muted 的白底对比度只有 3:1，
    12px 小字读着发虚，面板内改用次级前景色。 */
 .bottom-panel .control-label { color: var(--text-secondary); }
+
+/* 排版面板的分组小标题：比字段标签更弱、带细分隔线，把 20 来个设置切成几段可扫读的组。 */
+.bottom-panel .panel-section-title {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.bottom-panel .panel-section-title:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
+.bottom-panel .panel-reset-button { align-self: flex-start; }
 
 /* 入场动效走 CSS keyframes，不再依赖 Transition 的 enter/leave 状态机：
    面板 DOM 的存在与否必须严格等于 activeBottomPanel，避免离场被打断后留下透明残影。
@@ -9561,7 +9578,11 @@ onUnmounted(() => {
   bottom: auto;
   transform: translateY(-50%);
   flex-direction: column;
-  gap: 14px;
+  /* 11 颗按钮是竖栏的高度上限：间距收紧，矮窗口靠 wrap 折成两列兜底。 */
+  gap: 10px;
+  max-height: calc(100% - 120px);
+  flex-wrap: wrap;
+  align-content: flex-start;
   padding: 0;
   border: 0;
   border-radius: 0;
