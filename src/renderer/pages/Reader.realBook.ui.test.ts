@@ -153,8 +153,17 @@ async function openRealBookTool(name: string) {
   await nextTick()
 }
 
+async function openRealBookAppearance() {
+  if (document.querySelector('.rb-appearance-tabs')) return
+  await openRealBookTool('more')
+  const button = buttonByText(document.querySelector('.bottom-panel')!, '排版')
+  expect(button).not.toBeNull()
+  button?.click()
+  await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
 async function openRealBookNotes() {
-  await openRealBookTool('font')
+  await openRealBookAppearance()
   document.querySelector<HTMLElement>('[data-appearance-tab="notes"]')?.click()
   await nextTick()
 }
@@ -183,13 +192,13 @@ describe('Reader 真实书籍模式接线', () => {
     await openRealBookTool('tts')
     expect(document.querySelector('#real-book-panel-host .tool-panel')?.textContent).toContain('听书')
     expect(document.querySelector('.reader-toolbar .tool-panel')).toBeNull()
-    await openRealBookTool('font')
+    await openRealBookAppearance()
     expect(document.querySelector('.tool-panel')).toBeNull()
     expect(document.querySelectorAll('.bottom-panel')).toHaveLength(1)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await nextTick(); await nextTick()
     expect(document.querySelector('.bottom-panel')).toBeNull()
-    expect(document.activeElement?.getAttribute('data-rb-action')).toBe('font')
+    expect(document.activeElement?.getAttribute('data-rb-action')).toBe('more')
     expect(document.querySelector('.reader-bottombar')?.getAttribute('aria-hidden')).toBe('false')
     app.unmount()
   })
@@ -229,7 +238,7 @@ describe('Reader 真实书籍模式接线', () => {
   it('外观标签键盘可切换，CSS 回退隐藏 WebGL 专属项', async () => {
     installReaderApi({ bookView: 'realbook' })
     const app = await mountReader()
-    await openRealBookTool('font')
+    await openRealBookAppearance()
     const tab = document.querySelector<HTMLButtonElement>('[data-appearance-tab="layout"]')!
     tab.focus()
     tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
@@ -331,7 +340,7 @@ describe('Reader 真实书籍模式接线', () => {
     const app = await mountReader()
     expect(document.querySelector('.reader-content')).not.toBeNull()
 
-    document.querySelector<HTMLElement>('.bottom-button[aria-label="字体"]')?.click()
+    document.querySelector<HTMLElement>('.bottom-button[aria-label="排版"]')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
     document.querySelector<HTMLElement>('[aria-label="阅读界面"] button:nth-child(2)')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
@@ -368,7 +377,7 @@ describe('Reader 真实书籍模式接线', () => {
     const settingsWrites: SettingsWrite[] = []
     installReaderApi({ bookView: 'classic', settingsWrites })
     const app = await mountReader()
-    document.querySelector<HTMLElement>('.bottom-button[aria-label="字体"]')?.click()
+    document.querySelector<HTMLElement>('.bottom-button[aria-label="排版"]')?.click()
     await nextTick()
     document.querySelector<HTMLElement>('[aria-label="阅读界面"] button:nth-child(2)')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
@@ -383,7 +392,7 @@ describe('Reader 真实书籍模式接线', () => {
     await openRealBookTool('more')
     document.querySelector<HTMLElement>('[aria-label="阅读界面"] button:nth-child(1)')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
-    document.querySelector<HTMLElement>('.bottom-button[aria-label="字体"]')?.click()
+    document.querySelector<HTMLElement>('.bottom-button[aria-label="排版"]')?.click()
     await nextTick()
     document.querySelector<HTMLElement>('[aria-label="阅读界面"] button:nth-child(2)')?.click()
     await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
@@ -493,7 +502,7 @@ describe('Reader 真实书籍模式接线', () => {
 
     document.querySelector<HTMLElement>('.real-book-dock')?.click()
     await nextTick()
-    await openRealBookTool('font')
+    await openRealBookAppearance()
     await nextTick()
     expect(document.querySelector('.bottom-panel')).not.toBeNull()
 
@@ -554,11 +563,11 @@ describe('Reader 真实书籍模式接线', () => {
     document.querySelector<HTMLElement>('.reader-bottombar [aria-label="更多"]')?.click()
     await nextTick()
     const text = document.querySelector('.bottom-panel')?.textContent ?? ''
-    for (const label of ['阅读方式', '阅读界面', '工具与帮助', '书中地图', '快捷键', '应用', '设置', '浏览', '高级设置']) {
+    for (const label of ['阅读方式', '阅读界面', '搜索', '标记', '工具与帮助', '书中地图', '朗读', 'AI', '排版', '快捷键', '应用', '设置', '浏览', '书架', '高级设置']) {
       expect(text).toContain(label)
     }
     expect([...document.querySelectorAll('.rb-tool')].map((button) => button.getAttribute('aria-label')))
-      .toEqual(['目录', '搜索', '标记', '听书', 'AI 助手', '外观', '视角', '更多'])
+      .toEqual(['目录', '搜索', '标记', '听书', 'AI 助手', '视角', '更多'])
     app.unmount()
   })
 
@@ -697,10 +706,10 @@ describe('Reader 真实书籍模式接线', () => {
     app.unmount()
   })
 
-  it('真实书籍外观直接打开排版，隐藏经典专属控件', async () => {
+  it('真实书籍从更多进入外观，隐藏经典专属控件', async () => {
     installReaderApi({ bookView: 'realbook' })
     const app = await mountReader()
-    await openRealBookTool('font')
+    await openRealBookAppearance()
 
     const panel = document.querySelector('.bottom-panel')?.textContent ?? ''
     expect(panel).toContain('外观')

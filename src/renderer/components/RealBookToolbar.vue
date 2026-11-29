@@ -16,7 +16,6 @@ const tools = [
   { id: 'marks', label: '标记', path: 'M6 4h12v16l-6-4-6 4z' },
   { id: 'tts', label: '听书', path: 'M5 10v4h4l5 4V6L9 10zM18 9a5 5 0 0 1 0 6' },
   { id: 'ai', label: 'AI 助手', path: 'M12 3 9.8 8.8 4 11l5.8 2.2L12 19l2.2-5.8L20 11l-5.8-2.2z' },
-  { id: 'font', label: '外观', path: 'M5 7V5h14v2M12 5v14M9 19h6' },
   { id: 'view', label: '视角', path: 'm3 15 9-9 9 9-9 5zM12 6v14' },
   { id: 'more', label: '更多', path: 'M5 12h.01M12 12h.01M19 12h.01' },
 ]
@@ -38,7 +37,7 @@ const tools = [
       <button
         v-for="tool in tools" :key="tool.id"
         type="button" class="rb-control rb-tool"
-        :class="{ active: active === tool.id, 'rb-tool-appearance': tool.id === 'font' }"
+        :class="{ active: active === tool.id }"
         :data-rb-action="tool.id" :aria-label="tool.label"
         :aria-expanded="active === tool.id"
         @click="emit('action', tool.id)"
@@ -68,17 +67,14 @@ const tools = [
 .rb-page-number { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; color: rgba(244, 235, 211, 0.72); }
 .rb-progress-entry { font-variant-numeric: tabular-nums; }
 .rb-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; padding-top: 8px; }
-.rb-tool-appearance { margin-left: auto; }
 .rb-collapse { color: rgba(244, 235, 211, 0.5); }
 .rb-listening { color: #f2d887; font-size: 18px; line-height: 12px; }
 .rb-listening.paused { font-size: 10px; }
 @media (max-width: 720px) {
   .rb-navigation { gap: 3px; }
   .rb-tools { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
-  .rb-tool-appearance { margin-left: 0; }
   .rb-control { padding: 6px; }
   .rb-tool, .rb-collapse { flex-direction: column; font-size: 11px; gap: 4px; }
-  .rb-tool-appearance { border-left-color: transparent; }
   .rb-listening { position: absolute; margin-left: 25px; margin-top: -20px; }
 }
 @media (max-width: 440px) {

@@ -82,16 +82,24 @@ async function mountReader() {
 }
 
 function clickByAria(label: string): void {
-  document.querySelector<HTMLElement>(`.tool-button[aria-label="${label}"]`)?.click()
+  document.querySelector<HTMLElement>(`.bottom-button[aria-label="${label}"]`)?.click()
+}
+
+/** 顶栏不再摆低频入口：先开竖栏 / 底栏的「更多」面板，再点面板里的目标按钮。 */
+async function openViaMore(label: string): Promise<void> {
+  document.querySelector<HTMLElement>('.reader-bottombar [aria-label="更多"]')?.click()
+  await nextTick()
+  ;[...document.querySelectorAll<HTMLElement>('.bottom-panel button')]
+    .find((button) => (button.textContent ?? '').trim() === label)?.click()
 }
 
 describe('Reader 书中地图入口', () => {
-  it('顶部工具栏打开地图抽屉；未配置 Key 时给去设置的空态', async () => {
+  it('底栏「更多」面板打开地图抽屉；未配置 Key 时给去设置的空态', async () => {
     installReaderApi()
     const app = await mountReader()
 
     expect(document.querySelector('.book-map-page')).toBeNull()
-    clickByAria('书中地图')
+    await openViaMore('书中地图')
     await nextTick(); await flush(); await nextTick()
 
     expect(document.querySelector('.book-map-page')).not.toBeNull()

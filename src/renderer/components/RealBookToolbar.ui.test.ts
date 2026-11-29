@@ -14,13 +14,13 @@ describe('真实书籍工具坞', () => {
     expect(host.querySelector('.rb-navigation')?.textContent).toContain('第 12 / 260 页')
     expect(host.querySelector('.rb-progress-entry')?.textContent).toContain('进度 23%')
     expect([...host.querySelectorAll('.rb-tool')].map((button) => button.textContent?.trim()))
-      .toEqual(['目录', '搜索', '标记', '听书', 'AI 助手', '外观', '视角', '更多'])
+      .toEqual(['目录', '搜索', '标记', '听书', 'AI 助手', '视角', '更多'])
     for (const button of host.querySelectorAll<HTMLButtonElement>('.rb-tool')) button.click()
-    expect(actions).toEqual(['catalog', 'search', 'marks', 'tts', 'ai', 'font', 'view', 'more'])
-    state.active = 'font'
+    expect(actions).toEqual(['catalog', 'search', 'marks', 'tts', 'ai', 'view', 'more'])
+    state.active = 'more'
     state.listening = true
     await nextTick()
-    expect(host.querySelector('[aria-label="外观"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('[aria-label="更多"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(host.querySelector('[aria-label="视角"]')?.getAttribute('aria-expanded')).toBe('false')
     expect(host.querySelector('[aria-label="播放中"]')).not.toBeNull()
     state.paused = true

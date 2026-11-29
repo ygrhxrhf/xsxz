@@ -74,8 +74,10 @@ describe('Reader P2.1 accessibility behavior', () => {
     start?.click()
     await nextTick()
     expect(spoken).toEqual(['第二段。'])
-    const shortcuts = document.querySelector<HTMLButtonElement>('[aria-label="快捷键说明"]')
-    shortcuts?.click()
+    document.querySelector<HTMLElement>('.reader-bottombar [aria-label="更多"]')?.click()
+    await nextTick()
+    ;[...document.querySelectorAll<HTMLElement>('.bottom-panel button')]
+      .find((button) => (button.textContent ?? '').trim() === '快捷键')?.click()
     await nextTick()
     expect(document.querySelector('.tool-panel')?.textContent).toContain('Space / Shift+Space，J / K')
     expect(spoken).toEqual(['第二段。'])
@@ -104,8 +106,8 @@ describe('Reader P2.4 accessibility wrap-up', () => {
       '标记',
       '朗读',
       '背景',
-      '字体',
-      '快捷键说明',
+      '排版',
+      '更多',
       '沉浸模式',
     ]
     for (const label of labels) {
@@ -114,17 +116,25 @@ describe('Reader P2.4 accessibility wrap-up', () => {
     app.unmount()
   })
 
-  it('lets the shortcut help button take keyboard focus', async () => {
+  it('opens the shortcut help from the More rail and the ? key mapping', async () => {
     installReaderApi()
     const host = document.createElement('div')
     document.body.appendChild(host)
     const app = createApp({ render: () => h(NMessageProvider, null, { default: () => h(Reader, { bookId: 'book-1' }) }) })
     app.mount(host)
     await nextTick(); await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
-    const shortcuts = document.querySelector<HTMLButtonElement>('[aria-label="快捷键说明"]')
-    expect(shortcuts?.tagName).toBe('BUTTON')
-    shortcuts?.focus()
-    expect(document.activeElement).toBe(shortcuts)
+    // 快捷键说明不再是视觉隐藏按钮：入口是竖栏「更多」面板里的「快捷键」。
+    const more = document.querySelector<HTMLElement>('.reader-bottombar [aria-label="更多"]')
+    expect(more).not.toBeNull()
+    more?.click()
+    await nextTick()
+    const shortcutsEntry = [...document.querySelectorAll<HTMLElement>('.bottom-panel button')]
+      .find((button) => (button.textContent ?? '').trim() === '快捷键')
+    expect(shortcutsEntry).not.toBeUndefined()
+    shortcutsEntry?.click()
+    await nextTick()
+    expect(document.querySelector('.tool-panel')?.textContent).toContain('Space / Shift+Space，J / K')
+    expect(resolveReaderKey({ key: '?' })).toBe('open-shortcuts')
     app.unmount()
   })
 
