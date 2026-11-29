@@ -10,8 +10,8 @@
   - 验：`git commit` → 合并提交 `1b3e993`；`git merge-base --is-ancestor origin/master HEAD`、`git diff --cached --check` → 退出码 0。
 - [x] 运行类型检查、测试、构建并记录真实结果。
   - 验：`npm.cmd run typecheck`、`npm.cmd run build` → 均退出0；最终 `npm.cmd test -- --maxWorkers=4` → 退出0，240文件2554用例全过；日志 `.multi-agent/tmp/merge-origin-master/`。
-- [ ] 更新 HANDOFF 和合并报告、提交收尾并检查工作区。
-  - 验：`git status --porcelain`、`npm.cmd run plan:status` → 记录真实结果；不篡改其他任务未完成项。
+- [x] 更新 HANDOFF 和合并报告、提交收尾并检查工作区。
+  - 验：交接/报告提交 `94c9591`；随后 `git status --porcelain` → 空。`npm.cmd run plan:status` → 退出1，仅本收尾项与4条历史待办；本项据已完成命令勾选，历史项不改，最后复核预期仅剩4条历史待办。
 
 ## 约束
 已有工作包括导图情节大纲、经典分页统一、真实书籍工具栏与帧循环等，先快照再合并；禁止整文件选 ours/theirs 丢功能，禁止 reset --hard。
