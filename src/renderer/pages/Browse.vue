@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NDrawer, NDrawerContent, NInputNumber, NProgress, NTag, useMessage } from 'naive-ui'
 import { DEFAULT_READER_PREFS, DEFAULT_TTS_PREFS, DEFAULT_WEB_READING_PREFS } from '@shared/types'
 import { READER_THEME_COLORS } from '@shared/readerTheme'
@@ -611,6 +611,11 @@ function syncNativeVisibility() {
   const visible = Boolean(props.active && browsing.value && !readingPage.value && !startPageVisible.value)
   void window.api.browse.setVisible(visible).catch(() => {})
 }
+
+onActivated(syncNativeVisibility)
+onDeactivated(() => {
+  void window.api.browse.setVisible(false).catch(() => {})
+})
 
 watch([browsing, () => props.active, readingPage, startPageVisible], syncNativeVisibility)
 
@@ -2096,6 +2101,7 @@ onUnmounted(() => {
   stopAutoScroll()
   stopTts()
   if (readingPage.value) void window.api.browse.setReadingMode(false)
+  void window.api.browse.setVisible(false).catch(() => {})
   unsubs.forEach((u) => u())
 })
 </script>

@@ -94,8 +94,36 @@ describe('AI 侧栏的信息层级', () => {
     expect(source).not.toContain('sider-promo-pill')
     expect(source).toContain('.chat-messages {\n  flex: 1 1 0%;\n  min-height: 0;\n  overflow-y: auto;')
     expect(source).toContain('.ai-top-bar.sider-rail { flex-shrink: 0; height: 100%; overflow: hidden; }')
-    expect(source).toContain('--sider-bg: #f5f6f8;')
-    expect(source).toContain('--sider-card-bg: #ffffff;')
+    expect(source).toContain('--sider-bg: #181612;')
+    expect(source).toContain('--sider-card-bg: #181612;')
+    expect(source).toContain('--sider-accent: #f2d887;')
+  })
+
+  it('AI 抽屉与设置弹窗共用暖色阅读工具主题', async () => {
+    const source = await readerSource()
+    expect(source).toContain('const aiDrawerThemeOverrides = {')
+    expect(source).toContain("bodyColor: '#181612'")
+    expect(source).toContain("cardColor: '#1e1a15'")
+    expect(source).toContain(':theme="realBookDrawerTheme"')
+    expect(source).toContain(':theme-overrides="aiDrawerThemeOverrides"')
+    expect(source).toContain('<n-config-provider abstract :theme="realBookDrawerTheme" :theme-overrides="aiDrawerThemeOverrides">')
+    expect(source).toContain('<n-modal v-model:show="aiSettingsOpen"')
+  })
+
+  it('AI 侧栏不再保留冷灰白或紫蓝渐变品牌色', async () => {
+    const source = await readerSource()
+    const aiStyle = source.slice(source.indexOf('.sider-shell {'))
+    expect(aiStyle).not.toMatch(/#7c5cff|#6d4aff|#6b4ce8|#7c3aed|#8b5cf6|#5b38f5|#a594f9|#a855f7|#b06bff/)
+    expect(aiStyle).not.toMatch(/rgba\((124, 92, 255|14, 165, 233|139, 92, 246|99, 102, 241|168, 85, 247|236, 72, 153)/)
+    expect(aiStyle).toContain('.sider-shell .chat-msg.user .chat-bubble {')
+    expect(aiStyle).toContain('background: #d8bd73;')
+    expect(aiStyle).toContain('color: #241d12;')
+    expect(aiStyle).toContain('.sider-shell .sider-welcome {')
+    expect(aiStyle).toContain('align-items: flex-start;')
+    expect(aiStyle).toContain('text-align: left;')
+    expect(aiStyle).toContain('.sider-shell :deep(.memory-graph) {')
+    expect(aiStyle).toContain('--mg-slot-1: #8f9f7b;')
+    expect(aiStyle).toContain('--mem-bg-start: rgba(185, 199, 154, 0.11);')
   })
 
   it('欢迎页不再摆深色横幅，AI 设置改为侧栏自己的弹窗而不是跳全局设置', async () => {

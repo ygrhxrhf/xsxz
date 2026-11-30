@@ -1,5 +1,32 @@
 # HANDOFF
 
+## AI 侧栏暖色阅读工具风格（2026-11-30，实现与验收完成，未提交）
+
+- 做到哪：Reader.vue 的 AI 抽屉与设置弹窗改用深棕黑、奶油白、黄铜主题；去掉灰白双层卡片和紫蓝品牌色，压缩欢迎态，统一消息/依据/记忆/笔记/输入区样式。人物关系图仅在侧栏内覆盖为低饱和黄铜、鼠尾草绿等暖色，未改共享组件。
+- 功能边界：保留问答、前情、记忆、笔记、证据、会话和设置交互；不改业务逻辑、IPC、preload、共享类型。Reader.vue 开工前已有的返回键焦点修复，以及 Browse/工具栏等无关改动均保留。
+- 验证：`npm run typecheck` 退出 0；相关 Vitest 4 文件 / 41 用例通过；`npm run build` 退出 0；`git diff --check` 无输出。`node .multi-agent/tmp/ai-sidebar-visual-e2e.mjs` 退出 0，真实 Electron 8/8 检查通过，consoleErrors / failures 均为空；已逐张查看欢迎、问答、记忆、前情、笔记、设置 6 张截图。
+- 文件：`src/renderer/pages/Reader.vue`、`src/renderer/pages/Reader.aiDensity.contract.test.ts`、`src/renderer/pages/Reader.aiAssistant.contract.test.ts`；计划 `.multi-agent/plan/ai-sidebar-warm-reader-style.md`；报告与截图 `.multi-agent/tmp/ai-sidebar-warm-reader/`；临时探针 `.multi-agent/tmp/ai-sidebar-visual-e2e.mjs`（被忽略，不入库）。
+- 收口：用户未要求提交，未创建 commit；工作区仍有其他任务的未提交改动，不声称全仓干净。`npm run plan:status` 显示本计划完成，但退出 1：其他计划共 5 项历史待办（人物图谱提交 1、工具栏 PR 1、启动性能 3）及 8 个未提交文件。真实触屏、不同系统缩放比例未单独验证；构建只保留既有 proxy 双导入和大 chunk 警告。
+- 下一步第一条命令：如需提交，先逐段对账 `git diff -- src/renderer/pages/Reader.vue`，仅提取本任务改动，不能整文件覆盖或替其他任务提交。
+
+## 阅读器左上角返回按钮无响应（2026-11-30，修复与定向验证完成，未提交）
+
+- 根因：返回键被按下后获得焦点，`Reader.vue` 的 `onReaderFocusIn` 因此展开工具条；返回键的条件渲染随即在 `mouseup/click` 前将其卸载。真实 Electron/CDP 修复前只能收到可信 `mousedown`，并非点击被遮挡或导航事件缺失。
+- 修复：焦点处理跳过 `.real-book-back` 和 `.reader-float-back`，不改变导航、翻页和工具条手势；真实书籍与经典悬浮返回键各加一条聚焦后保持可点击的回归测试。
+- 验证：`Reader.realBook.ui.test.ts` 39 passed；typecheck、build、diff --check 均退出 0。修复后隔离真实 Electron/CDP 完整收到可信 `mousedown → mouseup → click`，`reader=false`、`appReader=false`、`library=true`。
+- 文件：`src/renderer/pages/Reader.vue`、`src/renderer/pages/Reader.realBook.ui.test.ts`。用户未要求提交，未创建 commit；保留开工前 Browse 两文件与原生视图计划等无关改动。
+- 计划：`.multi-agent/plan/reader-back-button.md`；探针：`.multi-agent/tmp/reader-back-probe.mjs`。未验证真实触屏；经典悬浮键的组件回归通过，但未单独做真实窗口点击。
+- 收口：`npm.cmd run plan:status` 中本计划显示完成，但全仓仍退出 1，原因是历史计划 4 项未勾以及未提交改动；未为凑状态虚勾或提交。
+- 下一步第一条命令：如需提交，先核对 `git diff -- src/renderer/pages/Reader.vue src/renderer/pages/Reader.realBook.ui.test.ts`，仅提交这两个文件。
+
+## 阅读器被原生网页覆盖（2026-11-30，修复与验证完成，未提交）
+
+- 根因：`App.vue` 用 `v-if + KeepAlive` 切页，Browse 失活时不会收到 `active=false`，原生 `WebContentsView` 继续盖在 Reader 上。
+- 修复：`Browse.vue` 在 `onDeactivated` 立即隐藏原生视图，在 `onActivated` 按当前状态恢复；保留原有卸载隐藏逻辑。新增 KeepAlive 生命周期契约测试。
+- 验证：typecheck/build/diff --check 退出 0；相关 4 文件 27 用例通过；隔离真实 Electron CDP 验证 5/5（原生页初始可见、Reader 正文出现、原生页隐藏、返回浏览恢复、原生页恢复）。已查看 `.multi-agent/tmp/native-overlay-shots/02-reader.png` 与 `03-browse-restored.png`。
+- 工作区：仅 `src/renderer/pages/Browse.vue`、`src/renderer/pages/Browse.ui.contract.test.ts` 为本轮产品改动；用户未要求提交，未创建 commit。`npm run plan:status` 仍因历史未完成计划及未提交改动退出 1。
+- 计划：`.multi-agent/plan/reader-native-view-overlay.md`。下一步如需提交，先对账上述两文件 diff，再仅提交这两个文件。
+
 ## 合并 origin/master（2026-11-30）
 
 - 远端 `ae10180` 已合入 master，合并提交 `1b3e993`，未 push。

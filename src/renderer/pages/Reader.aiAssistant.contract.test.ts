@@ -20,7 +20,7 @@ describe('Reader unified AI assistant shell', () => {
     expect(source).not.toContain('v-model:show="showRecap"')
     // 一次性结果并入「输出」tab，不再开第二个 AI 抽屉。
     expect(source).not.toContain('v-model:show="showAiResult"')
-    expect(source).toContain('<n-drawer-content title="AI 助手"')
+    expect(source).toMatch(/<n-drawer-content\s+class="ai-assistant-drawer"\s+title="AI 助手"/)
     // 骨架拍平为单层四色页签：问答 · 前情 · 记忆 · 笔记（有一次性输出时浮出「结果」）。
     expect(source).toContain('class="ai-top-switch"')
     expect(source).not.toContain('class="ai-read-switch"')

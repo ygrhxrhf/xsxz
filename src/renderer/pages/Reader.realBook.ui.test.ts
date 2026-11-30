@@ -176,16 +176,34 @@ function notesEnabled() {
   return toggle?.getAttribute('aria-checked') ?? toggle?.getAttribute('aria-pressed')
 }
 
-async function mountReader() {
+async function mountReader(onBack?: () => void) {
   const host = document.createElement('div')
   document.body.appendChild(host)
-  const app = createApp({ render: () => h(NMessageProvider, null, { default: () => h(Reader, { bookId: 'book-1' }) }) })
+  const app = createApp({ render: () => h(NMessageProvider, null, { default: () => h(Reader, { bookId: 'book-1', onBack }) }) })
   app.mount(host)
   await nextTick(); await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
   return app
 }
 
 describe('Reader 真实书籍模式接线', () => {
+  it.each([
+    { bookView: 'realbook' as const, selector: '.real-book-back' },
+    { bookView: 'classic' as const, selector: '.reader-float-back' },
+  ])('$bookView 左上角返回键聚焦时保持可点击', async ({ bookView, selector }) => {
+    installReaderApi({ bookView })
+    let backEvents = 0
+    const app = await mountReader(() => { backEvents += 1 })
+    const back = document.querySelector<HTMLButtonElement>(selector)
+    expect(back).not.toBeNull()
+
+    back!.focus()
+    await nextTick(); await nextTick()
+    expect(document.querySelector(selector)).toBe(back)
+
+    back!.click()
+    expect(backEvents).toBe(1)
+    app.unmount()
+  })
   it('听书共用面板挂到工具坞，切换面板和 Esc 不留下不可见浮层', async () => {
     installReaderApi({ bookView: 'realbook' })
     const app = await mountReader()

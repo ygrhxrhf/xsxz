@@ -40,6 +40,13 @@ describe('Browse toolbar and drawer contract', () => {
     expect(source).toContain('showStartPage.value = false')
   })
 
+  it('hides the native view on KeepAlive deactivation and restores it on activation', async () => {
+    const source = await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')
+    expect(source).toContain("import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'")
+    expect(source).toContain('onActivated(syncNativeVisibility)')
+    expect(source).toMatch(/onDeactivated\(\(\) => \{\s*void window\.api\.browse\.setVisible\(false\)/)
+  })
+
   it('routes one-shot errors through Naive UI messages instead of alerts', async () => {
     const source = await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')
     expect(source).toContain('const message = useMessage()')

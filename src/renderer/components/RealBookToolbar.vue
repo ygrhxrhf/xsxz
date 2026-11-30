@@ -34,19 +34,35 @@ const tools = [
       <button type="button" class="rb-control rb-progress-entry" data-rb-action="progress" aria-label="进度" :aria-expanded="active === 'progress'" :class="{ active: active === 'progress' }" @click="emit('action', 'progress')"><span>进度 {{ percent }}%</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
     </div>
     <div class="rb-tools" role="group" aria-label="阅读功能">
-      <button
-        v-for="tool in tools" :key="tool.id"
-        type="button" class="rb-control rb-tool"
-        :class="{ active: active === tool.id }"
-        :data-rb-action="tool.id" :aria-label="tool.label"
-        :aria-expanded="active === tool.id"
-        @click="emit('action', tool.id)"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle v-if="tool.circle" cx="10.5" cy="10.5" r="6" /><path :d="tool.path" /></svg>
-        <span>{{ tool.label }}</span>
-        <span v-if="tool.id === 'tts' && listening" class="rb-listening" :class="{ paused }" :aria-label="paused ? '已暂停' : '播放中'">{{ paused ? 'Ⅱ' : '·' }}</span>
-      </button>
-      <button type="button" class="rb-control rb-collapse" aria-label="收起工具栏" @click="emit('action', 'collapse')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" /></svg><span>收起</span></button>
+      <div class="rb-tool-group">
+        <button
+          v-for="tool in tools.slice(0, 4)" :key="tool.id"
+          type="button" class="rb-control rb-tool"
+          :class="{ active: active === tool.id }"
+          :data-rb-action="tool.id" :aria-label="tool.label"
+          :aria-expanded="active === tool.id"
+          @click="emit('action', tool.id)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle v-if="tool.circle" cx="10.5" cy="10.5" r="6" /><path :d="tool.path" /></svg>
+          <span>{{ tool.label }}</span>
+          <span v-if="tool.id === 'tts' && listening" class="rb-listening" :class="{ paused }" :aria-label="paused ? '已暂停' : '播放中'">{{ paused ? 'Ⅱ' : '·' }}</span>
+        </button>
+      </div>
+      <div class="rb-tool-group">
+        <button
+          v-for="tool in tools.slice(4)" :key="tool.id"
+          type="button" class="rb-control rb-tool"
+          :class="{ active: active === tool.id }"
+          :data-rb-action="tool.id" :aria-label="tool.label"
+          :aria-expanded="active === tool.id"
+          @click="emit('action', tool.id)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle v-if="tool.circle" cx="10.5" cy="10.5" r="6" /><path :d="tool.path" /></svg>
+          <span>{{ tool.label }}</span>
+          <span v-if="tool.id === 'tts' && listening" class="rb-listening" :class="{ paused }" :aria-label="paused ? '已暂停' : '播放中'">{{ paused ? 'Ⅱ' : '·' }}</span>
+        </button>
+        <button type="button" class="rb-control rb-collapse" aria-label="收起工具栏" @click="emit('action', 'collapse')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" /></svg><span>收起</span></button>
+      </div>
     </div>
     <!-- 听书/快捷键通过 Teleport 共享同一套控件，不在零高度顶栏里悬空。 -->
     <div id="real-book-panel-host"></div>
@@ -66,13 +82,18 @@ const tools = [
 .rb-pages .rb-control { padding: 6px; }
 .rb-page-number { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; color: rgba(244, 235, 211, 0.72); }
 .rb-progress-entry { font-variant-numeric: tabular-nums; }
-.rb-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; padding-top: 8px; }
+.rb-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px clamp(24px, 6vw, 88px); padding-top: 8px; }
+.rb-tool-group { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.rb-tool-group:last-child { justify-content: flex-end; }
 .rb-collapse { color: rgba(244, 235, 211, 0.5); }
 .rb-listening { color: #f2d887; font-size: 18px; line-height: 12px; }
 .rb-listening.paused { font-size: 10px; }
+@media (max-width: 860px) {
+  .rb-tools { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+  .rb-tool-group { display: contents; }
+}
 @media (max-width: 720px) {
   .rb-navigation { gap: 3px; }
-  .rb-tools { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
   .rb-control { padding: 6px; }
   .rb-tool, .rb-collapse { flex-direction: column; font-size: 11px; gap: 4px; }
   .rb-listening { position: absolute; margin-left: 25px; margin-top: -20px; }
