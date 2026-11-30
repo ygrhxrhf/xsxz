@@ -159,3 +159,38 @@ export async function removeWebAnnotation(url: string, annotationId: string): Pr
   await save()
   return true
 }
+
+/** 把全部网页标注导出成一个 Markdown 文件：按页面分组、组内按创建时间排序。 */
+export async function exportAllWebAnnotations(destDir: string): Promise<{ path: string; count: number }> {
+  if (typeof destDir !== 'string' || !destDir.trim()) throw new Error('未选择导出目录')
+  const data = await load()
+  if (!data.items.length) throw new Error('还没有可导出的标注')
+  const groups = new Map<string, WebAnnotation[]>()
+  for (const item of data.items) {
+    const bucket = groups.get(item.url)
+    if (bucket) bucket.push(item)
+    else groups.set(item.url, [item])
+  }
+  const lines: string[] = [
+    '# 网页标注导出',
+    '',
+    `- 导出时间：${new Date().toLocaleString('zh-CN')}`,
+    `- 共 ${data.items.length} 条标注，覆盖 ${groups.size} 个页面`,
+    '',
+  ]
+  for (const [url, items] of groups) {
+    lines.push(`## ${url}`, '')
+    for (const item of items) {
+      const label = item.kind === 'bookmark' ? '书签' : '划线'
+      const body = item.kind === 'highlight' ? `「${item.excerpt}」` : '（本章位置）'
+      lines.push(`- **${label}** ${body}（${item.createdAt}）`)
+      if (item.note) lines.push(`  - 备注：${item.note.replace(/\n+/g, ' ')}`)
+    }
+    lines.push('')
+  }
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
+  const path = join(destDir, `web-annotations-${stamp}.md`)
+  await mkdir(destDir, { recursive: true })
+  await atomicWriteText(path, lines.join('\n'))
+  return { path, count: data.items.length }
+}

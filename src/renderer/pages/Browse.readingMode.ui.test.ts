@@ -265,6 +265,14 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain('<button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">')
   })
 
+  it('exports all web annotations from the marks drawer', async () => {
+    const source = await browseSource()
+    expect(source).toContain('async function exportAllWebMarks()')
+    expect(source).toContain("window.api.dialog.openDirectory('选择标注导出目录')")
+    expect(source).toContain('@click="exportAllWebMarks"')
+    expect(source).toContain('已导出')
+  })
+
   it('exposes an independent page margin tier scoped to the overlay', async () => {
     const source = await browseSource()
     // 页边距三档走 WebReadingPrefs，分栏版心仍随 contentWidth（--web-col-pad），页对齐不变

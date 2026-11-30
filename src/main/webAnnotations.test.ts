@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   addWebAnnotation,
+  exportAllWebAnnotations,
   listWebAnnotations,
   removeWebAnnotation,
   setWebAnnotationsDirForTests,
@@ -89,6 +90,37 @@ describe('webAnnotations（网页阅读模式标注）', () => {
     expect(await listWebAnnotations(URL_A)).toHaveLength(1)
     expect(await removeWebAnnotation(URL_A, hl.id)).toBe(true)
     expect(await listWebAnnotations(URL_A)).toHaveLength(0)
+  })
+
+  it('exports all annotations to markdown grouped by page', async () => {
+    const outDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-export-'))
+    try {
+      await addWebAnnotation({ url: URL_B, kind: 'bookmark', start: 0, end: 0, excerpt: '' })
+      const hl = await addWebAnnotation({ url: URL_A, kind: 'highlight', start: 1, end: 5, excerpt: '风从山口' })
+      await updateWebAnnotation(URL_A, hl.id, { note: '第一行\n第二行' })
+
+      const result = await exportAllWebAnnotations(outDir)
+      expect(result.count).toBe(2)
+      expect(result.path).toMatch(/web-annotations-\d{8}-\d{6}\.md$/)
+      const md = await readFile(result.path, 'utf-8')
+      // 组顺序跟随全局创建时间：先加的 URL_B 在前
+      expect(md.indexOf(URL_B)).toBeGreaterThan(0)
+      expect(md.indexOf(URL_B)).toBeLessThan(md.indexOf(URL_A))
+      expect(md).toContain('「风从山口」')
+      expect(md).toContain('备注：第一行 第二行')
+      expect(md).toContain('书签')
+    } finally {
+      await rm(outDir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to export when nothing is stored or no directory is given', async () => {
+    await expect(exportAllWebAnnotations('')).rejects.toThrow('未选择导出目录')
+    await expect(exportAllWebAnnotations('   ')).rejects.toThrow('未选择导出目录')
+    await expect(exportAllWebAnnotations(dir)).rejects.toThrow('还没有可导出的标注')
+    await addWebAnnotation({ url: URL_A, kind: 'highlight', start: 1, end: 5, excerpt: '风从山口' })
+    const result = await exportAllWebAnnotations(dir)
+    expect(result.count).toBe(1)
   })
 
   it('drops illegal items on read and caps the file', async () => {

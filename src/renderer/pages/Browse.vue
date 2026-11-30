@@ -1315,6 +1315,16 @@ function jumpToWebMark(item: WebAnnotation) {
   marksOpen.value = false
 }
 
+/** 导出全部网页标注：先选目录，再由主进程落 Markdown（跨页面全量，不只是本章）。 */
+async function exportAllWebMarks() {
+  const { filePaths } = await window.api.dialog.openDirectory('选择标注导出目录')
+  const dest = filePaths?.[0]
+  if (!dest) return
+  const res = await window.api.webAnnotations.exportAll(dest)
+  if (res.ok) message.success(`已导出 ${res.count} 条标注到 ${res.path}`)
+  else message.error(res.message || '导出失败')
+}
+
 // ---------------------------------------------------------------------------
 // 网页阅读模式：书内搜索
 // ---------------------------------------------------------------------------
@@ -2783,7 +2793,10 @@ onUnmounted(() => {
       <aside v-if="marksOpen" class="web-marks-drawer" role="dialog" aria-label="本章标记">
         <div class="web-marks-head">
           <strong>本章标记</strong>
-          <button type="button" @click="marksOpen = false">关闭</button>
+          <span class="web-marks-head-actions">
+            <button type="button" @click="exportAllWebMarks">导出全部标注</button>
+            <button type="button" @click="marksOpen = false">关闭</button>
+          </span>
         </div>
         <div v-if="!webSortedMarks.length" class="web-marks-empty">还没有划线和备注。选中正文即可划线或写备注。</div>
         <ul v-else class="web-marks-list">
@@ -3230,6 +3243,7 @@ onUnmounted(() => {
   box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16); overflow-y: auto;
 }
 .web-marks-head { display: flex; align-items: center; justify-content: space-between; }
+.web-marks-head-actions { display: flex; align-items: center; gap: 6px; }
 .web-marks-empty { font-size: 13px; opacity: 0.7; line-height: 1.6; }
 .web-marks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .web-mark-row { border: 1px solid color-mix(in srgb, var(--web-ink) 14%, transparent); border-radius: 10px; padding: 8px 10px; }

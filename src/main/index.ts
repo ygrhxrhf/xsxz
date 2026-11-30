@@ -128,7 +128,7 @@ import { cleanupInterruptedMigration, migrateLibrary } from './libraryMigration'
 import { ensureLibraryPathAtStartup, scriptedStartupDialogs } from './startupGuard'
 import { sessionUserAgent } from './userAgent'
 import { addAnnotation, listAnnotations, removeAnnotation, updateAnnotation } from './annotations'
-import { addWebAnnotation, listWebAnnotations, removeWebAnnotation, updateWebAnnotation } from './webAnnotations'
+import { addWebAnnotation, exportAllWebAnnotations, listWebAnnotations, removeWebAnnotation, updateWebAnnotation } from './webAnnotations'
 import type { AiExclusiveResult, AiJobPolicy } from './aiScheduler'
 import { AiQueue } from './aiScheduler'
 import {
@@ -1307,6 +1307,16 @@ function registerIpc(): void {
   ipcMain.handle('webAnnotations.remove', async (_e, args: { url: string; annotationId: string }) => {
     try {
       return { ok: true, removed: await removeWebAnnotation(args.url, args.annotationId) }
+    } catch (e: unknown) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  ipcMain.handle('webAnnotations.exportAll', async (_e, args: { destDir?: string }) => {
+    try {
+      const dest = args?.destDir
+      if (typeof dest !== 'string' || !dest.trim()) return { ok: false, message: '未选择导出目录' }
+      const result = await exportAllWebAnnotations(dest)
+      return { ok: true, path: result.path, count: result.count }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
