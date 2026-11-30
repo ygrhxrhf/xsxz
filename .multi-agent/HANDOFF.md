@@ -776,3 +776,8 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：typecheck 0；npm test 238 文件 2512 条全绿；npm run build 0；agentCapabilities.contract 6 条过。
 - 未验证：真站点手测（末章提示 / 归位 / 导出 / 备份恢复后标注留存）。
 - 评审：Greptile 三轮共 9 条 finding 全部修复（迁移失败不删旧文件、归位同步新摘录、换章作废归位、纯网页库可备份、损坏备份拒绝、会话重置），9 条线程全部 resolved。
+
+## 2026-12-01 书库页重设计（Library.vue 视觉改版）
+- 已完成：模板重写 + scoped style 全量替换（约 1300 行竖排书封设计）；npm ci（133s, exit 0）；npm run build（exit 0）；npm run typecheck（exit 0）；npx vitest run src/renderer/visualShell.contract.test.ts（5 passed）
+- 下一步第一条命令：`npm run dev`（detached）→ Electron 截图书库页浅色+深色
+- 未验证项：Electron 实际渲染截图；提交 / PR / plan:status

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NAlert, NButton, NCard, NEmpty, NInput, NSelect, NSpace, NSpin, NTag, NPopconfirm, NModal, NDropdown, NDrawer, NDrawerContent, NForm, NFormItem, NDynamicTags, useMessage } from 'naive-ui'
+import { NButton, NEmpty, NInput, NSelect, NSpace, NSpin, NTag, NPopconfirm, NModal, NDropdown, NDrawer, NDrawerContent, NForm, NFormItem, NDynamicTags, useMessage } from 'naive-ui'
 import type { DropdownOption, InputInst } from 'naive-ui'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { BookListItem, ChapterMeta, DownloadBlocked, DownloadProgress, FailCode, QualityIssue, QualityReport, ReadingStatsView, TrashItem, WebShelfBook } from '@shared/types'
@@ -1188,12 +1188,6 @@ async function confirmDelete(bookId: string) {
   await handleDelete(bookId)
 }
 
-function statusType(status: BookListItem['status']): 'info' | 'success' | 'warning' {
-  if (status === 'downloading') return 'info'
-  if (status === 'ready') return 'success'
-  return 'warning'
-}
-
 function fmtProgress(b: BookListItem): string {
   return formatLibraryProgress(b)
 }
@@ -1350,6 +1344,7 @@ onUnmounted(() => {
 
 <template>
   <div class="page library-page">
+    <span class="library-watermark" aria-hidden="true">藏</span>
     <header class="library-header">
       <div class="library-head-copy">
         <span class="page-head-kicker">书斋 · 藏书</span>
@@ -1494,7 +1489,7 @@ onUnmounted(() => {
     </div>
 
     <div v-if="initialLoading" class="book-grid library-skeletons" role="status" aria-label="正在加载书库">
-      <div v-for="index in 6" :key="index" class="book-card skeleton-card" aria-hidden="true">
+      <div v-for="index in 10" :key="index" class="book-card skeleton-card" aria-hidden="true">
         <div class="skeleton-block skeleton-cover" />
         <div class="skeleton-copy">
           <div class="skeleton-block skeleton-title" />
@@ -1523,6 +1518,15 @@ onUnmounted(() => {
     </section>
 
     <section v-else-if="!books.length && !webBooks.length && !hasActiveFilter" class="library-empty empty-state">
+      <svg class="empty-art" viewBox="0 0 168 96" aria-hidden="true">
+        <line x1="6" y1="82" x2="162" y2="82" />
+        <rect x="22" y="30" width="13" height="52" rx="2" />
+        <rect x="39" y="24" width="13" height="58" rx="2" />
+        <rect x="56" y="36" width="11" height="46" rx="2" transform="rotate(9 61.5 36)" />
+        <rect x="88" y="28" width="13" height="54" rx="2" />
+        <rect x="105" y="22" width="13" height="60" rx="2" />
+        <rect x="122" y="38" width="11" height="44" rx="2" />
+      </svg>
       <h3>还没有书</h3>
       <p>导入一本 txt 或 epub，或去浏览里下载。在内置浏览器里打开小说网页后，还能用阅读模式的「加书架」收藏网址。</p>
       <div class="empty-actions">
@@ -1531,6 +1535,14 @@ onUnmounted(() => {
     </section>
 
     <section v-else-if="!visibleBooks.length && !webBooks.length" class="library-empty empty-state">
+      <svg class="empty-art" viewBox="0 0 168 96" aria-hidden="true">
+        <line x1="6" y1="82" x2="162" y2="82" />
+        <rect x="30" y="34" width="13" height="48" rx="2" />
+        <rect x="47" y="28" width="13" height="54" rx="2" />
+        <rect x="98" y="28" width="13" height="54" rx="2" />
+        <rect x="115" y="34" width="13" height="48" rx="2" />
+        <path d="M78 32l14 14M92 32l-14 14" />
+      </svg>
       <h3>没有匹配的书</h3>
     </section>
 
@@ -1553,12 +1565,13 @@ onUnmounted(() => {
             role="listitem"
             class="shelf-recent-card"
             :class="{ 'is-latest': index === 0 }"
+            :style="coverStyle(item.key)"
             :title="`继续读《${item.title}》`"
             @click="openRecentItem(item)"
           >
             <div class="book-cover" :style="coverStyle(item.key)" aria-hidden="true">
               <img v-if="item.coverSrc" class="book-cover-img" :src="item.coverSrc" alt="" />
-              <span v-else>{{ libraryCoverText(item.title) }}</span>
+              <span v-else class="book-cover-fallback">{{ libraryCoverText(item.title) }}</span>
             </div>
             <div class="shelf-recent-copy">
               <div class="shelf-kicker">{{ item.kicker }}</div>
@@ -1580,11 +1593,11 @@ onUnmounted(() => {
         class="book-grid"
         :class="{ 'book-grid-large': virtualizeBooks, 'book-grid-compact': shelfDensity === 'compact' }"
       >
-      <n-card
+      <article
         v-for="b in gridBooks"
         :key="b.id"
-        hoverable
         class="book-card"
+        :class="{ 'is-reading': Boolean(shelfProgress(b)) }"
         @mouseenter="(e: MouseEvent) => showHoverOverview(b.title, b.overview?.text, e)"
         @mouseleave="hideHoverOverview"
       >
@@ -1599,8 +1612,10 @@ onUnmounted(() => {
               decoding="async"
               alt=""
             />
-            <span v-else>{{ libraryCoverText(b.title) }}</span>
+            <span v-else class="book-cover-fallback">{{ libraryCoverText(b.title) }}</span>
             <i v-if="shelfProgress(b)" class="cover-progress" :style="{ width: `${shelfProgress(b)}%` }" />
+            <span class="cover-status" :class="`is-${b.status}`">{{ statusLabel(b.status) }}</span>
+            <span class="cover-hint" aria-hidden="true">{{ shelfProgress(b) ? '继续阅读' : '开始阅读' }}<i>›</i></span>
           </div>
           <div class="book-copy">
             <div class="book-title" :title="b.title">{{ b.title }}</div>
@@ -1609,9 +1624,7 @@ onUnmounted(() => {
               <span class="seal" :class="b.importType === 'download' ? '' : 'tone-muted'">
                 {{ b.importType === 'download' ? '下载' : b.importType === 'txt' ? 'TXT' : 'EPUB' }}
               </span>
-              <n-tag size="small" :type="statusType(b.status)">
-                {{ statusLabel(b.status) }}
-              </n-tag>
+              <span class="book-progress" :title="fmtProgress(b)">{{ fmtProgress(b) }}</span>
             </div>
             <div
               v-if="libraryUnlockedNote(b)"
@@ -1620,7 +1633,6 @@ onUnmounted(() => {
             >
               {{ libraryUnlockedNote(b) }}
             </div>
-            <div class="book-progress" :title="fmtProgress(b)">{{ fmtProgress(b) }}</div>
             <!-- 读过的书给一条细进度条：把「第几章」这件主信息变成一眼看得见的长度。 -->
             <div
               v-if="shelfProgress(b)"
@@ -1640,7 +1652,6 @@ onUnmounted(() => {
             >
               {{ cardTaskLabel(b) }}
             </div>
-            <span class="book-open-hint" aria-hidden="true">{{ shelfProgress(b) ? '继续阅读' : '开始阅读' }}<i>›</i></span>
           </div>
         </button>
         <!-- 书库发起的下载（检查更新/重试失败章）以前在书库页没有取消入口，
@@ -1656,7 +1667,7 @@ onUnmounted(() => {
         <div v-if="blockedByBook[b.id]" class="book-blocked" role="alert">
           <p class="book-blocked-reason">{{ blockedByBook[b.id].message }}</p>
           <p class="book-blocked-chapter">卡住的那一章：{{ blockedByBook[b.id].chapterTitle }}</p>
-            <n-space size="small">
+          <n-space size="small">
             <n-button size="tiny" :loading="hasTask(unblockingIds, b.id)" @click="handleOpenUnblock(b.id)">
               去浏览这一章
             </n-button>
@@ -1685,7 +1696,7 @@ onUnmounted(() => {
             ⋯
           </n-button>
         </n-dropdown>
-      </n-card>
+      </article>
       </div>
       <section v-if="webBooks.length" class="web-shelf">
         <div class="web-shelf-head">
@@ -1710,9 +1721,10 @@ onUnmounted(() => {
             <button class="web-shelf-open" type="button" :title="`继续读《${book.title}》`" @click="continueWebBook(book)">
               <div class="book-cover" :style="coverStyle(book.id)" aria-hidden="true">
                 <img v-if="book.coverUrl" class="book-cover-img" :src="book.coverUrl" loading="lazy" decoding="async" alt="" />
-                <span v-else>{{ libraryCoverText(book.title) }}</span>
+                <span v-else class="book-cover-fallback">{{ libraryCoverText(book.title) }}</span>
                 <i v-if="webProgress(book)" class="cover-progress" :style="{ width: `${webProgress(book)}%` }" />
                 <em v-if="book.addedChapters > 0" class="web-update-badge">＋{{ book.addedChapters }} 章</em>
+                <span class="cover-hint" aria-hidden="true">继续阅读<i>›</i></span>
               </div>
               <div class="book-title" :title="book.title">{{ book.title }}</div>
               <div class="book-author" :title="book.host">{{ book.author || book.host }}</div>
@@ -1986,13 +1998,13 @@ onUnmounted(() => {
 
 <style scoped>
 /* ============================================================
-   书库 · 设计语言
+   书库 · 设计语言（竖排书封 · 书斋）
    —— 纸面画布、发丝线、衬线书名、橄榄绿印章、装帧感封面。
-   共享骨架类（page-head / page-metrics / section-head / panel / seal）
-   在 styles.css；这里只写书库自己的形状。
+   共享骨架类（page-head / page-metrics / seal / empty-state /
+   skeleton-block）在 styles.css；这里只写书库自己的形状。
    ============================================================ */
 
-/* ---- 画布：纸面 + 极淡的顶部氛围光 ---- */
+/* ---- 画布：纸面 + 顶部氛围光 + 背景水印 ---- */
 .library-page {
   position: relative;
   width: 100%;
@@ -2006,9 +2018,29 @@ onUnmounted(() => {
     var(--app-bg);
 }
 
+/* 水印垫在最底，其余内容整体抬到它上面 */
+.library-page > :not(.library-watermark) {
+  position: relative;
+  z-index: 1;
+}
+
+/* 「藏」字水印：书斋气，淡到只当纹理 */
+.library-watermark {
+  position: absolute;
+  z-index: 0;
+  top: 6px;
+  right: clamp(16px, 4vw, 56px);
+  color: color-mix(in srgb, var(--focus) 6%, transparent);
+  font-family: var(--font-serif);
+  font-size: clamp(160px, 18vw, 260px);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+
 /* ---- 页头（masthead）：kicker 小签 + 衬线大标题 + 双细线收底 ---- */
 .library-header {
-  position: relative;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -2053,40 +2085,39 @@ onUnmounted(() => {
 .library-head-title {
   display: flex;
   align-items: baseline;
-  gap: var(--space-3);
-  margin: var(--space-2) 0 0;
+  gap: 10px;
+  margin-top: 6px;
 }
 
-.library-head-title h2 {
+.library-head-title-text {
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-serif);
-  font-size: 30px;
+  font-size: 32px;
   font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: 0.02em;
+  line-height: 1.2;
+  letter-spacing: 0.1em;
 }
 
 .library-head-ornament {
-  color: var(--text-muted);
-  font-size: 12px;
-  letter-spacing: 0.28em;
+  color: var(--focus);
+  font-size: 15px;
+  letter-spacing: 0.3em;
   transform: translateY(-2px);
 }
 
 .library-subtitle {
-  margin: var(--space-2) 0 0;
+  margin: 6px 0 0;
   color: var(--text-secondary);
-  font-size: 13.5px;
-  line-height: 1.6;
+  font-size: 13px;
 }
 
 .library-header-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
   justify-content: flex-end;
+  gap: var(--space-2);
 }
 
 .library-refresh-status {
@@ -2099,15 +2130,15 @@ onUnmounted(() => {
 }
 
 .checkall-status {
-  max-width: 260px;
+  max-width: 320px;
   overflow: hidden;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 页头一排八个按钮都是同一种描边样式 = 没有主次。只留「继续读」实心，其余退成低调描边。 */
+/* 页头一排按钮都是同一种描边样式 = 没有主次。只留「继续读」实心，其余退成低调描边。 */
 .shelf-action:not(.n-button--primary-type) {
   --n-text-color: var(--text-secondary);
   --n-text-color-hover: var(--text);
@@ -2115,21 +2146,19 @@ onUnmounted(() => {
   --n-border-hover: 1px solid color-mix(in srgb, currentColor 32%, transparent);
   --n-color: transparent;
   --n-color-hover: color-mix(in srgb, currentColor 6%, transparent);
-  --n-color-pressed: color-mix(in srgb, currentColor 10%, transparent);
-  --n-color-focus: transparent;
 }
 
 /* ---- 页头下的统计条：一排发丝线分隔的小数字 ---- */
 .library-page .page-metrics {
   margin-bottom: var(--space-6);
-  padding: var(--space-3) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   border-block: 1px solid var(--border);
   background: transparent;
 }
 
 .library-page .page-metric-value {
   font-family: var(--font-display);
-  font-variant-numeric: tabular-nums;
+  font-size: 20px;
 }
 
 .library-page .page-metric-label {
@@ -2145,8 +2174,7 @@ onUnmounted(() => {
   padding: 5px 2px;
   border-bottom: 1px solid var(--border);
   color: var(--text-muted);
-  font-size: 12.5px;
-  line-height: 1.6;
+  font-size: 12px;
 }
 
 .auto-update-note__tag {
@@ -2155,17 +2183,17 @@ onUnmounted(() => {
   border-radius: 4px;
   background: color-mix(in srgb, var(--focus) 12%, transparent);
   color: var(--focus);
-  font-size: 11.5px;
+  font-size: 11px;
+  font-weight: 650;
 }
 
 .auto-update-note__time {
   flex: 0 0 auto;
-  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .auto-update-note__text {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2181,14 +2209,14 @@ onUnmounted(() => {
   border-radius: 50%;
   background: transparent;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1;
   cursor: pointer;
 }
 
 .auto-update-note__close:hover {
-  background: color-mix(in srgb, currentColor 10%, transparent);
   color: var(--text);
+  background: var(--surface-2);
 }
 
 /* ---- 工具栏：纸面面板，搜索 + 状态 + 排序 + 密度 + 标签 ---- */
@@ -2213,14 +2241,12 @@ onUnmounted(() => {
 
 .lib-search {
   flex: 1 1 260px;
-  min-width: 200px;
-  max-width: 520px;
+  max-width: 420px;
 }
 
 /* 密度切换：一条轻量的分段控件 */
 .lib-density {
   display: inline-flex;
-  flex: 0 0 auto;
   padding: 2px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -2228,9 +2254,9 @@ onUnmounted(() => {
 }
 
 .lib-density button {
-  min-width: 48px;
+  min-width: 52px;
   height: 26px;
-  padding: 0 var(--space-3);
+  padding: 0 10px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -2260,20 +2286,15 @@ onUnmounted(() => {
   gap: var(--space-2);
   padding: 8px 0 0;
   border-top: 1px solid var(--border);
-  background: transparent;
-}
-
-.lib-tag-chips.expanded {
-  padding-bottom: var(--space-2);
 }
 
 .lib-tag-list {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-1);
+  flex: 1;
   min-width: 0;
-  max-height: 34px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 30px;
   overflow: hidden;
 }
 
@@ -2284,18 +2305,24 @@ onUnmounted(() => {
 .lib-tag-toggle {
   flex: 0 0 auto;
   height: 24px;
-  padding: 0 var(--space-2);
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: 999px;
   background: transparent;
   color: var(--focus);
   font: inherit;
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .lib-tag-toggle:hover {
-  text-decoration: underline;
+  background: color-mix(in srgb, var(--focus) 10%, transparent);
+}
+
+.lib-tag-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 
 /* ---- 最近在读：横向书立排 ---- */
@@ -2319,34 +2346,42 @@ onUnmounted(() => {
   letter-spacing: 0.18em;
 }
 
-.shelf-recent-count {
-  color: var(--text-muted);
-  font-size: 12px;
+.shelf-recent-count,
+.web-shelf-count {
+  min-width: 22px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .shelf-recent-arrows {
-  margin-left: auto;
   display: flex;
-  gap: 4px;
+  gap: 6px;
+  margin-left: auto;
 }
 
 .shelf-recent-arrows button {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--surface-1);
+  background: transparent;
   color: var(--text-secondary);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
   cursor: pointer;
-  transition: border-color var(--motion-duration) var(--motion-easing), color var(--motion-duration) var(--motion-easing);
+  transition: color var(--motion-duration) var(--motion-easing), border-color var(--motion-duration) var(--motion-easing), background var(--motion-duration) var(--motion-easing);
 }
 
 .shelf-recent-arrows button:hover {
-  border-color: var(--hover-line);
   color: var(--text-primary);
+  border-color: var(--hover-line);
+  background: var(--surface-2);
 }
 
 .shelf-recent-row {
@@ -2356,12 +2391,11 @@ onUnmounted(() => {
   overflow-y: hidden;
   padding: 2px 2px 8px;
   scroll-snap-type: x proximity;
-  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
 .shelf-recent-row::-webkit-scrollbar {
-  height: 0;
+  display: none;
 }
 
 .shelf-recent-card {
@@ -2374,39 +2408,39 @@ onUnmounted(() => {
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background:
-    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--focus) 6%, transparent), transparent 62%),
-    var(--surface-1);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-card);
   color: inherit;
+  font: inherit;
   text-align: left;
   cursor: pointer;
   scroll-snap-align: start;
-  box-shadow: var(--shadow-card);
   transition: border-color var(--motion-duration) var(--motion-easing), box-shadow var(--motion-duration) var(--motion-easing), transform var(--motion-duration) var(--motion-easing);
+}
+
+.shelf-recent-card:hover {
+  border-color: var(--card-hover-border);
+  box-shadow: var(--card-hover-shadow);
+  transform: translateY(-2px);
 }
 
 /* 最新读的那本给一条橄榄绿竖线：一眼看出「从这里接着读」 */
 .shelf-recent-card.is-latest::before {
   content: '';
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 10px;
+  bottom: 10px;
   left: 0;
   width: 3px;
   border-radius: var(--radius-card) 0 0 var(--radius-card);
-  background: linear-gradient(to bottom, var(--focus), color-mix(in srgb, var(--focus) 35%, transparent));
-}
-
-.shelf-recent-card:hover {
-  border-color: var(--card-hover-border);
-  box-shadow: var(--card-hover-shadow);
-  transform: translateY(-1px);
+  background: linear-gradient(to bottom, var(--focus), color-mix(in srgb, var(--focus) 55%, transparent));
 }
 
 .shelf-recent-card .book-cover {
   width: 72px;
   height: 100px;
-  align-self: center;
+  flex: 0 0 auto;
+  font-size: 16px;
 }
 
 .shelf-recent-copy {
@@ -2414,117 +2448,95 @@ onUnmounted(() => {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .shelf-recent-copy .book-title {
-  font-size: 15px;
-  -webkit-line-clamp: 2;
+  font-size: 14.5px;
 }
 
-.shelf-recent-copy .book-progress,
-.shelf-recent-copy .book-progress-time {
+.shelf-recent-copy .book-author {
+  font-size: 12px;
+}
+
+.shelf-recent-copy .book-progress {
   margin-top: 2px;
 }
 
-.book-open-hint i {
-  margin-left: 2px;
-  font-style: normal;
+.shelf-recent-copy .book-progress-time {
+  font-size: 11.5px;
 }
 
-/* ---- 书架网格 ---- */
+/* ---- 列表头：还剩多少本 ---- */
 .lib-list-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--space-3);
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
+  align-items: baseline;
+  gap: 10px;
+  margin: var(--space-5) 0 12px;
 }
 
 .lib-count {
   color: var(--text-muted);
-  font-size: 12px;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
 }
 
+/* ---- 书架网格：竖排书封，封面朝前 ---- */
 .book-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 18px;
+  margin-bottom: var(--space-4);
 }
 
-/* 紧凑档：窄屏也能两列变三列 */
+/* 紧凑档：窄卡、小间距，一屏多放几本 */
 .book-grid-compact {
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 12px;
 }
 
 /* 书多时跳过屏外卡片的布局与绘制 */
 .book-grid-large .book-card {
   content-visibility: auto;
-  contain-intrinsic-size: auto 220px;
+  contain-intrinsic-size: auto 300px;
 }
 
-/* ---- 书卡：横向装帧卡，封面在左、信息在右 ---- */
+/* ---- 书卡：竖排装帧卡，封面在上、信息在下 ---- */
 .book-card {
-  min-width: 0;
   position: relative;
-  border-color: var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 10px 12px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--surface-1);
   box-shadow: var(--shadow-card);
-  transition: transform var(--motion-duration) var(--motion-easing), box-shadow var(--motion-duration) var(--motion-easing), border-color var(--motion-duration) var(--motion-easing);
+  transition: transform var(--motion-duration) var(--motion-easing), border-color var(--motion-duration) var(--motion-easing), box-shadow var(--motion-duration) var(--motion-easing);
 }
 
 .book-card:hover {
-  transform: translateY(-2px);
   border-color: var(--card-hover-border);
   box-shadow: var(--card-hover-shadow);
+  transform: translateY(-3px);
 }
 
-/* 卡片左缘一道极细的书脊色：和大封面呼应 */
-.book-card::before {
-  content: '';
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 0;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
-  background: color-mix(in srgb, var(--focus) 28%, transparent);
-  opacity: 0;
-  transition: opacity var(--motion-duration) var(--motion-easing);
+/* 在读的书给一层极淡的橄榄绿晕：和「继续读」呼应 */
+.book-card.is-reading {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--focus) 4%, var(--surface-1)), var(--surface-1) 42%);
 }
 
-.book-card:hover::before {
-  opacity: 1;
-}
-
-:deep(.book-card > .n-card__content) {
-  position: relative;
-  display: flex;
-  height: 100%;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-}
-
-/* 横向卡片：封面在左，书名与进度在右 */
 .book-open-area {
-  width: 100%;
-  min-width: 0;
-  display: flex;
   flex: 1;
-  flex-direction: row;
-  align-items: flex-start;
-  gap: var(--space-4);
-  border: 0;
-  border-radius: calc(var(--radius-card) - 4px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
   padding: 0;
+  border: 0;
+  background: none;
   color: inherit;
-  background: transparent;
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -2533,47 +2545,42 @@ onUnmounted(() => {
 .book-open-area:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
+  border-radius: var(--radius-card);
 }
 
 .book-copy {
   min-width: 0;
-  flex: 1;
-  align-self: stretch;
   display: flex;
   flex-direction: column;
+  gap: 3px;
+  padding: 0 2px 2px;
 }
 
+/* ---- 封面：三层叠出布面书封，书脊一道高光 ---- */
 .book-cover {
   position: relative;
-  width: 112px;
-  height: 156px;
-  flex: 0 0 auto;
-  align-self: flex-start;
   display: grid;
   place-items: center;
+  width: 100%;
+  aspect-ratio: 5 / 7;
   overflow: hidden;
-  border-radius: 3px 10px 10px 3px;
+  border-radius: 4px 10px 10px 4px;
   color: #f7f3e8;
-  /* 三层叠出布面书封：书脊一道高光、左上角一点织物反光、底下才是色相渐变 */
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-shadow: 0 1px 2px rgba(47, 42, 36, 0.35);
+  /* 书脊一道高光、左上角一点织物反光、底下才是色相渐变 */
   background:
     linear-gradient(90deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 9%, rgba(0, 0, 0, 0) 91%, rgba(0, 0, 0, 0.14)),
     radial-gradient(130% 140% at 18% 0%, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 58%),
     linear-gradient(
       160deg,
       hsl(calc(var(--cover-hue) * 1deg) 28% 32%),
-      hsl(calc(var(--cover-hue-secondary) * 1deg) 34% 24%)
+      hsl(calc(var(--cover-hue-secondary) * 1deg) 24% 22%)
     );
-  box-shadow: var(--shadow-card);
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-shadow: 0 1px 2px rgba(47, 42, 36, 0.35);
-}
-
-.book-grid-compact .book-cover {
-  width: 84px;
-  height: 118px;
-  font-size: 20px;
+  box-shadow: 0 1px 2px rgba(13, 15, 12, 0.18), 0 10px 24px -14px rgba(13, 15, 12, 0.45);
 }
 
 .book-cover-img {
@@ -2585,19 +2592,21 @@ onUnmounted(() => {
   object-fit: cover;
 }
 
+/* 有真封面时不再画布纹和书脊 */
 .book-cover:has(.book-cover-img)::before,
 .book-cover:has(.book-cover-img)::after {
   display: none;
 }
 
-/* 书脊：左缘一道窄条 + 高光，像精装书的订口 */
+/* 书脊：左缘一道窄条，像精装书的订口 */
 .book-cover::before {
   content: '';
   position: absolute;
   inset: 0 auto 0 0;
-  width: 6px;
+  width: 7px;
   border-right: 1px solid rgba(247, 243, 232, 0.28);
-  background: rgba(47, 42, 36, 0.28);
+  z-index: 2;
+  pointer-events: none;
 }
 
 /* 内框：一圈 1px 的装帧细线，让色块封面不再像纯色块 */
@@ -2605,41 +2614,129 @@ onUnmounted(() => {
   content: '';
   position: absolute;
   inset: 5px;
-  border: 1px solid rgba(247, 243, 232, 0.18);
-  border-radius: 5px;
+  border: 1px solid rgba(247, 243, 232, 0.22);
+  border-radius: 4px;
+  z-index: 2;
   pointer-events: none;
 }
 
+/* 没有封面图：书名首字做「题签」 */
+.book-cover-fallback {
+  position: relative;
+  z-index: 1;
+  display: -webkit-box;
+  overflow: hidden;
+  max-width: 76%;
+  text-align: center;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 :global(body[data-skin='light']) .book-cover {
-  color: hsl(calc(var(--cover-hue) * 1deg) 22% 24%);
+  color: hsl(calc(var(--cover-hue) * 1deg) 22% 20%);
+  text-shadow: none;
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 12%, rgba(0, 0, 0, 0) 88%, rgba(0, 0, 0, 0.08)),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 9%, rgba(0, 0, 0, 0) 91%, rgba(0, 0, 0, 0.06)),
     radial-gradient(130% 140% at 18% 0%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 58%),
     linear-gradient(
       160deg,
-      hsl(calc(var(--cover-hue) * 1deg) 24% 90%),
-      hsl(calc(var(--cover-hue-secondary) * 1deg) 26% 82%)
+      hsl(calc(var(--cover-hue) * 1deg) 24% 88%),
+      hsl(calc(var(--cover-hue-secondary) * 1deg) 22% 78%)
     );
-  text-shadow: none;
 }
 
 /* 封面底缘的阅读进度：3px 细线，橄榄绿 */
 .cover-progress {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   left: 0;
   bottom: 0;
   height: 3px;
   background: var(--focus);
 }
 
-/* 书名是卡片的主信息：衬线体、两行封顶 */
+/* 状态签：盖在封面左上角的小印章 */
+.cover-status {
+  position: absolute;
+  z-index: 3;
+  top: 7px;
+  left: 7px;
+  padding: 1px 7px;
+  border: 1px solid rgba(247, 243, 232, 0.4);
+  border-radius: 4px;
+  background: rgba(24, 28, 22, 0.62);
+  color: #f0ece0;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  backdrop-filter: blur(2px);
+}
+
+.cover-status.is-downloading {
+  color: #ffd98a;
+  border-color: rgba(255, 217, 138, 0.45);
+}
+
+.cover-status.is-partial {
+  color: #e8c9a0;
+}
+
+:global(body[data-skin='light']) .cover-status {
+  background: rgba(250, 247, 238, 0.82);
+  border-color: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  color: var(--text-secondary);
+}
+
+:global(body[data-skin='light']) .cover-status.is-downloading {
+  color: #8a6a14;
+  border-color: rgba(138, 106, 20, 0.45);
+}
+
+/* 悬停提示：封面底部浮出「继续阅读 ›」 */
+.cover-hint {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(18, 22, 17, 0.78);
+  color: #f0ece0;
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, 4px);
+  transition: opacity var(--motion-duration) var(--motion-easing), transform var(--motion-duration) var(--motion-easing);
+}
+
+.cover-hint i {
+  font-style: normal;
+  font-size: 12px;
+  line-height: 1;
+  transform: translateY(-1px);
+}
+
+.book-card:hover .cover-hint,
+.web-shelf-open:hover .cover-hint,
+.shelf-recent-card:hover .cover-hint {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ---- 书名与进度：衬线书名、两行封顶 ---- */
 .book-title {
   display: -webkit-box;
   overflow: hidden;
   color: var(--text-primary);
   font-family: var(--font-serif);
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.01em;
@@ -2647,13 +2744,14 @@ onUnmounted(() => {
   -webkit-line-clamp: 2;
 }
 
-.book-card .book-title {
-  padding-right: 44px;
+.book-grid-compact .book-title {
+  font-size: 14px;
 }
 
 .book-author,
 .book-progress,
 .book-progress-time,
+.book-intro,
 .check-msg {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2661,57 +2759,41 @@ onUnmounted(() => {
 }
 
 .book-author {
-  margin-top: 3px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .book-meta {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-top: var(--space-2);
+  margin-top: 3px;
 }
 
 .book-progress,
 .book-progress-time {
-  margin-top: var(--space-1);
+  margin-top: 0;
   color: var(--text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.book-progress-time {
+  margin-top: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .book-note {
   color: var(--text-secondary);
 }
 
-/* 「继续阅读」胶囊：右缘带箭头，卡片悬停时点亮 */
-.book-open-hint {
-  margin-top: auto;
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 11px 4px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  color: var(--focus);
-  font-size: 12.5px;
-  font-weight: 600;
-  transition: background var(--motion-duration) var(--motion-easing), color var(--motion-duration) var(--motion-easing);
-}
-
-.book-card:hover .book-open-hint {
-  background: var(--focus);
-  color: var(--on-accent);
-}
-
 /* 阅读进度条：2px 细线 */
 .book-progress-bar {
   overflow: hidden;
   width: 100%;
-  max-width: 140px;
   height: 3px;
-  margin-top: 6px;
+  margin-top: 4px;
   border-radius: var(--radius-pill);
   background: var(--surface-3);
 }
@@ -2724,7 +2806,7 @@ onUnmounted(() => {
 }
 
 .check-msg {
-  margin-top: var(--space-2);
+  margin-top: 3px;
   color: var(--success);
   font-size: 12px;
   line-height: 1.4;
@@ -2734,45 +2816,39 @@ onUnmounted(() => {
   color: var(--error);
 }
 
-.card-edit,
-.card-more {
-  align-self: flex-start;
-  min-height: 32px;
-  border-radius: var(--radius-control);
-}
-
-.card-edit {
-  margin-top: var(--space-3);
-}
-
+/* 右上角「⋯」：更多操作 */
 .card-more {
   position: absolute;
-  z-index: 2;
-  top: var(--space-2);
-  right: var(--space-2);
-  width: 30px;
-  min-height: 30px;
+  z-index: 3;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  min-height: 26px;
   padding: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1;
+  opacity: 0;
+  transition: opacity var(--motion-duration) var(--motion-easing);
 }
 
 .book-card:hover .card-more,
 .card-more:focus-visible {
+  opacity: 1;
   color: var(--text-primary);
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--surface-1) 88%, transparent);
 }
 
 .book-cancel-download {
   margin-top: var(--space-2);
+  align-self: flex-start;
 }
 
 /* 卡在墙上：警示框用 warning 纸面 */
 .book-blocked {
-  margin-top: var(--space-3);
+  margin-top: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--warning);
   border-radius: var(--radius-control);
@@ -2794,13 +2870,72 @@ onUnmounted(() => {
   line-height: 1.5;
 }
 
-/* ---- 空态 / 错误态：纸面面板 + 衬线标题 ---- */
+/* 全书概览：卡片底部的一行小入口 */
+.book-overview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.book-overview-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--focus);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.book-overview-toggle:hover {
+  text-decoration: underline;
+}
+
+.book-overview-toggle span,
+.book-overview-heading span {
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning-text);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.book-overview-heading {
+  margin: 0 0 var(--space-2);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.book-overview-status {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.book-overview-dialog-text {
+  margin: 0;
+  max-height: 56vh;
+  overflow: auto;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+
+/* ---- 空态 / 错误态：纸面面板 + 书架线稿 ---- */
 .library-empty {
-  min-height: 300px;
   display: grid;
   justify-items: center;
   align-content: center;
   gap: var(--space-3);
+  min-height: 320px;
   padding: var(--space-8) var(--space-4);
   border: 1px dashed var(--border);
   border-radius: var(--radius-card);
@@ -2822,7 +2957,7 @@ onUnmounted(() => {
 }
 
 .library-empty p {
-  max-width: 40ch;
+  max-width: 42ch;
   color: var(--text-secondary);
   font-size: 13.5px;
   line-height: 1.7;
@@ -2850,6 +2985,29 @@ onUnmounted(() => {
   word-break: break-all;
 }
 
+/* 书架线稿：几本立着的书 + 一条搁板 */
+.empty-art {
+  width: 168px;
+  height: 96px;
+}
+
+.empty-art rect {
+  fill: color-mix(in srgb, var(--focus) 8%, transparent);
+  stroke: color-mix(in srgb, var(--focus) 40%, transparent);
+  stroke-width: 1;
+}
+
+.empty-art line,
+.empty-art path {
+  stroke: color-mix(in srgb, var(--focus) 45%, transparent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.empty-art line {
+  stroke-width: 2;
+}
+
 .empty-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2857,16 +3015,16 @@ onUnmounted(() => {
   gap: var(--space-2);
 }
 
-/* ---- 骨架屏 ---- */
+/* ---- 骨架屏：竖排封面形状 ---- */
 .library-skeletons {
   pointer-events: none;
 }
 
 .skeleton-card {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  padding: var(--space-4);
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--surface-1);
@@ -2877,33 +3035,29 @@ onUnmounted(() => {
 }
 
 .skeleton-cover {
-  width: 112px;
-  height: 156px;
-  flex: 0 0 auto;
-  border-radius: 3px 8px 8px 3px;
+  width: 100%;
+  aspect-ratio: 5 / 7;
+  border-radius: 4px 10px 10px 4px;
 }
 
 .skeleton-copy {
-  min-width: 0;
-  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding-top: 4px;
+  gap: 8px;
 }
 
 .skeleton-title {
-  width: 72%;
-  height: 18px;
+  width: 82%;
+  height: 14px;
 }
 
 .skeleton-line {
   width: 92%;
-  height: 12px;
+  height: 11px;
 }
 
 .skeleton-line.short {
-  width: 46%;
+  width: 48%;
 }
 
 /* ---- 网页书架 ---- */
@@ -2941,17 +3095,6 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--focus) 55%, transparent);
 }
 
-.web-shelf-count {
-  min-width: 22px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
 .web-shelf-actions {
   display: flex;
   gap: 8px;
@@ -2973,44 +3116,39 @@ onUnmounted(() => {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .web-shelf-open {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: 100%;
-  padding: 12px;
+  min-width: 0;
+  padding: 10px 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--surface-1);
+  box-shadow: var(--shadow-card);
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  box-shadow: var(--shadow-card);
   transition: border-color var(--motion-duration) var(--motion-easing), transform var(--motion-duration) var(--motion-easing), box-shadow var(--motion-duration) var(--motion-easing);
 }
 
 .web-shelf-open:hover {
   border-color: var(--card-hover-border);
   box-shadow: var(--card-hover-shadow);
-  transform: translateY(-2px);
-}
-
-.web-shelf-open .book-cover {
-  width: 100%;
-  aspect-ratio: 5 / 7;
-  height: auto;
-  margin-bottom: var(--space-3);
-  font-size: 26px;
+  transform: translateY(-3px);
 }
 
 .web-shelf-open .book-title {
   font-size: 14px;
 }
 
-.web-shelf-open .book-progress {
-  margin-top: 2px;
+.web-shelf-open .book-author {
+  font-size: 12px;
 }
 
 /* 简介两行封顶 */
@@ -3025,11 +3163,18 @@ onUnmounted(() => {
   -webkit-line-clamp: 2;
 }
 
+.web-shelf-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .web-update-badge {
   position: absolute;
   right: 8px;
   bottom: 8px;
-  z-index: 2;
+  z-index: 3;
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--success);
@@ -3038,14 +3183,20 @@ onUnmounted(() => {
   font-style: normal;
 }
 
-.web-shelf-tools {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
+/* ---- 弹层里的共用件 ---- */
+.ai-result {
+  max-height: 52vh;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  line-height: 1.9;
+  white-space: pre-wrap;
 }
 
-/* ---- 弹层里的共用件 ---- */
 .stats-loading {
   padding: var(--space-4) 0;
   color: var(--text-secondary);
@@ -3072,6 +3223,7 @@ onUnmounted(() => {
 
 .stats-metric strong {
   color: var(--text-primary);
+  font-family: var(--font-display);
   font-size: 18px;
   font-variant-numeric: tabular-nums;
 }
@@ -3095,7 +3247,7 @@ onUnmounted(() => {
   display: flex;
   align-items: flex-end;
   height: 100%;
-  min-width: 3px;
+  min-width: 0;
 }
 
 .stats-bar i {
@@ -3129,6 +3281,10 @@ onUnmounted(() => {
 }
 
 .fail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 8px 0;
   border-bottom: 1px solid var(--border);
 }
@@ -3136,6 +3292,7 @@ onUnmounted(() => {
 .fail-title {
   color: var(--text-primary);
   font-size: 13px;
+  font-weight: 550;
 }
 
 .fail-reason {
@@ -3151,10 +3308,7 @@ onUnmounted(() => {
 }
 
 .dup-row {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
 }
 
 .trash-footer {
@@ -3197,9 +3351,8 @@ onUnmounted(() => {
   overflow: hidden;
   color: var(--text-secondary);
   font-size: 12.5px;
-  line-height: 1.65;
+  line-height: 1.6;
   white-space: pre-wrap;
-  word-break: break-word;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 9;
 }
@@ -3235,7 +3388,7 @@ onUnmounted(() => {
     padding: var(--space-4) var(--space-4) 48px;
   }
 
-  .library-head-title h2 {
+  .library-head-title-text {
     font-size: 24px;
   }
 
@@ -3249,28 +3402,26 @@ onUnmounted(() => {
   }
 
   .book-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 12px;
   }
 
-  .book-grid-compact {
-    grid-template-columns: 1fr;
+  .web-shelf-grid {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 12px;
   }
-}
 
-/* 窄窗口单列时把封面收小，留给书名和进度 */
-@media (max-width: 560px) {
-  .book-cover {
-    width: 84px;
-    height: 118px;
-    font-size: 20px;
+  .shelf-recent-card {
+    width: 264px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .book-card,
-  .book-card::before,
   .shelf-recent-card,
   .web-shelf-open,
+  .cover-hint,
+  .card-more,
   .library-page :deep(.n-button) {
     transition: none;
   }
