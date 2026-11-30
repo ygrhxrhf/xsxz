@@ -270,8 +270,8 @@ describe('Browse web reading mode contract', () => {
     const source = await browseSource()
     expect(source).toContain("const relocatingMarkId = ref('')")
     expect(source).toContain('function relocateLostMarkToSelection(): void {')
-    expect(source).toContain('<em v-if="webMarkLostIds.has(item.id)" class="web-mark-lost">')
-    expect(source).toContain('@click="relocatingMarkId = item.id; marksOpen = false"')
+    expect(source).toContain('<em v-if="lostIds.has(item.id)" class="web-mark-lost">')
+    expect(source).toContain('@relocate="(item) => { relocatingMarkId = item.id; marksOpen = false }"')
     expect(source).toContain('<button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">')
     // 归位把新选区文本一起存成摘录，否则漂移校正按旧摘录找不到会再判丢失
     expect(source).toContain('excerpt: sel.range.text')
@@ -283,7 +283,7 @@ describe('Browse web reading mode contract', () => {
     const source = await browseSource()
     expect(source).toContain('async function exportAllWebMarks()')
     expect(source).toContain("window.api.dialog.openDirectory('选择标注导出目录')")
-    expect(source).toContain('@click="exportAllWebMarks"')
+    expect(source).toContain('@export-all="exportAllWebMarks"')
     expect(source).toContain('已导出')
   })
 

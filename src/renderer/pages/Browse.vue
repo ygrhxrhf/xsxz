@@ -14,6 +14,7 @@ import { decorateText } from '@shared/paragraphSearch'
 import { relocateRange } from '@shared/paragraphSearch'
 import { useTts } from './useTts'
 import WebReadingPanel from './browse/WebReadingPanel.vue'
+import WebReadingMarksDrawer from './browse/WebReadingMarksDrawer.vue'
 
 const props = defineProps<{
   active?: boolean
@@ -2722,35 +2723,21 @@ onUnmounted(() => {
       </div>
 
       <!-- 标记抽屉：划线 / 书签 / 备注 -->
-      <aside v-if="marksOpen" class="web-marks-drawer" role="dialog" aria-label="本章标记">
-        <div class="web-marks-head">
-          <strong>本章标记</strong>
-          <span class="web-marks-head-actions">
-            <button type="button" @click="exportAllWebMarks">导出全部标注</button>
-            <button type="button" @click="marksOpen = false">关闭</button>
-          </span>
-        </div>
-        <div v-if="!webSortedMarks.length" class="web-marks-empty">还没有划线和备注。选中正文即可划线或写备注。</div>
-        <ul v-else class="web-marks-list">
-          <li v-for="item in webSortedMarks" :key="item.id" class="web-mark-row">
-            <button type="button" class="web-mark-main" @click="jumpToWebMark(item)"><em v-if="webMarkLostIds.has(item.id)" class="web-mark-lost">未定位</em>
-              <span class="web-mark-icon">{{ item.kind === 'bookmark' ? '书签' : '划线' }}</span>
-              <span class="web-mark-excerpt">{{ item.excerpt || '（本章位置）' }}</span>
-            </button>
-            <p v-if="item.note" class="web-mark-note">
-              <span v-if="item.noteSource === 'ai'" class="web-mark-source">AI 解释</span>{{ item.note }}
-            </p>
-            <div class="web-mark-actions">
-              <button type="button" @click="markNoteEditingId = item.id; markNoteDraft = item.note || ''">编辑备注</button>
-              <button v-if="webMarkLostIds.has(item.id)" type="button" @click="relocatingMarkId = item.id; marksOpen = false">重新定位</button><button type="button" @click="removeWebMark(item)">删除</button>
-            </div>
-            <div v-if="markNoteEditingId === item.id" class="web-mark-note-edit">
-              <textarea v-model="markNoteDraft" rows="2" placeholder="写下备注…"></textarea>
-              <button type="button" @click="saveMarkNote(item)">保存备注</button>
-            </div>
-          </li>
-        </ul>
-      </aside>
+      <WebReadingMarksDrawer
+        v-if="marksOpen"
+        :marks="webSortedMarks"
+        :lost-ids="webMarkLostIds"
+        :note-editing-id="markNoteEditingId"
+        :note-draft="markNoteDraft"
+        @export-all="exportAllWebMarks"
+        @close="marksOpen = false"
+        @jump="jumpToWebMark"
+        @start-edit-note="(item) => { markNoteEditingId = item.id; markNoteDraft = item.note || '' }"
+        @relocate="(item) => { relocatingMarkId = item.id; marksOpen = false }"
+        @remove="removeWebMark"
+        @save-note="saveMarkNote"
+        @update:note-draft="markNoteDraft = $event"
+      />
 
       <footer
         v-show="readingToolsVisible || readingToolsLocked"
@@ -3100,11 +3087,11 @@ onUnmounted(() => {
   border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
 }
-.web-sel-popup button, .web-note-actions button, .web-ai-actions button, .web-mark-actions button, .web-mark-note-edit button, .web-find-bar button, .web-marks-head button, .web-ai-head button {
+.web-sel-popup button, .web-note-actions button, .web-ai-actions button, .web-find-bar button, .web-ai-head button {
   border: 0; border-radius: 8px; padding: 5px 10px; background: color-mix(in srgb, var(--web-ink) 10%, transparent);
   color: inherit; font: inherit; font-size: 13px; cursor: pointer;
 }
-.web-sel-popup button:hover, .web-note-actions button:hover, .web-ai-actions button:hover, .web-mark-actions button:hover, .web-find-bar button:hover, .web-marks-head button:hover, .web-ai-head button:hover { background: color-mix(in srgb, var(--web-ink) 18%, transparent); }
+.web-sel-popup button:hover, .web-note-actions button:hover, .web-ai-actions button:hover, .web-find-bar button:hover, .web-ai-head button:hover { background: color-mix(in srgb, var(--web-ink) 18%, transparent); }
 .web-note-actions button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
 .web-sel-popup button:disabled, .web-note-actions button:disabled, .web-find-bar button:disabled { opacity: 0.45; cursor: default; }
 
@@ -3132,7 +3119,7 @@ onUnmounted(() => {
   border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.22);
 }
-.web-note-editor textarea, .web-mark-note-edit textarea { width: 100%; resize: vertical; padding: 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--web-ink) 20%, transparent); background: color-mix(in srgb, var(--web-ink) 4%, transparent); color: inherit; font: inherit; font-size: 13px; }
+.web-note-editor textarea { width: 100%; resize: vertical; padding: 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--web-ink) 20%, transparent); background: color-mix(in srgb, var(--web-ink) 4%, transparent); color: inherit; font: inherit; font-size: 13px; }
 .web-note-excerpt { max-height: 72px; overflow: auto; padding: 8px; border-radius: 8px; background: color-mix(in srgb, var(--web-ink) 7%, transparent); font-size: 12px; line-height: 1.5; opacity: 0.85; }
 .web-note-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
@@ -3155,26 +3142,6 @@ onUnmounted(() => {
 }
 .web-find-input { width: 180px; padding: 6px 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--web-ink) 20%, transparent); background: color-mix(in srgb, var(--web-ink) 4%, transparent); color: inherit; font: inherit; font-size: 13px; }
 .web-find-count { font-size: 12px; opacity: 0.7; font-variant-numeric: tabular-nums; }
-
-.web-marks-drawer {
-  position: absolute; z-index: 22; top: 0; bottom: 0; right: 0; width: min(360px, 86%);
-  display: flex; flex-direction: column; gap: 10px; padding: 16px;
-  background: var(--web-paper); color: var(--web-ink);
-  border-left: 1px solid color-mix(in srgb, var(--web-ink) 14%, transparent);
-  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16); overflow-y: auto;
-}
-.web-marks-head { display: flex; align-items: center; justify-content: space-between; }
-.web-marks-head-actions { display: flex; align-items: center; gap: 6px; }
-.web-marks-empty { font-size: 13px; opacity: 0.7; line-height: 1.6; }
-.web-marks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.web-mark-row { border: 1px solid color-mix(in srgb, var(--web-ink) 14%, transparent); border-radius: 10px; padding: 8px 10px; }
-.web-mark-main { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.web-mark-icon { flex: 0 0 auto; font-size: 11px; opacity: 0.7; }
-.web-mark-excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.web-mark-note { margin: 6px 0 0; font-size: 12px; line-height: 1.6; opacity: 0.85; }
-.web-mark-source { display: inline-block; margin-right: 4px; padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; font-size: 10px; opacity: 0.7; }
-.web-mark-actions { display: flex; gap: 6px; margin-top: 6px; }
-.web-mark-note-edit { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 
 /* 两栏：左侧常驻上下文栏，右侧命令条 + 网页 / 起始页 */
 .browse-body {
