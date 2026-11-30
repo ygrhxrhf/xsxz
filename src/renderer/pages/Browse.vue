@@ -1,18 +1,42 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NDrawer, NDrawerContent, NInputNumber, NProgress, NTag, useMessage } from 'naive-ui'
-import { DEFAULT_READER_PREFS, DEFAULT_TTS_PREFS, DEFAULT_WEB_READING_PREFS } from '@shared/types'
-import { READER_THEME_COLORS } from '@shared/readerTheme'
-import type { BookListItem, BrowseFavorite, BrowseReadingPage, BrowseState, BrowseFindResult, DownloadPreview, DownloadProgress, FailCode, MirrorProgress, PreviewPageKind, ReaderPrefs, WebAnnotation, WebReadingPrefs, WebShelfBook, WebShelfChapter } from '@shared/types'
+import { DEFAULT_TTS_PREFS, DEFAULT_WEB_READING_PREFS } from '@shared/types'
+import type { BookListItem, BrowseFavorite, BrowseReadingPage, BrowseState, BrowseFindResult, DownloadPreview, DownloadProgress, FailCode, MirrorProgress, PreviewPageKind, ReaderPrefs, WebAnnotation, WebReadingPrefs, WebShelfBook } from '@shared/types'
 import { libraryCoverSrc } from './libraryCard'
 import { adjacentVisualPage, scrollTopForVisualPage, visualPageCount, visualPageIndex, visualPageLabel } from './readerPager'
 import { autoPageIntervalMs, columnPageCount, columnPageForOffset, columnPageIndex, columnScrollLeft } from './readingColumns'
 import { approximateBookRatioFromIndex, clampRatio, paragraphIndexAtViewportCenter, readerScrollBehavior, selectionPopupPosition, shouldAutoHideReaderTools, wheelPageDirection } from './readerHelpers'
-import { autoScrollSpeedPx, createAutoScroll } from './readingAutoScroll'
+import { createAutoScroll } from './readingAutoScroll'
 import { selectionRangeOffsets } from './selectionOffsets'
-import { decorateText } from '@shared/paragraphSearch'
-import { relocateRange } from '@shared/paragraphSearch'
 import { useTts } from './useTts'
+import WebReadingPanel from './browse/WebReadingPanel.vue'
+import { useWebReading } from './browse/useWebReading'
+import WebReadingMarksDrawer from './browse/WebReadingMarksDrawer.vue'
+import WebReadingCatalog from './browse/WebReadingCatalog.vue'
+import WebReadingAiGuide from './browse/WebReadingAiGuide.vue'
+import WebReadingSelectionPopup from './browse/WebReadingSelectionPopup.vue'
+import WebReadingFindBar from './browse/WebReadingFindBar.vue'
+
+const {
+  READING_SECTION_LIMIT,
+  readingPage, readingBusy, readerPrefs, webReading, readingPanel,
+  readingPageIndex, readingPageCount, readingChapterTitle,
+  webMarks, webMarkLostIds, marksOpen, markNoteEditingId, markNoteDraft, relocatingMarkId,
+  selPopup, noteEditorOpen, noteEditorDraft,
+  inBookFindOpen, inBookFindQuery, inBookFindIndex,
+  webAiResult, webAiTitle, webAiLoading, webAiPanelOpen,
+  webBookDownloadedId, webBookDownloadChecked,
+  readingToolsVisible, catalogOpen, catalogChapters, catalogIndex, catalogBusy,
+  readingSections, appendingSection, prependingSection, readingAppendError,
+  columnsFallback, siteReadingRules, shelfAheadNotified,
+  readingStyle, readingParagraphs, readingNormalizedBody, sectionParagraphs,
+  readingTailNext, readingHeadPrevious, readingParagraphStarts,
+  currentMarkUrl, currentWebHighlights, paragraphHighlightRanges, readingParagraphSegments,
+  inBookFindHits, readingPaged, readingColumns, readingChapter,
+  siteReadingVars, readingStageStyle, readingChapterLabel, autoScrollSpeed,
+  webChapterBookmark, webSortedMarks,
+} = useWebReading()
 
 const props = defineProps<{
   active?: boolean
@@ -39,53 +63,12 @@ const state = ref<BrowseState>({
   zoom: 1,
 })
 const toolbarCollapsed = ref(false)
-const readingPage = ref<BrowseReadingPage | null>(null)
-const readingBusy = ref(false)
-const readerPrefs = ref<ReaderPrefs>(DEFAULT_READER_PREFS)
-const webReading = ref<WebReadingPrefs>(DEFAULT_WEB_READING_PREFS)
-const readingPanel = ref(false)
 const readingStage = ref<HTMLElement | null>(null)
 const readingViewport = ref<HTMLElement | null>(null)
-const readingPageIndex = ref(0)
-const readingPageCount = ref(1)
 const readingRatio = ref(0)
 const readingCenterParagraph = ref(-1)
-const readingChapterTitle = ref('')
-/** 网页阅读模式的标注（划线/书签/备注）：归属键是当前章的规范化地址。 */
-const webMarks = ref<WebAnnotation[]>([])
-const webMarkLostIds = ref<Set<string>>(new Set())
-const marksOpen = ref(false)
-const markNoteEditingId = ref('')
-const markNoteDraft = ref('')
-/** 重新定位模式：设置后下一次选区就把选中的区间归到这条丢失标注。 */
-const relocatingMarkId = ref('')
-/** 选区工具条：选中正文后浮出，提供 复制/划线/备注/翻译/问 AI。 */
-const selPopup = ref<{ x: number; y: number; excerpt: string; range: { start: number; end: number; text: string } } | null>(null)
-const noteEditorOpen = ref(false)
-const noteEditorDraft = ref('')
-/** 书内搜索：在当前章正文里找，命中高亮并可上下跳。 */
-const inBookFindOpen = ref(false)
-const inBookFindQuery = ref('')
-const inBookFindIndex = ref(0)
-/** AI 选区结果（翻译/解释）：只在网页阅读模式里用，不落盘。 */
-const webAiResult = ref('')
-const webAiTitle = ref('')
-const webAiLoading = ref(false)
 let webAiJobId = ''
-/** 网页阅读模式的「AI」面板：说明就地可用什么、跨章 AI 要怎么拿到。 */
-const webAiPanelOpen = ref(false)
-/**
- * 当前网页书是否已在书库里。网页书架 id 与下载书 id 都由 `canonicalBookId(host, catalogUrl)`
- * 派生，同一本书两条路径得到同一个 id，所以直接拿书库列表比对即可，不必为此加 IPC。
- */
-const webBookDownloadedId = ref<string | null>(null)
-const webBookDownloadChecked = ref(false)
-const readingToolsVisible = ref(true)
-const catalogOpen = ref(false)
-const catalogChapters = ref<WebShelfChapter[]>([])
-const catalogIndex = ref(-1)
-const catalogBusy = ref(false)
-const catalogListEl = ref<HTMLElement | null>(null)
+const catalogListEl = ref<InstanceType<typeof WebReadingCatalog> | null>(null)
 const autoScrolling = ref(false)
 const shelfSaving = ref(false)
 const ttsRate = ref(DEFAULT_TTS_PREFS.rate)
@@ -116,108 +99,11 @@ let resumeAttempted = false
 const resumeError = ref('')
 let browseUrlForHide = ''
 let hideCountTimer: ReturnType<typeof setInterval> | null = null
-const readingStyle = computed(() => {
-  const p = readerPrefs.value
-  const colors = READER_THEME_COLORS[p.theme]
-  return {
-    '--web-paper': colors.paper,
-    '--web-ink': colors.text,
-    '--web-outer': colors.outer,
-    '--web-font': p.fontFamily === 'serif' ? '"STSong", "Songti SC", "SimSun", serif'
-      : p.fontFamily === 'wenkai' ? '"LXGW WenKai Screen", "LXGW WenKai", "STSong", "Songti SC", "SimSun", serif'
-      : p.fontFamily === 'mono' ? '"Cascadia Mono", "Consolas", monospace'
-      : '"Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
-    // 页边距只作用非分栏排版；分栏的版心留白仍随 contentWidth（--web-col-pad），页对齐不受影响。
-    '--web-pad': webReading.value.pageMargin === 'narrow' ? 'clamp(12px, 2vw, 28px)'
-      : webReading.value.pageMargin === 'wide' ? 'clamp(40px, 10vw, 120px)'
-      : 'clamp(28px, 6vw, 72px)',
-    '--web-width': p.contentWidth === 'narrow' ? '32em' : p.contentWidth === 'wide' ? '46em' : '38em',
-    // 分栏时版心改由左右留白控制：栏距取两倍留白，翻页步长才恰好等于一屏宽。
-    '--web-col-pad': p.contentWidth === 'narrow' ? 'clamp(40px, 9vw, 120px)' : p.contentWidth === 'wide' ? 'clamp(18px, 3vw, 36px)' : 'clamp(28px, 6vw, 72px)',
-    '--web-size': `${p.fontSize}px`,
-    '--web-line': String(p.lineHeight),
-    '--web-spacing': p.paragraphSpacing === 'compact' ? '0.2em' : p.paragraphSpacing === 'relaxed' ? '0.8em' : '0.45em',
-    '--web-indent': p.paragraphIndent ? '2em' : '0',
-  }
-})
-const readingParagraphs = computed(() => readingPage.value?.body.split(/\n\s*\n/).filter(Boolean) ?? [])
-/** 规范化正文（段落以空行连接）：标注坐标与选区换算的坐标空间，与本地阅读器一致。 */
-const readingNormalizedBody = computed(() => readingParagraphs.value.join('\n\n'))
-/**
- * 整本连读：一次排进同屏的章节。滚到章末自动接上下一章，整本书在阅读模式里连着读，
- * 不再一章一个屏；当前章（标题、标注、进度、听书）始终由视口位置决定。
- */
-const READING_SECTION_LIMIT = 4
-const readingSections = ref<BrowseReadingPage[]>([])
-const appendingSection = ref(false)
-const prependingSection = ref(false)
-const readingAppendError = ref('')
-
-/** 某章的段落表：与 readingParagraphs 同一套切法，激活前后段落数量一致，切章不跳行。 */
-function sectionParagraphs(section: BrowseReadingPage): string[] {
-  return section.body.split(/\n\s*\n/).filter(Boolean)
-}
-
-const readingTailNext = computed(() => {
-  const tail = readingSections.value[readingSections.value.length - 1]
-  return tail?.chapter?.next ?? null
-})
-
-/** 屏内第一章的上一章：向上连读的接续点，没有就到顶。 */
-const readingHeadPrevious = computed(() => readingSections.value[0]?.chapter?.previous ?? null)
-
-/** 每段在规范化正文里的起始下标。 */
-const readingParagraphStarts = computed(() => {
-  const starts: number[] = []
-  let acc = 0
-  for (const paragraph of readingParagraphs.value) {
-    starts.push(acc)
-    acc += paragraph.length + 2
-  }
-  return starts
-})
-/** 当前章的标注键（规范化地址）；没有阅读页时为空串。 */
-const currentMarkUrl = computed(() => readingPage.value?.url ?? '')
-/** 本章有效的划线区间（漂移校正后仍找不到的会标记为丢失）。 */
-const currentWebHighlights = computed(() => {
-  if (!currentMarkUrl.value) return []
-  const body = readingNormalizedBody.value
-  const out: Array<{ start: number; end: number }> = []
-  for (const item of webMarks.value) {
-    if (item.kind !== 'highlight' || webMarkLostIds.value.has(item.id)) continue
-    const relocated = relocateRange(body, item.start, item.end, item.excerpt)
-    if (relocated) out.push(relocated)
-    else webMarkLostIds.value.add(item.id)
-  }
-  return out
-})
-/** 每段内的划线区间（段内坐标），供 decorateText 叠加高亮。 */
-function paragraphHighlightRanges(index: number): Array<{ start: number; end: number }> {
-  const start = readingParagraphStarts.value[index] ?? 0
-  const len = readingParagraphs.value[index]?.length ?? 0
-  return currentWebHighlights.value
-    .map((r) => ({ start: Math.max(0, r.start - start), end: Math.min(len, r.end - start) }))
-    .filter((r) => r.end > r.start)
-}
-/** 段落渲染切片：叠加书内搜索命中与划线。 */
-function readingParagraphSegments(index: number) {
-  return decorateText(readingParagraphs.value[index] ?? '', inBookFindQuery.value, paragraphHighlightRanges(index))
-}
-/** 书内搜索命中段（用于上下跳）。 */
-const inBookFindHits = computed(() => {
-  const q = inBookFindQuery.value.trim().toLowerCase()
-  if (!q) return [] as number[]
-  return readingParagraphs.value
-    .map((paragraph, index) => (paragraph.toLowerCase().includes(q) ? index : -1))
-    .filter((index) => index >= 0)
-})
-const readingPaged = computed(() => readerPrefs.value.readingMode === 'screen')
 /**
  * 翻页模式下的栏数：1 单栏、2 双栏；滚动模式不分栏。
  * 窗口窄到每栏可读宽度低于下限时双栏临时回单栏（不改偏好），恢复宽了自动回双栏。
  */
 const MIN_COLUMN_WIDTH = 300
-const columnsFallback = ref(false)
 function measureColumnsFit(): void {
   if (!readingPaged.value || webReading.value.columns !== 2) {
     columnsFallback.value = false
@@ -239,32 +125,9 @@ function measureColumnsFit(): void {
     void nextTick(() => { syncReadingPage(); snapColumnPage(); if (anchorIndex >= 0) scrollToColumnParagraph(anchorIndex) })
   }
 }
-const readingColumns = computed(() =>
-  (readingPaged.value ? (webReading.value.columns === 2 && columnsFallback.value ? 1 : webReading.value.columns) : 0),
-)
-const readingChapter = computed(() => readingPage.value?.chapter ?? null)
-/** 站点规则的阅读覆层排版变量：每行一条 `--web-*: 值`，按当前章的 host 匹配（去 www）。 */
-const siteReadingRules = ref<SiteRule[]>([])
-const siteReadingVars = computed<Record<string, string>>(() => {
-  const url = readingPage.value?.url
-  if (!url) return {}
-  let host = ''
-  try { host = new URL(url).hostname.replace(/^www\./i, '') } catch { return {} }
-  const rule = siteReadingRules.value.find((item) => item.host === host)
-  if (!rule?.readingVars) return {}
-  const vars: Record<string, string> = {}
-  for (const line of rule.readingVars.split('\n')) {
-    const match = /^(--web-[a-z0-9-]+)\s*:\s*(.+)$/.exec(line.trim())
-    if (match) vars[match[1]] = match[2]
-  }
-  return vars
-})
-const readingStageStyle = computed(() => ({ ...readingStyle.value, ...siteReadingVars.value }))
 /** 上一章 / 下一章：阅读页上下文优先，找不到时退回可见网页识别到的链接。 */
 const canPrevChapter = computed(() => Boolean(readingChapter.value?.previous || state.value.previousChapter))
 const canNextChapter = computed(() => Boolean(readingChapter.value?.next || state.value.nextChapter))
-const readingChapterLabel = computed(() => readingChapterTitle.value || readingPage.value?.title || '')
-const autoScrollSpeed = computed(() => autoScrollSpeedPx(webReading.value.autoSpeed))
 /**
  * 全书比例（章节等权估算），与本地阅读器同一个公式。
  *
@@ -1269,8 +1132,6 @@ async function toggleWebBookmark() {
   else message.error(res.message || '操作失败')
 }
 
-const webChapterBookmark = computed(() => webMarks.value.find((item) => item.kind === 'bookmark') ?? null)
-const webSortedMarks = computed(() => [...webMarks.value].sort((a, b) => a.start - b.start))
 
 async function saveMarkNote(item: WebAnnotation) {
   const text = markNoteDraft.value.trim()
@@ -1620,7 +1481,6 @@ function prefetchNeighborChapter() {
 }
 
 /** 读完末章时查书架目录快照：当前章之后还有章就提示一次（每次阅读会话每本书一次）。 */
-const shelfAheadNotified = ref(new Set<string>())
 async function notifyShelfChaptersAhead(chapterUrl: string): Promise<void> {
   try {
     const res = await window.api.shelf.list()
@@ -1807,7 +1667,7 @@ async function openCatalog() {
     catalogChapters.value = res.chapters
     catalogIndex.value = res.currentIndex
     await nextTick()
-    catalogListEl.value?.querySelector('.catalog-item.current')?.scrollIntoView({ block: 'center' })
+    catalogListEl.value?.scrollToCurrent()
   } catch { message.warning('目录加载失败') }
   finally { catalogBusy.value = false }
 }
@@ -1817,13 +1677,6 @@ async function jumpToCatalogChapter(index: number) {
   if (!chapter) return
   catalogOpen.value = false
   await switchReadingChapter(chapter.url)
-}
-
-function catalogIsCurrent(index: number): boolean {
-  const chapter = catalogChapters.value[index]
-  if (!chapter) return false
-  if (readingPage.value?.url === chapter.url) return true
-  return index === catalogIndex.value
 }
 
 async function addCurrentToShelf() {
@@ -2567,141 +2420,44 @@ onUnmounted(() => {
         </div>
       </header>
 
-      <aside v-if="catalogOpen" class="web-reading-catalog" role="dialog" aria-label="章节目录">
-        <div class="catalog-head">
-          <strong :title="readingPage.title">{{ readingPage.title }}</strong>
-          <button type="button" @click="catalogOpen = false">关闭</button>
-        </div>
-        <div v-if="catalogBusy" class="catalog-empty">正在读取目录…</div>
-        <div v-else-if="catalogChapters.length === 0" class="catalog-empty">
-          这个站没有识别出目录，用底部「上一章 / 下一章」也能一直读下去。
-        </div>
-        <ol v-else ref="catalogListEl" class="catalog-list">
-          <li v-for="(chapter, index) in catalogChapters" :key="chapter.url">
-            <button
-              type="button"
-              class="catalog-item"
-              :class="{ current: catalogIsCurrent(index) }"
-              :title="chapter.title"
-              @click="jumpToCatalogChapter(index)"
-            >{{ chapter.title }}</button>
-          </li>
-        </ol>
-      </aside>
+      <WebReadingCatalog
+        v-if="catalogOpen"
+        ref="catalogListEl"
+        :title="readingPage.title"
+        :busy="catalogBusy"
+        :chapters="catalogChapters"
+        :current-index="catalogIndex"
+        :current-url="readingPage.url"
+        @close="catalogOpen = false"
+        @jump="jumpToCatalogChapter"
+      />
 
-      <div v-if="readingPanel" class="web-reading-panel" role="dialog" aria-label="阅读排版">
-        <div class="web-panel-row">
-          <span>背景</span>
-          <button type="button" class="swatch swatch-paper" :class="{ active: readerPrefs.theme === 'paper' }" @click="setReaderPref('theme', 'paper')">纸白</button>
-          <button type="button" class="swatch swatch-sepia" :class="{ active: readerPrefs.theme === 'sepia' }" @click="setReaderPref('theme', 'sepia')">暖黄</button>
-          <button type="button" class="swatch swatch-gray" :class="{ active: readerPrefs.theme === 'gray' }" @click="setReaderPref('theme', 'gray')">柔灰</button>
-          <button type="button" class="swatch swatch-night" :class="{ active: readerPrefs.theme === 'night' }" @click="setReaderPref('theme', 'night')">夜间</button>
-        </div>
-        <div class="web-panel-row">
-          <span>字号</span>
-          <button type="button" @click="setReaderPref('fontSize', Math.max(12, readerPrefs.fontSize - 1))">A−</button>
-          <strong>{{ readerPrefs.fontSize }}</strong>
-          <button type="button" @click="setReaderPref('fontSize', Math.min(36, readerPrefs.fontSize + 1))">A＋</button>
-        </div>
-        <div class="web-panel-row">
-          <span>字体</span>
-          <button v-for="font in [{ value: 'serif', label: '宋体' }, { value: 'system', label: '黑体' }, { value: 'mono', label: '等宽' }, { value: 'wenkai', label: '霞鹜文楷' }]" :key="font.value" type="button" :class="{ active: readerPrefs.fontFamily === font.value }" @click="setReaderPref('fontFamily', font.value)">{{ font.label }}</button>
-        </div>
-        <div class="web-panel-row">
-          <span>翻页</span>
-          <button type="button" :class="{ active: !readingPaged }" @click="setPageLayout('scroll')">滚动</button>
-          <button type="button" :class="{ active: readingPaged && readingColumns === 1 }" @click="setPageLayout('single')">单栏</button>
-          <button type="button" :class="{ active: readingPaged && readingColumns === 2 }" @click="setPageLayout('double')">双栏</button>
-          <em class="web-panel-note">翻页时左右整屏换页；双栏像摊开的书，两页一起翻</em>
-        </div>
-        <div class="web-panel-row">
-          <span>版心</span>
-          <button type="button" :class="{ active: readerPrefs.contentWidth === 'narrow' }" @click="setReaderPref('contentWidth', 'narrow')">窄</button>
-          <button type="button" :class="{ active: readerPrefs.contentWidth === 'medium' }" @click="setReaderPref('contentWidth', 'medium')">中</button>
-          <button type="button" :class="{ active: readerPrefs.contentWidth === 'wide' }" @click="setReaderPref('contentWidth', 'wide')">宽</button>
-        </div>
-        <div class="web-panel-row">
-          <span>页边距</span>
-          <button type="button" :class="{ active: webReading.pageMargin === 'narrow' }" @click="setWebReading('pageMargin', 'narrow')">窄</button>
-          <button type="button" :class="{ active: webReading.pageMargin === 'normal' }" @click="setWebReading('pageMargin', 'normal')">标准</button>
-          <button type="button" :class="{ active: webReading.pageMargin === 'wide' }" @click="setWebReading('pageMargin', 'wide')">宽</button>
-          <em class="web-panel-note">只作用阅读覆层，分栏版心仍随「版心」</em>
-        </div>
-        <div class="web-panel-row">
-          <span>行距</span>
-          <button type="button" @click="setReaderPref('lineHeight', Math.max(1.2, Math.round((readerPrefs.lineHeight - 0.1) * 10) / 10))">－</button>
-          <strong>{{ readerPrefs.lineHeight.toFixed(1) }}</strong>
-          <button type="button" @click="setReaderPref('lineHeight', Math.min(3, Math.round((readerPrefs.lineHeight + 0.1) * 10) / 10))">＋</button>
-        </div>
-        <div class="web-panel-row">
-          <span>段间距</span>
-          <button type="button" :class="{ active: readerPrefs.paragraphSpacing === 'compact' }" @click="setReaderPref('paragraphSpacing', 'compact')">紧凑</button>
-          <button type="button" :class="{ active: readerPrefs.paragraphSpacing === 'normal' }" @click="setReaderPref('paragraphSpacing', 'normal')">标准</button>
-          <button type="button" :class="{ active: readerPrefs.paragraphSpacing === 'relaxed' }" @click="setReaderPref('paragraphSpacing', 'relaxed')">宽松</button>
-          <button type="button" :class="{ active: readerPrefs.paragraphIndent }" @click="setReaderPref('paragraphIndent', !readerPrefs.paragraphIndent)">
-            首行缩进{{ readerPrefs.paragraphIndent ? '开' : '关' }}
-          </button>
-        </div>
-        <div class="web-panel-row">
-          <span>行焦点</span>
-          <button type="button" :class="{ active: readerPrefs.focusMode === 'off' }" @click="setReaderPref('focusMode', 'off')">关</button>
-          <button type="button" :class="{ active: readerPrefs.focusMode === 'one' }" @click="setReaderPref('focusMode', 'one')">1 段</button>
-          <button type="button" :class="{ active: readerPrefs.focusMode === 'three' }" @click="setReaderPref('focusMode', 'three')">3 段</button>
-          <button type="button" :class="{ active: readerPrefs.focusMode === 'five' }" @click="setReaderPref('focusMode', 'five')">5 段</button>
-        </div>
-        <div class="web-panel-row">
-          <span>自动</span>
-          <button type="button" :class="{ active: webReading.autoPage }" @click="setWebReading('autoPage', !webReading.autoPage)">
-            自动续章{{ webReading.autoPage ? '开' : '关' }}
-          </button>
-          <button
-            v-for="level in [1, 2, 3, 4, 5]"
-            :key="level"
-            type="button"
-            :class="{ active: webReading.autoSpeed === level }"
-            @click="setWebReading('autoSpeed', level)"
-          >{{ level }}</button>
-        </div>
-        <div class="web-panel-row">
-          <span>听书</span>
-          <button
-            v-for="option in [{ v: 0, l: '不限时' }, { v: 10, l: '10 分' }, { v: 20, l: '20 分' }, { v: 30, l: '30 分' }, { v: 60, l: '60 分' }]"
-            :key="option.v"
-            type="button"
-            :class="{ active: ttsSleepMinutes === option.v }"
-            @click="setTtsSleepMinutes(option.v)"
-          >{{ option.l }}</button>
-        </div>
-        <p class="web-panel-hint">← → 翻页 · Alt＋↑↓ 换章 · A 自动滚动 · T 目录 · F 搜索 · B 书签 · M 锁工具条 · Esc 退出</p>
-      </div>
+      <WebReadingPanel
+        v-if="readingPanel"
+        :reader-prefs="readerPrefs"
+        :web-reading="webReading"
+        :reading-paged="readingPaged"
+        :reading-columns="readingColumns"
+        :tts-sleep-minutes="ttsSleepMinutes"
+        @set-reader-pref="setReaderPref"
+        @set-page-layout="setPageLayout"
+        @set-web-reading="setWebReading"
+        @set-tts-sleep-minutes="setTtsSleepMinutes"
+      />
 
       <!-- AI 面板：说清就地可用什么，跨章 AI 给「下载本书」的入口 -->
-      <div v-if="webAiPanelOpen" class="web-reading-panel web-ai-guide" role="dialog" aria-label="这本书的 AI">
-        <strong>这本书的 AI</strong>
-        <p class="web-guide-line">就地可用：选中正文后浮出的工具条里有<strong>翻译</strong>与<strong>解释这段</strong>，只处理你选中的文字，不需要书库。</p>
-        <p class="web-guide-line">跨章 AI（前情提要、人物与伏笔记忆、带依据问答、读完一章自动整理）要能回头重读已读章节，正文得留在本机。网页阅读模式刻意不存正文，所以这里给的是入口，不做半成品。</p>
-        <div class="web-panel-row">
-          <template v-if="webBookDownloadedId">
-            <span>已下载到书库</span>
-            <button type="button" class="primary" @click="openDownloadedBook">去书库读这本</button>
-          </template>
-          <template v-else-if="downloadProgress?.status === 'running' && downloadProgress.bookId">
-            <span>正在下载 {{ downloadProgress.done }} / {{ downloadProgress.total }} 章</span>
-            <button type="button" @click="showProgress = true">看进度</button>
-          </template>
-          <template v-else>
-            <span>{{ webBookDownloadChecked ? '这本书还没下载到书库' : '未确认下载状态' }}</span>
-            <button
-              type="button"
-              class="primary"
-              :disabled="previewing || downloading || mirrorRunning"
-              :loading="previewing || downloading"
-              @click="downloadFromReadingMode"
-            >下载本书</button>
-          </template>
-        </div>
-        <p class="web-panel-hint">下载完在书库里打开，就是与本地阅读器同一套 AI；网页阅读模式继续当「不落地也能读」的那一面。</p>
-      </div>
+      <WebReadingAiGuide
+        v-if="webAiPanelOpen"
+        :web-book-downloaded-id="webBookDownloadedId"
+        :download-progress="downloadProgress"
+        :web-book-download-checked="webBookDownloadChecked"
+        :previewing="previewing"
+        :downloading="downloading"
+        :mirror-running="mirrorRunning"
+        @open-downloaded="openDownloadedBook"
+        @show-progress="showProgress = true"
+        @download="downloadFromReadingMode"
+      />
 
       <div
         ref="readingViewport"
@@ -2749,18 +2505,18 @@ onUnmounted(() => {
       </div>
 
       <!-- 选区工具条：复制 / 划线 / 备注 / 翻译 / 解释 -->
-      <div
+      <WebReadingSelectionPopup
         v-if="selPopup"
-        class="web-sel-popup"
-        :style="{ left: selPopup.x + 'px', top: selPopup.y + 'px' }"
-      >
-        <button type="button" @click="copySelectedText">复制</button>
-        <button type="button" @click="addWebHighlight">划线</button>
-        <button type="button" @click="openWebNoteEditor">备注</button>
-        <button type="button" @click="askWebAi('translate')">翻译</button>
-          <button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">归到这条标注</button>
-        <button type="button" @click="askWebAi('explain')">解释这段</button>
-      </div>
+        :x="selPopup.x"
+        :y="selPopup.y"
+        :relocating="!!relocatingMarkId"
+        @copy="copySelectedText"
+        @highlight="addWebHighlight"
+        @note="openWebNoteEditor"
+        @translate="askWebAi('translate')"
+        @explain="askWebAi('explain')"
+        @relocate="relocateLostMarkToSelection"
+      />
 
       <div v-if="noteEditorOpen" class="web-note-editor" :style="{ left: (selPopup?.x ?? 0) + 'px', top: (selPopup?.y ?? 0) + 'px' }">
         <strong>添加备注</strong>
@@ -2785,44 +2541,31 @@ onUnmounted(() => {
       </div>
 
       <!-- 书内搜索：只在当前章正文里找 -->
-      <div v-if="inBookFindOpen" class="web-find-bar" role="dialog" aria-label="书内搜索">
-        <input v-model="inBookFindQuery" class="web-find-input" placeholder="在本章正文里查找" @keydown.enter.prevent="jumpInBookFind(1)" />
-        <span class="web-find-count">{{ inBookFindHits.length ? `${inBookFindIndex + 1}/${inBookFindHits.length}` : '无命中' }}</span>
-        <button type="button" :disabled="!inBookFindHits.length" @click="jumpInBookFind(-1)">上一个</button>
-        <button type="button" :disabled="!inBookFindHits.length" @click="jumpInBookFind(1)">下一个</button>
-        <button type="button" @click="closeInBookFind">关闭</button>
-      </div>
+      <WebReadingFindBar
+        v-if="inBookFindOpen"
+        v-model:query="inBookFindQuery"
+        :hits="inBookFindHits.length"
+        :index="inBookFindIndex"
+        @jump="jumpInBookFind"
+        @close="closeInBookFind"
+      />
 
       <!-- 标记抽屉：划线 / 书签 / 备注 -->
-      <aside v-if="marksOpen" class="web-marks-drawer" role="dialog" aria-label="本章标记">
-        <div class="web-marks-head">
-          <strong>本章标记</strong>
-          <span class="web-marks-head-actions">
-            <button type="button" @click="exportAllWebMarks">导出全部标注</button>
-            <button type="button" @click="marksOpen = false">关闭</button>
-          </span>
-        </div>
-        <div v-if="!webSortedMarks.length" class="web-marks-empty">还没有划线和备注。选中正文即可划线或写备注。</div>
-        <ul v-else class="web-marks-list">
-          <li v-for="item in webSortedMarks" :key="item.id" class="web-mark-row">
-            <button type="button" class="web-mark-main" @click="jumpToWebMark(item)"><em v-if="webMarkLostIds.has(item.id)" class="web-mark-lost">未定位</em>
-              <span class="web-mark-icon">{{ item.kind === 'bookmark' ? '书签' : '划线' }}</span>
-              <span class="web-mark-excerpt">{{ item.excerpt || '（本章位置）' }}</span>
-            </button>
-            <p v-if="item.note" class="web-mark-note">
-              <span v-if="item.noteSource === 'ai'" class="web-mark-source">AI 解释</span>{{ item.note }}
-            </p>
-            <div class="web-mark-actions">
-              <button type="button" @click="markNoteEditingId = item.id; markNoteDraft = item.note || ''">编辑备注</button>
-              <button v-if="webMarkLostIds.has(item.id)" type="button" @click="relocatingMarkId = item.id; marksOpen = false">重新定位</button><button type="button" @click="removeWebMark(item)">删除</button>
-            </div>
-            <div v-if="markNoteEditingId === item.id" class="web-mark-note-edit">
-              <textarea v-model="markNoteDraft" rows="2" placeholder="写下备注…"></textarea>
-              <button type="button" @click="saveMarkNote(item)">保存备注</button>
-            </div>
-          </li>
-        </ul>
-      </aside>
+      <WebReadingMarksDrawer
+        v-if="marksOpen"
+        :marks="webSortedMarks"
+        :lost-ids="webMarkLostIds"
+        :note-editing-id="markNoteEditingId"
+        :note-draft="markNoteDraft"
+        @export-all="exportAllWebMarks"
+        @close="marksOpen = false"
+        @jump="jumpToWebMark"
+        @start-edit-note="(item) => { markNoteEditingId = item.id; markNoteDraft = item.note || '' }"
+        @relocate="(item) => { relocatingMarkId = item.id; marksOpen = false }"
+        @remove="removeWebMark"
+        @save-note="saveMarkNote"
+        @update:note-draft="markNoteDraft = $event"
+      />
 
       <footer
         v-show="readingToolsVisible || readingToolsLocked"
@@ -3065,7 +2808,7 @@ onUnmounted(() => {
 .web-reading-stage.tools-hidden .web-reading-chrome.bottom { transform: translate(-50%, 100%); }
 .web-reading-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .web-chrome-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; }
-.web-reading-chrome button, .web-reading-panel button, .catalog-head button {
+.web-reading-chrome button, .web-reading-panel button {
   border: 0; border-radius: 8px; background: transparent; color: inherit;
   padding: 6px 10px; font-size: 13px; line-height: 1.4; cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
@@ -3088,7 +2831,7 @@ onUnmounted(() => {
 .web-reading-chrome.top .web-chrome-actions button.secondary:hover { color: var(--web-ink); }
 /* 分组竖线：导航动作 | 朗读 / 自动 / AI | 书架 / 排版 */
 .web-chrome-sep { width: 1px; height: 16px; margin: 0 6px; background: color-mix(in srgb, var(--web-ink) 14%, transparent); }
-.web-reading-chrome button:hover:not(:disabled), .web-reading-panel button:hover, .catalog-head button:hover { background: color-mix(in srgb, var(--web-ink) 10%, transparent); }
+.web-reading-chrome button:hover:not(:disabled), .web-reading-panel button:hover { background: color-mix(in srgb, var(--web-ink) 10%, transparent); }
 .web-reading-chrome button.active, .web-reading-panel button.active { background: color-mix(in srgb, var(--web-ink) 18%, transparent); font-weight: 600; }
 .web-reading-chrome button:disabled { opacity: 0.4; cursor: default; }
 .web-reading-progress { font-variant-numeric: tabular-nums; }
@@ -3100,26 +2843,11 @@ onUnmounted(() => {
 .web-panel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .web-panel-row span { width: 36px; font-size: 12px; opacity: 0.7; }
 .web-panel-hint { margin: 0; font-size: 12px; opacity: 0.6; }
-.web-panel-note { flex-basis: 100%; font-size: 11px; font-style: normal; opacity: 0.55; }
+/* 排版面板已拆成 browse/WebReadingPanel.vue（自带同一份浮层样式与按钮规则）。
+   下面这些 .web-reading-panel 系样式现在只服务 AI 面板，M4.4 拆它时一并搬走。 */
 /* AI 面板：文字说明 + 一个主行动，排版沿用 .web-reading-panel 的浮层样式 */
-.web-ai-guide { width: min(460px, calc(100% - 28px)); }
-.web-guide-line { margin: 0; font-size: 13px; line-height: 1.7; opacity: 0.85; }
 .web-panel-row button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
 .web-panel-row button:disabled { opacity: 0.45; cursor: default; }
-
-/* 章节目录：从右侧滑出，当前章高亮并自动滚到可见处 */
-.web-reading-catalog {
-  position: absolute; z-index: 5; top: 0; bottom: 0; right: 0; width: min(360px, 86%);
-  display: flex; flex-direction: column; background: var(--web-paper); color: var(--web-ink);
-  box-shadow: -8px 0 24px rgb(0 0 0 / 14%);
-}
-.catalog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid color-mix(in srgb, var(--web-ink) 12%, transparent); }
-.catalog-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.catalog-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 6px 0; list-style: none; }
-.catalog-item { display: block; width: 100%; text-align: left; padding: 8px 14px; border: 0; background: transparent; color: inherit; font-size: 13px; cursor: pointer; }
-.catalog-item:hover { background: color-mix(in srgb, var(--web-ink) 8%, transparent); }
-.catalog-item.current { background: color-mix(in srgb, var(--web-ink) 15%, transparent); font-weight: 600; }
-.catalog-empty { padding: 16px 14px; font-size: 13px; opacity: 0.75; }
 
 .web-reading-article {
   box-sizing: border-box; width: min(100%, var(--web-width)); margin: 0 auto;
@@ -3149,18 +2877,6 @@ onUnmounted(() => {
   padding-top: 2.4em;
   border-top: 1px solid color-mix(in srgb, var(--web-ink) 12%, transparent);
 }
-/* 背景四个档位的类名（swatch-paper/sepia/gray/night）之前只有类名没有样式，
-   面板上只是四个一样的灰胶囊，点之前看不出纸色。补一枚圆点色卡。 */
-.web-reading-panel .swatch { display: inline-flex; align-items: center; gap: 6px; }
-.web-reading-panel .swatch::before {
-  content: ''; width: 12px; height: 12px; border-radius: 50%;
-  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
-  flex: 0 0 auto;
-}
-.web-reading-panel .swatch-paper::before { background: #fbf8f0; }
-.web-reading-panel .swatch-sepia::before { background: #f1e2c4; }
-.web-reading-panel .swatch-gray::before { background: #e6e7e3; }
-.web-reading-panel .swatch-night::before { background: #1a211d; }
 
 .web-reading-append-error { color: var(--negative, #d64545); }
 
@@ -3176,20 +2892,13 @@ onUnmounted(() => {
 .web-reading-article mark.web-hl { background: color-mix(in srgb, #ffd078 60%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
 /* 选区工具条：贴选区浮出，工具条本体在正文层之上 */
-.web-sel-popup {
-  position: fixed; z-index: 20; display: flex; flex-wrap: wrap; gap: 4px;
-  width: min(320px, calc(100vw - 16px)); padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--web-ink) 18%, transparent);
-  border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
-}
-.web-sel-popup button, .web-note-actions button, .web-ai-actions button, .web-mark-actions button, .web-mark-note-edit button, .web-find-bar button, .web-marks-head button, .web-ai-head button {
+.web-note-actions button, .web-ai-actions button, .web-ai-head button {
   border: 0; border-radius: 8px; padding: 5px 10px; background: color-mix(in srgb, var(--web-ink) 10%, transparent);
   color: inherit; font: inherit; font-size: 13px; cursor: pointer;
 }
-.web-sel-popup button:hover, .web-note-actions button:hover, .web-ai-actions button:hover, .web-mark-actions button:hover, .web-find-bar button:hover, .web-marks-head button:hover, .web-ai-head button:hover { background: color-mix(in srgb, var(--web-ink) 18%, transparent); }
+.web-note-actions button:hover, .web-ai-actions button:hover, .web-ai-head button:hover { background: color-mix(in srgb, var(--web-ink) 18%, transparent); }
 .web-note-actions button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
-.web-sel-popup button:disabled, .web-note-actions button:disabled, .web-find-bar button:disabled { opacity: 0.45; cursor: default; }
+.web-note-actions button:disabled { opacity: 0.45; cursor: default; }
 
 .web-first-chapter-offer {
   position: fixed; z-index: 24; left: 50%; top: 40%; transform: translate(-50%, -50%);
@@ -3215,7 +2924,7 @@ onUnmounted(() => {
   border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.22);
 }
-.web-note-editor textarea, .web-mark-note-edit textarea { width: 100%; resize: vertical; padding: 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--web-ink) 20%, transparent); background: color-mix(in srgb, var(--web-ink) 4%, transparent); color: inherit; font: inherit; font-size: 13px; }
+.web-note-editor textarea { width: 100%; resize: vertical; padding: 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--web-ink) 20%, transparent); background: color-mix(in srgb, var(--web-ink) 4%, transparent); color: inherit; font: inherit; font-size: 13px; }
 .web-note-excerpt { max-height: 72px; overflow: auto; padding: 8px; border-radius: 8px; background: color-mix(in srgb, var(--web-ink) 7%, transparent); font-size: 12px; line-height: 1.5; opacity: 0.85; }
 .web-note-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
@@ -3229,35 +2938,6 @@ onUnmounted(() => {
 .web-ai-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .web-ai-body { overflow: auto; white-space: pre-wrap; font-size: 14px; line-height: 1.7; }
 .web-ai-actions { display: flex; justify-content: flex-end; }
-
-.web-find-bar {
-  position: absolute; z-index: 22; top: 52px; right: 14px; display: flex; align-items: center; gap: 6px;
-  padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--web-ink) 18%, transparent);
-  border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
-}
-.web-find-input { width: 180px; padding: 6px 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--web-ink) 20%, transparent); background: color-mix(in srgb, var(--web-ink) 4%, transparent); color: inherit; font: inherit; font-size: 13px; }
-.web-find-count { font-size: 12px; opacity: 0.7; font-variant-numeric: tabular-nums; }
-
-.web-marks-drawer {
-  position: absolute; z-index: 22; top: 0; bottom: 0; right: 0; width: min(360px, 86%);
-  display: flex; flex-direction: column; gap: 10px; padding: 16px;
-  background: var(--web-paper); color: var(--web-ink);
-  border-left: 1px solid color-mix(in srgb, var(--web-ink) 14%, transparent);
-  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16); overflow-y: auto;
-}
-.web-marks-head { display: flex; align-items: center; justify-content: space-between; }
-.web-marks-head-actions { display: flex; align-items: center; gap: 6px; }
-.web-marks-empty { font-size: 13px; opacity: 0.7; line-height: 1.6; }
-.web-marks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.web-mark-row { border: 1px solid color-mix(in srgb, var(--web-ink) 14%, transparent); border-radius: 10px; padding: 8px 10px; }
-.web-mark-main { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.web-mark-icon { flex: 0 0 auto; font-size: 11px; opacity: 0.7; }
-.web-mark-excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.web-mark-note { margin: 6px 0 0; font-size: 12px; line-height: 1.6; opacity: 0.85; }
-.web-mark-source { display: inline-block; margin-right: 4px; padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; font-size: 10px; opacity: 0.7; }
-.web-mark-actions { display: flex; gap: 6px; margin-top: 6px; }
-.web-mark-note-edit { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 
 /* 两栏：左侧常驻上下文栏，右侧命令条 + 网页 / 起始页 */
 .browse-body {
