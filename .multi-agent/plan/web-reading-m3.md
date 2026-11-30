@@ -28,8 +28,9 @@
 - [x] 5. 全量验证：typecheck 0；npm test 全绿；build 通过
   - 验：命令输出
   - 证据：npm run typecheck 0；npm test 238 文件 2511 条全绿（含 a0b38505 补的能力清单契约）；npm run build 成功
-- [ ] 6. PR 并按仓库长期授权合并
+- [x] 6. PR 并按仓库长期授权合并
   - 验：PR 链接
+  - 证据：capy#26 squash 为 53ae5ee3 合上 master（必需检查全绿、Greptile 无未解决 finding 后自动合并）
 
 ## 不做（显式出范围）
 
@@ -43,6 +44,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：M3.1–M3.3 全部提交，全量验证通过，待开 PR
-- 下一步第一条命令：git push origin capy/m3
-- 未验证项：6（PR 与合并）
+- 状态：完成（capy#26 已合并 53ae5ee3）
+- 下一步第一条命令：无
+- 未验证项：真站点手测（末章提示 / 归位 / 导出 / 备份恢复后标注留存）
