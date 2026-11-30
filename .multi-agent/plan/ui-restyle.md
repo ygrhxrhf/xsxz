@@ -14,8 +14,8 @@
       - 验：`npx vitest run src/renderer/pages/Settings.ui.contract.test.ts src/renderer/pages/Browse.ui.contract.test.ts` → 8 全绿
 - [x] 4. 全量验证：`npm run typecheck` → 0 错；`npm run test` → 全绿；`npm run build` → 成功
       - 验：`npm run typecheck` → 0 错；`npm test` → 2495 全绿（backup.test.ts 为 electron 二进制未装，装后单独复跑 17 全绿）；`npm run build` → 成功
-- [ ] 5. 提交 + PR + 合并（必需检查全绿后 squash）
-      - 验：`git log --oneline -1` → PR 合并提交
+- [x] 5. 提交 + PR + 合并（必需检查全绿后 squash）
+      - 验：`git log --oneline -1` → PR 合并提交 f4fba27c（capy#31，Greptile 修复 a9fc9915 已并入）
 
 ## 不做（显式出范围）
 
@@ -25,5 +25,5 @@
 
 ## 断点记录
 
-- 状态：验证完毕，待提交合并
-- 下一步第一条命令：git add + commit
+- 状态：完成——PR #31 已 squash 合并（f4fba27c），工作区待切回 master 后清理
+- 下一步第一条命令：git checkout master && git pull
