@@ -14,7 +14,7 @@
 - 验证：`npm run typecheck` 0；`npm run build` 0；全量 vitest 全绿（新增 9 条：势力重放/扇区/筛选、最短路、链面板）；
   预览截图 `~/.capy/work/character-graph/graph-factions.png`（三条势力弧 + 关系链面板）。
 - 未验证：真机触屏；势力/关系链在 24 人上限边缘的表现（扇区可能被截断）。
-- 下一步第一条命令：`npx vitest run --maxWorkers=4`。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`npx vitest run --maxWorkers=4`。
 
 ## 关系按章重放 + 身份揭晓门（2026-11-29，本轮完成）
 
@@ -32,7 +32,7 @@
   预览截图 `~/.capy/work/character-graph/graph-replay.png`（第 34 章进度：两条 stage 落在 34 章的边变色，
   「紫衣男子」仍是代称）。
 - 未验证：真机 `prefers-reduced-motion`、触屏捏合；真实模型是否稳定产出 stages / reveal（需重跑一次记忆）。
-- 下一步第一条命令：`npx vitest run --maxWorkers=4`（复核），然后 `git log --oneline -4`。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`npx vitest run --maxWorkers=4`（复核），然后 `git log --oneline -4`。
 
 ## 人物关系图重做（2026-11-29，本轮完成）
 
@@ -55,7 +55,7 @@
   几何自检：节点全部在 padding 内、估计标签零重叠、中心在正中。
 - 未验证：真机全屏/缩放手感只走 jsdom 与几何自检；Electron 打包版未重装冒烟；抽取提示词的效果要真跑一次
   「更新记忆」才看得到（建议先对《仙逆》点一次，34 章约 7 次调用）。
-- 下一步第一条命令：`git log --oneline -3` 复核，然后在主检出 `git merge --ff-only feat/character-graph-r2`（需用户点头）。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`git log --oneline -3` 复核，然后在主检出 `git merge --ff-only feat/character-graph-r2`（需用户点头）。
 - 注意：`npm run plan:status` 仍会因 `.multi-agent/plan/startup-catalog-perf.md` 里 3 条前人留下的
   `[ ] 待办` 而失败，与本轮无关。
 
@@ -77,7 +77,7 @@
   单独跑 9.2s / 5.4s 通过，`--maxWorkers=4` 全绿；两个模块本轮没有逻辑改动。
 - 未验证/边界：没跑 e2e（本轮只动类型与导出可见性）；`atlas/hydrology.test.ts` 未声明的
   `@maplibre/maplibre-gl-style-spec` 仍在；knip 的 4 个入口文件与 3 条依赖误报没处理。
-- 下一步第一条命令：提交在分支 `slim/deadcode` 上（本 worktree 原来是 detached HEAD）。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。提交在分支 `slim/deadcode` 上（本 worktree 原来是 detached HEAD）。
   在主检出里 `git checkout master && git merge --ff-only slim/deadcode`，再 `git push origin master`（需用户点头）。
 
 ## AI 缺陷全修（2026-11-24，本轮完成）
@@ -93,7 +93,7 @@
   默认并行全量跑在本机曾出现 3 条 60s/20s 超时（布隆 800 章、追剧 5 章批次、概览批处理），单独重跑 40/40 全绿；与改动无关，是本机负载抖动。
 - 新增回归：问答历史裁剪与 system 保留、追剧部分批次不盖章、502/504 重试、地名预算、TierSense 消息保留、清正文批次进度、`aiFetch` 回退。
 - 未验证/边界：真实代理链路下 `net.fetch` 的 e2e 未跑（只到单测）；Electron 打包版未重装冒烟；「推荐同类书」仍明确出范围（与只答书内证据的隐私边界冲突）。
-- 下一步第一条命令：`git log --oneline -8` 复核提交；需要发布时再打 `npm run dist:local`。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`git log --oneline -8` 复核提交；需要发布时再打 `npm run dist:local`。
 
 
 ## 章节导图：整屏查看 + 可读缩放（2026-11-28，本轮完成）
@@ -116,7 +116,7 @@
   atlas 两条图幅定位、`aiEvidenceIndex` 预算用例超时，以及 `Reader.mindmap.ui.test`
   7 条因 master 的 Reader.vue 新增 `ai.onExternalSources` 而测试桩没跟上。
 - 未验证：超长章（2000 段）只走了 jsdom；触屏捏合未在真机试。
-- 下一步第一条命令：在主目录 `git merge --ff-only feat/mindmap-fullscreen`（需用户点头，之后再 `git push`）。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。在主目录 `git merge --ff-only feat/mindmap-fullscreen`（需用户点头，之后再 `git push`）。
 ## Crafty 联动：把读书笔记推成文档（2026-11-28，本轮完成）
 
 - 做到哪：新增 `craft.status` / `craft.configure` / `craft.push` 三频道。一本书的全书概览、人物与关系、
@@ -134,7 +134,7 @@
 - 验证：`npm run typecheck` 0；craft 相关单测 24 条全绿（craftMarkdown 7 / craftPush 12 / craftIpc 5）；
   契约测试 4 组全绿（agentCapabilities / ipcChannels / preload / libraryCard）；
   `npm test` 2384 passed / 4 failed，4 条红 `git stash` 后在 HEAD 上重现，与本轮无关。
-- 下一步第一条命令：`npx vitest run src/main/craftMarkdown.test.ts src/main/craftPush.test.ts src/main/craftIpc.test.ts`
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`npx vitest run src/main/craftMarkdown.test.ts src/main/craftPush.test.ts src/main/craftIpc.test.ts`
 - 未验证：真机对端联调（本机到 github/craft 的代理不通，没起 Crafty 实例）；`npm run build` 未跑。
 
 ## 工作区收口 + 启动自动追更（2026-11-21，本轮完成）
@@ -159,7 +159,7 @@
 - 未验证/边界：未在干净机器装过；未实际改到非默认安装目录再装一遍；自动检查只等启动后一次，错过就下次启动再试。
 - 权限备注：`spbf-run/` 与三个 `codesxsxz.multi-agenttmp*` Electron profile 目录因删除被权限分类器拦下，
   已加入 `.gitignore`，磁盘上仍保留（约 37MB）；要删需用户明确点名授权。
-- 下一步第一条命令：`git push origin master`（需用户点头）。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`git push origin master`（需用户点头）。
 
 ## Windows 安装包落地（2026-11-21，本轮完成）
 
@@ -183,7 +183,7 @@
   注意：Git Bash 会把 `/S` 改写成 `S:/`（MSYS 路径转换），静默安装要用
   `MSYS2_ARG_CONV_EXCL='*'` 或 PowerShell `Start-Process -ArgumentList '/S'`。
 - 未验证/边界：交互式向导（双击、自选目录）未点过；未在干净机器装过；未做签名与自动更新（明确出范围）。
-- 下一步第一条命令：`git push origin master`（需用户点头）。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`git push origin master`（需用户点头）。
 
 ## 拖页白纸结案：夹具假象 + 两道保险（2026-11-20 晚，本轮完成）
 
@@ -200,7 +200,7 @@
 - 文档：`docs/真实书籍-WebGL复刻.md` 的「未实现 / 已知限制」已把该条改成结案说明。
 - 未验证/边界：后台窗口里 DOM 飞页正文建好但 `display:none`（可见性由帧循环按纸面投影给），
   回前台第一帧才贴面；页快照冻结意味着翻页途中改划线/批注不会出现在空中那张纸上。
-- 下一步第一条命令：`git push origin master`（需用户点头）。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`git push origin master`（需用户点头）。
 
 ## 真实书籍 WebGL 分支收口：合并 + 固化 e2e + 修环境（2026-11-20，本轮完成）
 
@@ -234,7 +234,7 @@
   `.multi-agent/tmp/debug-drag.mjs`。`e2e:realbook-webgl` 因此没有把「拖页贴面」列为断言。
 - 未验证/边界：性能类 e2e 对机器负载敏感——后台 `rm -rf node_modules.low` 时
   flip 的「长帧 ≤10%」会超，空载重跑 7/7；未做多点触控/触控板；手机窄屏拖页同属上面的竞态。
-- 下一步第一条命令：`git push origin master`（需用户点头）。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`git push origin master`（需用户点头）。
   若继续产品方向，先查 `RealBookStage.webglFlips` → `texturePageOf` 在分页重排前后的返回值。
 - 未提交改动：无（本计划文件、HANDOFF、e2e 脚本、文档已提交）。
 
@@ -307,7 +307,7 @@
   - `node scripts/realbook-annotations-e2e.mjs` → 17/17 PASS：预置批注显示、就地编辑落盘、
     关闭后划线保留、设置写盘、重启后开关保持关闭；平放 / 20° / 35° 与四套主题截图产出到
     `%TEMP%\spbf-realbook-annotations-shots`。
-- 下一步第一条命令：无功能遗留。若要收工提交，先按用户要求只暂存本任务文件；当前按系统约束未 commit。
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。无功能遗留。若要收工提交，先按用户要求只暂存本任务文件；当前按系统约束未 commit。
 - 未验证/边界：`npm run plan:status` 仍因既有 `.multi-agent/plan/realbook-flip-tear-2.md` 未勾项与整个
   工作区未提交改动而失败，属既有基线；真实站点超长章下的批注分页未单独压测；经典/书页模式按设计
   不出现页内批注。
@@ -681,7 +681,7 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
   write 档令牌能读（该路由不校验档位）、坏令牌 401。
 - 未验证/边界：Electron 界面没有点开走一遍（面板沿用原结构，类型与构建通过）；外部引用暂不带可点击 URL
   （Crafty 文档页路由本轮没核实）。
-- 下一步第一条命令：`git log --oneline -3` 复核；分支 `feat/crafty-mcp-read` 已开 PR，
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`git log --oneline -3` 复核；分支 `feat/crafty-mcp-read` 已开 PR，
   等 CI 与评审后再合。建议二（Crafty 导出端点 → 阅读器）另开一轮。
 
 ## Crafty 稿子拉回书库（2026-11-29，本轮完成）
@@ -704,7 +704,7 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
   `eslint` 该目录仅 1 条测试 mock 的 `no-explicit-any` warning。
 - 未验证/边界：真实数据库的导出往返没跑（要造用户与文档）；Electron 界面没点开走查；
   拉取会覆盖本地改过的章节正文（按设计，回写不做）。
-- 下一步第一条命令：`git log --oneline -3` 复核；两个 PR —— craft#5（导出端点）与
+- 下一步第一条命令：M4.2 标注抽屉拆 browse/WebReadingMarksDrawer.vue，先 grep 抽屉模板边界。`git log --oneline -3` 复核；两个 PR —— craft#5（导出端点）与
   xsxz#12（拉取）。合并顺序无所谓，但 xsxz 的拉取要等 craft 的端点上线才真正可用。
 
 ### 事后评审的两处修复（2026-11-29）

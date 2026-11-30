@@ -11,10 +11,10 @@
 
 ## 步骤
 
-- [ ] 1. M4.1 排版面板独立成组件：`src/renderer/pages/browse/WebReadingPanel.vue`
+- [x] 1. M4.1 排版面板独立成组件：`src/renderer/pages/browse/WebReadingPanel.vue`
   （排版面板整块搬出，props: readerPrefs / webReading / readingPaged / readingColumns / ttsSleepMinutes；
   emits: setReaderPref / setPageLayout / setWebReading / setTtsSleepMinutes；CSS 一并搬）
-  - 验：typecheck 0；Browse.readingMode.ui.test 全绿（browseSource 扩为拼接 browse/ 下组件源码）
+  - 验：`npm run typecheck` 0；`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts` 21 passed（2026-12-01）
 - [ ] 2. M4.2 标注抽屉独立成组件：`browse/WebReadingMarksDrawer.vue`
   （抽屉模板 + 未定位徽标 / 重新定位 / 导出按钮，props + emits）
   - 验：typecheck 0；契约测试全绿
@@ -46,6 +46,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：刚立项
-- 下一步第一条命令：npm run typecheck
-- 未验证项：全部
+- 状态：M4.1 已完成（typecheck 0，契约测试 21/21 绿）
+- 下一步第一条命令：M4.2 标注抽屉拆出 browse/WebReadingMarksDrawer.vue
+- 未验证项：M4.2～M4.7、全量 npm test、build

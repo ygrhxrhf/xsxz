@@ -1,8 +1,14 @@
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 
 async function browseSource(): Promise<string> {
-  return await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')
+  // 阅读覆层拆成 browse/ 下的组件后，契约断言要同时看到 Browse.vue 与组件源码
+  const parts = [await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')]
+  const dir = new URL('./browse/', import.meta.url)
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith('.vue')).sort()) {
+    parts.push(await readFile(new URL(`./browse/${file}`, import.meta.url), 'utf-8'))
+  }
+  return parts.join('\n')
 }
 
 describe('Browse web reading mode contract', () => {
@@ -120,7 +126,11 @@ describe('Browse web reading mode contract', () => {
 
   it('exposes the full typographic set in the reading-mode panel', async () => {
     const source = await browseSource()
-    const panel = source.slice(source.indexOf('v-if="readingPanel"'), source.indexOf('v-if="webAiPanelOpen"'))
+    // 面板已拆成 browse/WebReadingPanel.vue：Browse.vue 只管挂载与回调接线
+    const panel = await readFile(new URL('./browse/WebReadingPanel.vue', import.meta.url), 'utf-8')
+    expect(source).toContain('<WebReadingPanel')
+    expect(source).toContain('v-if="readingPanel"')
+    expect(source).toContain('aria-label="阅读排版"')
     // 与书库阅读器同一份 ReaderPrefs：行距 / 段间距 / 首行缩进 / 行焦点都要能就地调
     expect(panel).toContain("setReaderPref('lineHeight'")
     expect(panel).toContain("setReaderPref('paragraphSpacing'")
