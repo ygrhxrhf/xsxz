@@ -48,6 +48,18 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
+/* 排版面板系列样式从 Browse.vue 拆出时一并搬（父组件 scoped 样式碰不到子组件内部） */
 .web-ai-guide { width: min(460px, calc(100% - 28px)); }
 .web-guide-line { margin: 0; font-size: 13px; line-height: 1.7; opacity: 0.85; }
+.web-panel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.web-panel-row span { width: 36px; font-size: 12px; opacity: 0.7; }
+.web-panel-hint { margin: 0; font-size: 12px; opacity: 0.6; }
+.web-panel-row button {
+  border: 0; border-radius: 8px; background: transparent; color: inherit;
+  padding: 6px 10px; font-size: 13px; line-height: 1.4; cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.web-panel-row button:hover { background: color-mix(in srgb, var(--web-ink) 10%, transparent); }
+.web-panel-row button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
+.web-panel-row button:disabled { opacity: 0.45; cursor: default; }
 </style>
