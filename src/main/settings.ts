@@ -28,6 +28,7 @@ import type {
   Skin,
   TierSensePrefs,
   TtsPrefs,
+  WebReadingPageMargin,
   WebReadingPrefs,
 } from '../shared/types'
 import {
@@ -55,6 +56,7 @@ const READER_CONTENT_WIDTHS: readonly ReaderContentWidth[] = ['narrow', 'medium'
 const READER_PARAGRAPH_SPACINGS: readonly ReaderParagraphSpacing[] = ['compact', 'normal', 'relaxed']
 const READER_FOCUS_MODES: readonly ReaderFocusMode[] = ['off', 'one', 'three', 'five']
 const READER_READING_MODES: readonly ReaderReadingMode[] = ['scroll', 'screen']
+const WEB_READING_PAGE_MARGINS: readonly WebReadingPageMargin[] = ['narrow', 'normal', 'wide']
 const READER_BOOK_VIEWS: readonly ReaderBookView[] = ['classic', 'sheet', 'realbook']
 const READER_SHEET_COLUMNS: readonly ReaderSheetColumns[] = ['single', 'double']
 const READER_HANDWRITING_FONTS: readonly ReaderHandwritingFont[] = ['none', 'kai', 'xingshu']
@@ -357,6 +359,7 @@ export function normalizeWebReadingPrefs(value: unknown): WebReadingPrefs {  con
     autoSpeed: Math.round(readFiniteClamped(prefs.autoSpeed, 1, 5, DEFAULT_WEB_READING_PREFS.autoSpeed)),
     // 只认 1 / 2：旧文件没有这个字段时按单栏，未知值也回单栏。
     columns: prefs.columns === 2 ? 2 : 1,
+    pageMargin: readEnum(prefs.pageMargin, WEB_READING_PAGE_MARGINS, DEFAULT_WEB_READING_PREFS.pageMargin),
   }
 }
 

@@ -247,7 +247,14 @@ describe('normalizeWebReadingPrefs', () => {
     expect(normalizeWebReadingPrefs({ columns: 3 }).columns).toBe(1)
     expect(normalizeWebReadingPrefs({ columns: '2' }).columns).toBe(1)
     // 旧文件只有自动滚动偏好：补默认而不丢已有值
-    expect(normalizeWebReadingPrefs({ autoPage: false, autoSpeed: 5 })).toEqual({ autoPage: false, autoSpeed: 5, columns: 1 })
+    expect(normalizeWebReadingPrefs({ autoPage: false, autoSpeed: 5 })).toEqual({ autoPage: false, autoSpeed: 5, columns: 1, pageMargin: 'normal' })
+  })
+
+  it('keeps narrow, normal and wide page margins and falls back for anything else', () => {
+    expect(normalizeWebReadingPrefs({}).pageMargin).toBe('normal')
+    expect(normalizeWebReadingPrefs({ pageMargin: 'narrow' }).pageMargin).toBe('narrow')
+    expect(normalizeWebReadingPrefs({ pageMargin: 'wide' }).pageMargin).toBe('wide')
+    expect(normalizeWebReadingPrefs({ pageMargin: 'huge' }).pageMargin).toBe('normal')
   })
 })
 

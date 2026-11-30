@@ -614,6 +614,8 @@ export interface ReaderPrefs {
   highlightOpacity?: number
 }
 
+/** 网页阅读模式的页边距档位。 */
+export type WebReadingPageMargin = 'narrow' | 'normal' | 'wide'
 /** 网页阅读模式（内置浏览器的阅读模式）偏好；与本地阅读器 ReaderPrefs 分开。 */
 export interface WebReadingPrefs {
   /** 自动模式用翻页（true，一屏一页）还是连续滚动（false）。 */
@@ -622,6 +624,8 @@ export interface WebReadingPrefs {
   autoSpeed: number
   /** 翻页模式下的版面：1 单栏、2 双栏（左右两页，像翻开的书）。滚动模式下忽略。 */
   columns: 1 | 2
+  /** 排版页边距档位：窄 / 标准 / 宽。只改阅读覆层非分栏排版的留白；分栏版心仍随 contentWidth。 */
+  pageMargin: WebReadingPageMargin
 }
 
 /**
@@ -1768,6 +1772,7 @@ export const DEFAULT_WEB_READING_PREFS: WebReadingPrefs = {
   autoPage: true,
   autoSpeed: 3,
   columns: 1,
+  pageMargin: 'normal',
 }
 
 /** 缺省直连：不改变任何现存用户的网络行为。 */

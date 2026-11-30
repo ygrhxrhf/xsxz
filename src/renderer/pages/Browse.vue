@@ -125,6 +125,10 @@ const readingStyle = computed(() => {
       : p.fontFamily === 'wenkai' ? '"LXGW WenKai Screen", "LXGW WenKai", "STSong", "Songti SC", "SimSun", serif'
       : p.fontFamily === 'mono' ? '"Cascadia Mono", "Consolas", monospace'
       : '"Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
+    // 页边距只作用非分栏排版；分栏的版心留白仍随 contentWidth（--web-col-pad），页对齐不受影响。
+    '--web-pad': webReading.value.pageMargin === 'narrow' ? 'clamp(12px, 2vw, 28px)'
+      : webReading.value.pageMargin === 'wide' ? 'clamp(40px, 10vw, 120px)'
+      : 'clamp(28px, 6vw, 72px)',
     '--web-width': p.contentWidth === 'narrow' ? '32em' : p.contentWidth === 'wide' ? '46em' : '38em',
     // 分栏时版心改由左右留白控制：栏距取两倍留白，翻页步长才恰好等于一屏宽。
     '--web-col-pad': p.contentWidth === 'narrow' ? 'clamp(40px, 9vw, 120px)' : p.contentWidth === 'wide' ? 'clamp(18px, 3vw, 36px)' : 'clamp(28px, 6vw, 72px)',
@@ -2546,6 +2550,13 @@ onUnmounted(() => {
           <button type="button" :class="{ active: readerPrefs.fontFamily === 'system' }" @click="setReaderPref('fontFamily', 'system')">黑体</button>
         </div>
         <div class="web-panel-row">
+          <span>页边距</span>
+          <button type="button" :class="{ active: webReading.pageMargin === 'narrow' }" @click="setWebReading('pageMargin', 'narrow')">窄</button>
+          <button type="button" :class="{ active: webReading.pageMargin === 'normal' }" @click="setWebReading('pageMargin', 'normal')">标准</button>
+          <button type="button" :class="{ active: webReading.pageMargin === 'wide' }" @click="setWebReading('pageMargin', 'wide')">宽</button>
+          <em class="web-panel-note">只作用阅读覆层，分栏版心仍随「版心」</em>
+        </div>
+        <div class="web-panel-row">
           <span>行距</span>
           <button type="button" @click="setReaderPref('lineHeight', Math.max(1.2, Math.round((readerPrefs.lineHeight - 0.1) * 10) / 10))">－</button>
           <strong>{{ readerPrefs.lineHeight.toFixed(1) }}</strong>
@@ -3037,7 +3048,7 @@ onUnmounted(() => {
 
 .web-reading-article {
   box-sizing: border-box; width: min(100%, var(--web-width)); margin: 0 auto;
-  min-height: 100%; padding: 56px clamp(28px, 6vw, 72px) 96px;
+  min-height: 100%; padding: 56px var(--web-pad) 96px;
   background: var(--web-paper); color: var(--web-ink);
   font: var(--web-size)/var(--web-line) var(--web-font); white-space: pre-wrap; overflow-wrap: anywhere;
 }

@@ -232,4 +232,15 @@ describe('Browse web reading mode contract', () => {
     // 霞鹜文楷的字体栈与 Reader.vue 同一份
     expect(source).toContain('"LXGW WenKai Screen", "LXGW WenKai", "STSong", "Songti SC", "SimSun", serif')
   })
+
+  it('exposes an independent page margin tier scoped to the overlay', async () => {
+    const source = await browseSource()
+    // 页边距三档走 WebReadingPrefs，分栏版心仍随 contentWidth（--web-col-pad），页对齐不变
+    expect(source).toContain("webReading.value.pageMargin === 'narrow' ? 'clamp(12px, 2vw, 28px)'")
+    expect(source).toContain("webReading.value.pageMargin === 'wide' ? 'clamp(40px, 10vw, 120px)'")
+    expect(source).toContain('padding: 56px var(--web-pad) 96px;')
+    expect(source).toContain("<span>页边距</span>")
+    expect(source).toContain("setWebReading('pageMargin', 'normal')")
+    expect(source).toContain('分栏版心仍随「版心」')
+  })
 })
