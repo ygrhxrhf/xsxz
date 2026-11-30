@@ -13,12 +13,14 @@
   读完最后一章（翻章到头 / 连读激活末章且无下一章）时查书架目录，
   当前章之后还有章就提示「还有 N 章没读」，每次阅读会话只提示一次；不在书架的书保持安静
   - 验：Browse.readingMode.ui.test 新增契约（提示函数 + 两个触发点 + 单次守卫）
-- [ ] 2. M3.2a 丢失划线处置：标记抽屉给丢失划线「未定位」徽标与摘录展示，
+- [x] 2. M3.2a 丢失划线处置：标记抽屉给丢失划线「未定位」徽标与摘录展示，
   提供「重新定位」入口——进入归位模式后下一次正文选区即可把旧标注归到新位置（updateWebAnnotation 的 start/end patch 已支持）
   - 验：Browse.readingMode.ui.test 新增契约（徽标 / 归位模式 / 选区归位）
-- [ ] 3. M3.2b 导出全部网页标注：主进程 webAnnotations.exportAll 落 Markdown 到所选目录
+  - 证据：bcbbcfaa；npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts → 21 passed（含 relocate lost highlight 用例）
+- [x] 3. M3.2b 导出全部网页标注：主进程 webAnnotations.exportAll 落 Markdown 到所选目录
   （复用 dialog.openDirectory + library.export 的既有模式），标记抽屉加入口
   - 验：webAnnotations.test 新增导出断言；契约测试覆盖抽屉入口
+  - 证据：5e2c6b10；npm run typecheck 0；npx vitest run src/main/webAnnotations.test.ts src/renderer/pages/Browse.readingMode.ui.test.ts → 29 passed
 - [ ] 4. M3.3 网页标注进书库备份：web-annotations.json 迁到书库根目录（旧 userData 文件一次性迁移），
   备份/恢复零改动即覆盖；disk-schema 补路径、迁移与恢复语义
   - 验：webAnnotations.test 迁移断言；disk-schema 更新
@@ -39,6 +41,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：进行中
+- 状态：M3.2b 已提交，接下来 M3.3
 - 下一步第一条命令：npm run typecheck
-- 未验证项：全部
+- 未验证项：4（M3.3 迁移与备份）、5、6
