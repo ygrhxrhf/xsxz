@@ -1489,7 +1489,7 @@ onUnmounted(() => {
     </div>
 
     <div v-if="initialLoading" class="book-grid library-skeletons" role="status" aria-label="正在加载书库">
-      <div v-for="index in 10" :key="index" class="book-card skeleton-card" aria-hidden="true">
+      <div v-for="index in 6" :key="index" class="book-card skeleton-card" aria-hidden="true">
         <div class="skeleton-block skeleton-cover" />
         <div class="skeleton-copy">
           <div class="skeleton-block skeleton-title" />
@@ -2018,8 +2018,8 @@ onUnmounted(() => {
     var(--app-bg);
 }
 
-/* 水印垫在最底，其余内容整体抬到它上面 */
-.library-page > :not(.library-watermark) {
+/* 水印垫在最底，其余内容整体抬到它上面；悬浮概览是 fixed 弹层，不参与 */
+.library-page > :not(.library-watermark):not(.book-hover-overview) {
   position: relative;
   z-index: 1;
 }
@@ -2751,7 +2751,6 @@ onUnmounted(() => {
 .book-author,
 .book-progress,
 .book-progress-time,
-.book-intro,
 .check-msg {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3173,7 +3172,7 @@ onUnmounted(() => {
 .web-update-badge {
   position: absolute;
   right: 8px;
-  bottom: 8px;
+  top: 8px;
   z-index: 3;
   padding: 1px 7px;
   border-radius: 999px;
