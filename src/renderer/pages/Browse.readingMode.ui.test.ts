@@ -247,6 +247,15 @@ describe('Browse web reading mode contract', () => {
     expect(source).not.toContain('readerPrefs.fontFamily === \'serif\' }" @click="setReaderPref(\'fontFamily\', \'serif\')"')
   })
 
+  it('notifies about unread shelf chapters when the book ends', async () => {
+    const source = await browseSource()
+    expect(source).toContain('const shelfAheadNotified = ref(\'\')')
+    expect(source).toContain('async function notifyShelfChaptersAhead(chapterUrl: string): Promise<void> {')
+    expect(source).toContain('if (!section.chapter?.next) void notifyShelfChaptersAhead(section.url)')
+    expect(source).toContain("if (direction === 'next') void notifyShelfChaptersAhead(readingPage.value?.url ?? '')")
+    expect(source).toContain('书架目录里还有')
+  })
+
   it('exposes an independent page margin tier scoped to the overlay', async () => {
     const source = await browseSource()
     // 页边距三档走 WebReadingPrefs，分栏版心仍随 contentWidth（--web-col-pad），页对齐不变
