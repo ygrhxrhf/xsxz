@@ -34,9 +34,10 @@ describe('Browse toolbar and drawer contract', () => {
     expect(source).toContain('window.api.settings.set({ browseFavorites: next })')
     expect(source).toContain('settings.browseFavorites ?? []')
     expect(source).not.toContain('window.api.browseFavorites')
-    // 起始页与原生网页视图互斥：起始页在场时藏视图，打开新地址时让出视图
-    expect(source).toContain('props.active && browsing.value && !readingPage.value && !startPageVisible.value')
-    expect(source).toContain('watch([browsing, () => props.active, readingPage, startPageVisible], syncNativeVisibility)')
+    // 起始页与原生网页视图互斥：起始页在场时藏视图，打开新地址时让出视图；
+    // 目录页弹层（firstChapterOffer）在场时同样让出，弹层才看得见
+    expect(source).toContain('props.active && browsing.value && !readingPage.value && !startPageVisible.value && !firstChapterOffer.value')
+    expect(source).toContain('watch([browsing, () => props.active, readingPage, startPageVisible, firstChapterOffer], syncNativeVisibility)')
     expect(source).toContain('showStartPage.value = false')
   })
 

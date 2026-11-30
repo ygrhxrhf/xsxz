@@ -743,3 +743,11 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：typecheck 0；全量 238 文件 2494 用例全绿；`npm run build` 0；更新 5 个测试文件的入口引用（accessibility/bookView/mapEntry/realBook/marks）。
 - 计划：`.multi-agent/plan/reader-toolbar-ia.md`。
 - 未验证：Electron 界面未点开走查。
+
+## 网页阅读模式 M1（2026-11-30，待合并）
+
+- 做到哪：M1 三项全部落地，4 个提交（ec937343 计划 / efe914be M1.1 目录直达第一章 / b2dee0a5 M1.2 连读向前续排 / 49d01a3c M1.3 窄窗双栏回退）。
+- 验证：readingMode 契约 15 条通过；全量 vitest 238 文件 2497 条全绿；typecheck 0；build 通过。
+- 未验证：真站点手测（目录页入口 / 连读回翻 / 窄窗回退），留合并后走查。
+- 下一步第一条命令：git pull 后看 PR 状态；合并后做 M2（排版升级）。
+- 方案：docs/网页阅读模式设计方案.md。

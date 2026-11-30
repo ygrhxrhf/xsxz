@@ -172,4 +172,50 @@ describe('Browse web reading mode contract', () => {
     expect(source).not.toContain('window.api.ai.storySoFar(')
     expect(source).not.toContain('window.api.ai.updateMemory(')
   })
+
+  it('offers to start a catalog page from its first chapter', async () => {
+    const source = await browseSource()
+    // 目录页硬拒改为「从第一章开始读」：渲染层接住 isCatalog，章节表走既有 chapterCatalog
+    expect(source).toContain('if (res.isCatalog) void offerFirstChapter()')
+    expect(source).toContain('async function offerFirstChapter()')
+    expect(source).toContain('window.api.browse.chapterCatalog({ url })')
+    expect(source).toContain('async function startFromFirstChapter()')
+    expect(source).toContain('v-if="firstChapterOffer"')
+    expect(source).toContain('@click="startFromFirstChapter"')
+    expect(source).toContain('从第一章开始读')
+  })
+
+  it('prepends the previous chapter when continuous reading scrolls to the top', async () => {
+    const source = await browseSource()
+    // 连读不再「向上就到顶」：探到顶部把上一章接上，锚定当前章补回滚动位置
+    expect(source).toContain('const readingHeadPrevious = computed(')
+    expect(source).toContain('async function prependPreviousSection(): Promise<void>')
+    expect(source).toContain('maybePrependPreviousSection()')
+    expect(source).toContain('el.scrollTop += delta')
+    expect(source).toContain('[res.page, ...readingSections.value].slice(0, READING_SECTION_LIMIT)')
+    // 章数窗口与向后一致：向前也只留最近 4 章
+    expect(source).toContain('.slice(0, READING_SECTION_LIMIT)')
+    // 与向后 append 互斥，不并发抢滚动位置（两个方向互相认对方的在途标记）
+    expect(source).toContain('if (prependingSection.value || appendingSection.value || !prev?.url || !article) return')
+    expect(source).toContain('if (appendingSection.value || prependingSection.value || !next?.url) return')
+    // 分栏连读是横向的：触发与补位都认横向位置
+    expect(source).toContain('readingColumns.value > 0 ? el.scrollLeft <= 260 : el.scrollTop <= 260')
+    expect(source).toContain('if (columns) el.scrollLeft += delta')
+    // 锚定用排版坐标（offsetTop/offsetLeft 不随滚动变），加载期间读者的滚动不被吃掉
+    expect(source).toContain('const anchorBefore = anchor ? (columns ? anchor.offsetLeft : anchor.offsetTop) : null')
+  })
+
+  it('falls back to single column when the window is too narrow for two', async () => {
+    const source = await browseSource()
+    // 窄窗双栏自动回退（已拍板）：测量每栏可读宽度，低于 300px 临时回单栏并提示，偏好不落盘改动
+    expect(source).toContain('const MIN_COLUMN_WIDTH = 300')
+    expect(source).toContain('function measureColumnsFit(): void')
+    expect(source).toContain('webReading.value.columns === 2 && columnsFallback.value ? 1 : webReading.value.columns')
+    expect(source).toContain('窗口太窄，双栏已临时改为单栏')
+    expect(source).toContain('measureColumnsFit()')
+    // 翻页判定翻转、DOM 落地后再量：从滚动切双栏也能触发窄窗回退；回退布局落地后再还原锚点
+    expect(source).toContain('void nextTick(() => {\n    measureColumnsFit()')
+    // 版心 / 字号变化会改双栏几何，变了就重测
+    expect(source).toContain('watch([() => readerPrefs.value.contentWidth, () => readerPrefs.value.fontSize]')
+  })
 })

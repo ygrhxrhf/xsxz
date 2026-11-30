@@ -141,6 +141,7 @@ const readingNormalizedBody = computed(() => readingParagraphs.value.join('\n\n'
 const READING_SECTION_LIMIT = 4
 const readingSections = ref<BrowseReadingPage[]>([])
 const appendingSection = ref(false)
+const prependingSection = ref(false)
 const readingAppendError = ref('')
 
 /** 某章的段落表：与 readingParagraphs 同一套切法，激活前后段落数量一致，切章不跳行。 */
@@ -152,6 +153,9 @@ const readingTailNext = computed(() => {
   const tail = readingSections.value[readingSections.value.length - 1]
   return tail?.chapter?.next ?? null
 })
+
+/** 屏内第一章的上一章：向上连读的接续点，没有就到顶。 */
+const readingHeadPrevious = computed(() => readingSections.value[0]?.chapter?.previous ?? null)
 
 /** 每段在规范化正文里的起始下标。 */
 const readingParagraphStarts = computed(() => {
@@ -199,8 +203,36 @@ const inBookFindHits = computed(() => {
     .filter((index) => index >= 0)
 })
 const readingPaged = computed(() => readerPrefs.value.readingMode === 'screen')
-/** 翻页模式下的栏数：1 单栏、2 双栏；滚动模式不分栏。 */
-const readingColumns = computed(() => (readingPaged.value ? webReading.value.columns : 0))
+/**
+ * 翻页模式下的栏数：1 单栏、2 双栏；滚动模式不分栏。
+ * 窗口窄到每栏可读宽度低于下限时双栏临时回单栏（不改偏好），恢复宽了自动回双栏。
+ */
+const MIN_COLUMN_WIDTH = 300
+const columnsFallback = ref(false)
+function measureColumnsFit(): void {
+  if (!readingPaged.value || webReading.value.columns !== 2) {
+    columnsFallback.value = false
+    return
+  }
+  const article = readingArticleEl()
+  if (!article) return
+  const cs = getComputedStyle(article)
+  const pad = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0)
+  const gap = Number.parseFloat(cs.columnGap) || 0
+  const width = (article.clientWidth - pad - gap) / 2
+  const next = width < MIN_COLUMN_WIDTH
+  if (next && !columnsFallback.value) message.info('窗口太窄，双栏已临时改为单栏')
+  columnsFallback.value = next
+  if (next) {
+    // 栏数变了，同一 scrollLeft 落到不同段落：翻回布局落地后按段落锚点还原，
+    // 不然 resize 跨阈值会把读者弹到别的段落。
+    const anchorIndex = resolveParagraphAnchor()
+    void nextTick(() => { syncReadingPage(); snapColumnPage(); if (anchorIndex >= 0) scrollToColumnParagraph(anchorIndex) })
+  }
+}
+const readingColumns = computed(() =>
+  (readingPaged.value ? (webReading.value.columns === 2 && columnsFallback.value ? 1 : webReading.value.columns) : 0),
+)
 const readingChapter = computed(() => readingPage.value?.chapter ?? null)
 /** 上一章 / 下一章：阅读页上下文优先，找不到时退回可见网页识别到的链接。 */
 const canPrevChapter = computed(() => Boolean(readingChapter.value?.previous || state.value.previousChapter))
@@ -569,13 +601,17 @@ async function removeFavorite(item: BrowseFavorite): Promise<void> {
   message.success(`已移除「${item.title}」`)
 }
 
+// 目录页弹层状态声明要在 syncNativeVisibility 的 watch 之前：
+// watch 的源数组在 setup 时立即求值，读到未声明的 ref 会 ReferenceError。
+const firstChapterOffer = ref<{ first: string } | null>(null)
+
 /** 原生网页视图盖在 Vue 之上：没有网页、或不在浏览页时收起来，起始页和重绘后的外壳才看得见。 */
 function syncNativeVisibility() {
-  const visible = Boolean(props.active && browsing.value && !readingPage.value && !startPageVisible.value)
+  const visible = Boolean(props.active && browsing.value && !readingPage.value && !startPageVisible.value && !firstChapterOffer.value)
   void window.api.browse.setVisible(visible).catch(() => {})
 }
 
-watch([browsing, () => props.active, readingPage, startPageVisible], syncNativeVisibility)
+watch([browsing, () => props.active, readingPage, startPageVisible, firstChapterOffer], syncNativeVisibility)
 
 function editCurrentSiteRule() {
   const host = currentHost()
@@ -601,9 +637,17 @@ function restoreProgressDrawer() {
 function onWindowResize() {
   reportBounds()
   if (!readingPage.value) return
+  measureColumnsFit()
   syncReadingPage()
   snapColumnPage()
 }
+
+// 排版偏好里能改双栏几何的只有版心（--web-col-pad 随它变）与字号（em 版心随它变）：
+// 变了就重测，窄窗该回退才回退。
+watch([() => readerPrefs.value.contentWidth, () => readerPrefs.value.fontSize], () => {
+  if (!readingPage.value) return
+  void nextTick(measureColumnsFit)
+})
 
 function reportBounds() {
   const el = slot.value
@@ -839,7 +883,7 @@ function activateSection(section: BrowseReadingPage | null): void {
 
 async function appendNextSection(): Promise<void> {
   const next = readingTailNext.value
-  if (appendingSection.value || !next?.url) return
+  if (appendingSection.value || prependingSection.value || !next?.url) return
   if (readingSections.value.some((section) => section.url === next.url)) return
   appendingSection.value = true
   readingAppendError.value = ''
@@ -853,6 +897,58 @@ async function appendNextSection(): Promise<void> {
   } finally {
     appendingSection.value = false
   }
+}
+
+/**
+ * 连读向前续排：视口探到顶部就把上一章接上，不再「向上就到顶」。
+ * 插进前面的章会把屏内所有内容推走，按当前章锚点把滚动位置原样补回来；
+ * 章数窗口与向后一致（保留靠阅读方向那一头），锚点丢不到——接近顶部时当前章必是第一章。
+ */
+async function prependPreviousSection(): Promise<void> {
+  const prev = readingHeadPrevious.value
+  const article = readingArticleEl()
+  if (prependingSection.value || appendingSection.value || !prev?.url || !article) return
+  if (readingSections.value.some((section) => section.url === prev.url)) return
+  prependingSection.value = true
+  try {
+    const headBefore = readingSections.value[0]?.url
+    const anchorUrl = readingPage.value?.url
+    const anchor = anchorUrl ? article.querySelector<HTMLElement>(`.web-reading-section[data-section="${CSS.escape(anchorUrl)}"]`) : null
+    const columns = readingColumns.value > 0
+    // 锚点的排版坐标（offsetTop/offsetLeft 不随滚动变）：插入新章把它往后推了多少，
+    // 就把滚动位置补回多少。读者在加载期间自己滚动的部分不受影响。
+    const anchorBefore = anchor ? (columns ? anchor.offsetLeft : anchor.offsetTop) : null
+    const res = await window.api.browse.readingPage(prev.url)
+    if (!res.ok) return
+    // 等待期间读者换了章或重开阅读页：屏内列表已被重置，这份响应接不上，直接丢弃
+    if (readingSections.value[0]?.url !== headBefore) return
+    readingSections.value = [res.page, ...readingSections.value].slice(0, READING_SECTION_LIMIT)
+    await nextTick()
+    const el = readingViewportEl()
+    if (!el) return
+    if (anchor && anchorBefore !== null) {
+      const delta = (columns ? anchor.offsetLeft : anchor.offsetTop) - anchorBefore
+      if (columns) el.scrollLeft += delta
+      else el.scrollTop += delta
+    } else if (columns) {
+      el.scrollTo({ left: 0 })
+    } else {
+      el.scrollTo({ top: 0 })
+    }
+    syncReadingPage()
+  } finally {
+    prependingSection.value = false
+  }
+}
+
+/** 滚到章首附近就把上一章接上来，让连读可以往回翻；分栏连读是横向的，认横向位置。 */
+function maybePrependPreviousSection(): void {
+  const el = readingViewportEl()
+  if (!el || prependingSection.value || appendingSection.value) return
+  const atStart = readingColumns.value > 0 ? el.scrollLeft <= 260 : el.scrollTop <= 260
+  if (!atStart) return
+  if (!readingHeadPrevious.value) return
+  void prependPreviousSection()
 }
 
 function syncReadingPage() {
@@ -1024,6 +1120,7 @@ function onReadingScroll() {
   saveReadingPosition()
   if (selPopup.value) closeSelectionTools()
   maybeAppendNextSection()
+  maybePrependPreviousSection()
   // 手势/触控板把分栏滚到两栏之间时，停下来后吸回整页。
   if (readingColumns.value) {
     if (columnSnapTimer) clearTimeout(columnSnapTimer)
@@ -1034,7 +1131,7 @@ function onReadingScroll() {
 /** 滚到章末附近就把下一章接上来；超过窗口上限时 appendNextSection 自己丢最旧的一章。 */
 function maybeAppendNextSection(): void {
   const el = readingViewportEl()
-  if (!el || appendingSection.value) return
+  if (!el || appendingSection.value || prependingSection.value) return
   if (readingColumns.value) {
     if (el.scrollWidth - el.scrollLeft - el.clientWidth > 260) return
   } else if (el.scrollHeight - el.scrollTop - el.clientHeight > 260) return
@@ -1467,13 +1564,33 @@ function prefetchNeighborChapter() {
   if (next?.url) void window.api.browse.prefetchChapter(next.url)
 }
 
+/** 目录页进不了阅读模式：取目录快照，弹「从第一章开始读」，不把读者丢回网页找第一章。 */
+async function offerFirstChapter() {
+  const url = state.value.url
+  if (!/^https?:/i.test(url)) return
+  const res = await window.api.browse.chapterCatalog({ url })
+  if (!res.ok || !res.chapters.length) { message.warning(res.ok ? '没有找到这本书的章节目录' : res.message); return }
+  firstChapterOffer.value = { first: res.chapters[0].url }
+}
+
+async function startFromFirstChapter() {
+  const target = firstChapterOffer.value?.first
+  firstChapterOffer.value = null
+  if (target) await enterReadingMode(target)
+}
+
 /** 进阅读模式；带 url 时直接取该章（续读 / 目录跳章），不带时取当前可见网页。 */
 async function enterReadingMode(url?: string) {
   if (readingBusy.value || readingPage.value) return
   readingBusy.value = true
   try {
     const res = url ? await window.api.browse.readingPage(url) : await window.api.browse.readingPage()
-    if (!res.ok) { message.warning(res.message); return }
+    if (!res.ok) {
+      // 目录页（书页）：给「从第一章开始读」，不把读者丢回网页自己找第一章。
+      if (res.isCatalog) void offerFirstChapter()
+      else message.warning(res.message)
+      return
+    }
     const settings = await window.api.settings.get()
     readerPrefs.value = settings.reader
     webReading.value = settings.webReading ?? DEFAULT_WEB_READING_PREFS
@@ -1491,6 +1608,7 @@ async function enterReadingMode(url?: string) {
     await window.api.browse.setReadingMode(true)
     await nextTick()
     syncReadingPage()
+    measureColumnsFit()
     const saved = await window.api.browse.getReadingPos(res.page.url)
     if (saved.ok && saved.position && (saved.position.paragraphIndex > 0 || saved.position.scrollRatio > 0)) {
       restoreReadingPosition(saved.position)
@@ -1686,7 +1804,13 @@ function setPageLayout(mode: 'scroll' | 'single' | 'double') {
   const anchor = currentReadingAnchor()
   if (webReading.value.columns !== columns) setWebReading('columns', columns)
   if (!readingPaged.value) setReaderPref('readingMode', 'screen')
-  else void nextTick(() => { scrollToColumnParagraph(anchor); syncReadingPage() })
+  // 翻页判定翻转、DOM 落地之后再量：readingPaged 还是 false 时测量直接短路，
+  // 从滚动切双栏就会漏掉窄窗回退；切栏前后 padding 也可能变，量新布局。
+  void nextTick(() => {
+    measureColumnsFit()
+    // 回退（双栏→单栏）会再渲染一帧，锚点还原等它落地后再做，不然按双栏几何还原又挪一次
+    void nextTick(() => { if (readingPaged.value) scrollToColumnParagraph(anchor) })
+  })
 }
 
 /** 聚焦模式：朗读中跟朗读段，否则跟视口中心段。 */
@@ -2314,6 +2438,17 @@ onUnmounted(() => {
 
           <div ref="slot" v-show="!readingPage" class="browse-slot" />
         </div>
+      </div>
+    </div>
+
+    <!-- 目录页直达第一章：目录页上进不了阅读模式，给一条正路。
+         必须在阅读覆层之外——目录页时 readingPage 还是 null，弹层独立于它渲染。 -->
+    <div v-if="firstChapterOffer" class="web-first-chapter-offer" :style="readingStyle" role="dialog" aria-label="从第一章开始读">
+      <strong>这是书页（目录），不是章节</strong>
+      <p>要从这本书的第一章开始读吗？</p>
+      <div class="web-first-chapter-actions">
+        <button type="button" @click="firstChapterOffer = null">取消</button>
+        <button type="button" class="primary" @click="startFromFirstChapter">从第一章开始读</button>
       </div>
     </div>
 
@@ -2963,6 +3098,23 @@ onUnmounted(() => {
 .web-note-actions button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
 .web-sel-popup button:disabled, .web-note-actions button:disabled, .web-find-bar button:disabled { opacity: 0.45; cursor: default; }
 
+.web-first-chapter-offer {
+  position: fixed; z-index: 24; left: 50%; top: 40%; transform: translate(-50%, -50%);
+  width: min(340px, calc(100vw - 16px));
+  display: flex; flex-direction: column; gap: 8px; padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--web-ink) 18%, transparent);
+  border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.22);
+}
+.web-first-chapter-offer p { margin: 0; font-size: 13px; color: color-mix(in srgb, var(--web-ink) 78%, transparent); }
+.web-first-chapter-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.web-first-chapter-actions button {
+  padding: 6px 14px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--web-ink) 20%, transparent);
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.web-first-chapter-actions button.primary {
+  background: color-mix(in srgb, var(--web-ink) 88%, transparent); color: var(--web-paper); border-color: transparent;
+}
 .web-note-editor {
   position: fixed; z-index: 21; width: min(340px, calc(100vw - 16px));
   display: flex; flex-direction: column; gap: 8px; padding: 14px;
