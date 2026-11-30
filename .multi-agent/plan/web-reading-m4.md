@@ -28,8 +28,8 @@
   - 验：`npm run typecheck` 0；`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts` 21 passed；全量 2512 passed；build 通过（2026-12-01）
 - [x] 6. 全量验证：typecheck 0；npm test 全绿；build 通过
   - 验：命令输出
-- [ ] 7. PR 并按仓库长期授权合并
-  - 验：PR 链接
+- [x] 7. PR 并按仓库长期授权合并
+  - 验：capy#28 已合并（2026-12-01，评审修复 f7669261）
 
 ## 不做（显式出范围）
 
@@ -46,6 +46,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：M4.1～M4.4 已完成（typecheck 0，契约测试 21/21 绿，各一提交）
-- 下一步第一条命令：M4.5 useWebReading 组合式
-- 未验证项：M4.5～M4.7、全量 npm test、build
+- 状态：M4 全部完成——capy#28 已合并（含评审修复：搜索条输入法组合期、AI 指南按钮样式）
+- 下一步第一条命令：`git log --oneline -3` 复核合并结果
+- 未验证项：无（真站点手测留待日常使用）
