@@ -184,4 +184,18 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain('@click="startFromFirstChapter"')
     expect(source).toContain('从第一章开始读')
   })
+
+  it('prepends the previous chapter when continuous reading scrolls to the top', async () => {
+    const source = await browseSource()
+    // 连读不再「向上就到顶」：探到顶部把上一章接上，锚定当前章补回滚动位置
+    expect(source).toContain('const readingHeadPrevious = computed(')
+    expect(source).toContain('async function prependPreviousSection(): Promise<void>')
+    expect(source).toContain('maybePrependPreviousSection()')
+    expect(source).toContain('el.scrollTop += delta')
+    expect(source).toContain('[res.page, ...readingSections.value].slice(0, READING_SECTION_LIMIT)')
+    // 章数窗口与向后一致：向前也只留最近 4 章
+    expect(source).toContain('.slice(0, READING_SECTION_LIMIT)')
+    // 与向后 append 互斥，不并发抢滚动位置
+    expect(source).toContain('if (prependingSection.value || appendingSection.value || !prev?.url || !article) return')
+  })
 })

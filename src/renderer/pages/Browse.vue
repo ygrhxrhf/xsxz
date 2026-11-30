@@ -141,6 +141,7 @@ const readingNormalizedBody = computed(() => readingParagraphs.value.join('\n\n'
 const READING_SECTION_LIMIT = 4
 const readingSections = ref<BrowseReadingPage[]>([])
 const appendingSection = ref(false)
+const prependingSection = ref(false)
 const readingAppendError = ref('')
 
 /** 某章的段落表：与 readingParagraphs 同一套切法，激活前后段落数量一致，切章不跳行。 */
@@ -152,6 +153,9 @@ const readingTailNext = computed(() => {
   const tail = readingSections.value[readingSections.value.length - 1]
   return tail?.chapter?.next ?? null
 })
+
+/** 屏内第一章的上一章：向上连读的接续点，没有就到顶。 */
+const readingHeadPrevious = computed(() => readingSections.value[0]?.chapter?.previous ?? null)
 
 /** 每段在规范化正文里的起始下标。 */
 const readingParagraphStarts = computed(() => {
@@ -855,6 +859,48 @@ async function appendNextSection(): Promise<void> {
   }
 }
 
+/**
+ * 连读向前续排：视口探到顶部就把上一章接上，不再「向上就到顶」。
+ * 插进前面的章会把屏内所有内容推走，按当前章锚点把滚动位置原样补回来；
+ * 章数窗口与向后一致（保留靠阅读方向那一头），锚点丢不到——接近顶部时当前章必是第一章。
+ */
+async function prependPreviousSection(): Promise<void> {
+  const prev = readingHeadPrevious.value
+  const article = readingArticleEl()
+  if (prependingSection.value || appendingSection.value || !prev?.url || !article) return
+  if (readingSections.value.some((section) => section.url === prev.url)) return
+  prependingSection.value = true
+  try {
+    const anchorUrl = readingPage.value?.url
+    const anchor = anchorUrl ? article.querySelector<HTMLElement>(`.web-reading-section[data-section="${CSS.escape(anchorUrl)}"]`) : null
+    const before = anchor?.getBoundingClientRect().top ?? null
+    const res = await window.api.browse.readingPage(prev.url)
+    if (!res.ok) return
+    readingSections.value = [res.page, ...readingSections.value].slice(0, READING_SECTION_LIMIT)
+    await nextTick()
+    const el = readingViewportEl()
+    if (!el) return
+    if (anchor && before !== null) {
+      const delta = anchor.getBoundingClientRect().top - before
+      el.scrollTop += delta
+    } else {
+      el.scrollTo({ top: 0 })
+    }
+    syncReadingPage()
+  } finally {
+    prependingSection.value = false
+  }
+}
+
+/** 滚到章首附近就把上一章接上来，让连读可以往回翻。 */
+function maybePrependPreviousSection(): void {
+  const el = readingViewportEl()
+  if (!el || prependingSection.value || appendingSection.value) return
+  if (el.scrollTop > 260) return
+  if (!readingHeadPrevious.value) return
+  void prependPreviousSection()
+}
+
 function syncReadingPage() {
   const el = readingViewportEl()
   if (!el) { readingPageIndex.value = 0; readingPageCount.value = 1; readingRatio.value = 0; return }
@@ -1024,6 +1070,7 @@ function onReadingScroll() {
   saveReadingPosition()
   if (selPopup.value) closeSelectionTools()
   maybeAppendNextSection()
+  maybePrependPreviousSection()
   // 手势/触控板把分栏滚到两栏之间时，停下来后吸回整页。
   if (readingColumns.value) {
     if (columnSnapTimer) clearTimeout(columnSnapTimer)
