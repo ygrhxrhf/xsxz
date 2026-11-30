@@ -4,7 +4,6 @@
  * - ima_search_knowledge：在指定知识库里搜内容，命中项带 highlight_content。
  * 两者都只读；结果同时压成文本给模型、抽成 ExternalSource 给侧栏。
  */
-import { Type } from '@mariozechner/pi-ai'
 import type { AgentTool } from '@mariozechner/pi-agent-core'
 import type { ExternalSource } from '../../shared/types'
 import {
@@ -46,7 +45,8 @@ function hitsToSources(hits: ImaSearchHit[], providerName: string): ExternalSour
     }))
 }
 
-export function buildImaAgentTools(context: ImaToolContext): AgentTool<any>[] {
+export async function buildImaAgentTools(context: ImaToolContext): Promise<AgentTool<any>[]> {
+  const { Type } = await import('@mariozechner/pi-ai')
   const tools: AgentTool<any>[] = []
 
   tools.push({
