@@ -85,7 +85,10 @@ import { installAgentRegistry, startAgentBridge, stopAgentBridge } from './agent
 import { registerLibraryIpc } from './ipc/libraryIpc'
 import { registerAgentAuditIpc } from './ipc/agentAuditIpc'
 import { registerAnnotationsIpc } from './ipc/annotationsIpc'
+import { registerBackupIpc } from './ipc/backupIpc'
+import { registerDialogIpc } from './ipc/dialogIpc'
 import { registerMapIpc } from './ipc/mapIpc'
+import { registerMirrorIpc } from './ipc/mirrorIpc'
 import { registerOcrIpc } from './ipc/ocrIpc'
 import { registerSiteRulesIpc } from './ipc/siteRulesIpc'
 import { registerTtsIpc } from './ipc/ttsIpc'
@@ -123,7 +126,7 @@ import { BrowserAdRequestFilter } from './adRequestFilter'
 import { exportBook } from './exportBook'
 import { searchInBook } from './search'
 import { auditBook } from './quality'
-import { createBackup, restoreBackup, runAutoBackupIfDue, recoverInterruptedRestore } from './backup'
+import { runAutoBackupIfDue, recoverInterruptedRestore } from './backup'
 import { runAutoUpdateCheckIfDue } from './autoUpdateCheck'
 import { cleanupInterruptedMigration, migrateLibrary } from './libraryMigration'
 import { ensureLibraryPathAtStartup, scriptedStartupDialogs } from './startupGuard'
@@ -1070,39 +1073,6 @@ function registerIpc(): void {
     } catch { return { ok: false, message: '网页已跳转，请重试' } }
   })
 
-  ipcMain.handle('dialog.openFile', async () => {
-    if (!mainWindow) return { filePaths: [] }
-    const result = await dialog.showOpenDialog(mainWindow, {
-      title: '选择要导入的文件',
-      filters: [{ name: '小说文件', extensions: ['txt', 'epub'] }],
-      properties: ['openFile'],
-    })
-    return { filePaths: result.filePaths }
-  })
-  ipcMain.handle('dialog.openZip', async () => {
-    if (!mainWindow) return { filePaths: [] }
-    const result = await dialog.showOpenDialog(mainWindow, {
-      title: '选择书库备份文件',
-      filters: [{ name: '书库备份', extensions: ['zip'] }],
-      properties: ['openFile'],
-    })
-    return { filePaths: result.filePaths }
-  })
-  ipcMain.handle('dialog.openDirectory', async (_e, unsafePayload?: unknown) => {
-    if (!mainWindow) return { filePaths: [] }
-    // 标题由调用方给（导出/备份/书库各自的用途不同），但必须校验成非空字符串再回退默认值，
-    // 免得渲染进程传别的类型进来直接把原生对话框搞崩。
-    const raw = unsafePayload && typeof unsafePayload === 'object'
-      ? (unsafePayload as { title?: unknown }).title
-      : undefined
-    const title = typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 60) : '选择书库目录'
-    const result = await dialog.showOpenDialog(mainWindow, {
-      title,
-      properties: ['openDirectory', 'createDirectory'],
-    })
-    return { filePaths: result.filePaths }
-  })
-
   // 书库域注册已抽到 core 模块（src/main/ipc/libraryIpc.ts）：频道名、入参与返回结构不变。
   registerLibraryIpc((channel, listener) => ipcMain.handle(channel, listener), {
     bookOverview,
@@ -1156,50 +1126,6 @@ function registerIpc(): void {
     pullDoc: (docId) => pullCraftFromConfigured(createCraftStore(), docId),
   })
 
-  ipcMain.handle('backup.create', async (_e, args: { destDir: string }) => {
-    try {
-      // 与 restore/runAuto/migrate 同一道闸门：否则会一边下载/导入一边重建索引、逐文件读取，
-      // 把半写的章节和半成品 index.json 压进备份，产出一个损坏且无法察觉的包。
-      if (isDownloadBusy() || aiQueue.hasInFlight() || activeImports > 0) {
-        return { ok: false, message: '书库正在下载、导入或保存 AI 内容，请等待完成后再备份' }
-      }
-      const release = beginLibraryRestore()
-      try {
-        return await runAsLibraryRestore(() => createBackup(args.destDir))
-      } finally {
-        release()
-      }
-    } catch (e: unknown) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-  ipcMain.handle('backup.restore', async (_e, args: { zipPath: string }) => {
-    try {
-      if (isDownloadBusy() || aiQueue.hasInFlight() || activeImports > 0) {
-        return { ok: false, message: '书库正在下载、导入或保存 AI 内容，请等待完成后再恢复' }
-      }
-      const release = beginLibraryRestore()
-      try {
-        return await runAsLibraryRestore(() => restoreBackup(args.zipPath))
-      } finally {
-        release()
-      }
-    } catch (e: unknown) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-  ipcMain.handle('backup.runAuto', async () => {
-    try {
-      if (isDownloadBusy() || aiQueue.hasInFlight() || activeImports > 0) {
-        return { status: 'failed', message: '书库正忙，请稍后再备份' }
-      }
-      const release = beginLibraryRestore()
-      try { return await runAsLibraryRestore(() => runAutoBackupIfDue()) }
-      finally { release() }
-    } catch (error) {
-      return { status: 'failed', message: error instanceof Error ? error.message : String(error) }
-    }
-  })
   ipcMain.handle('library.migrate', async (_e, args: { targetPath: string }) => {
     try {
       if (isDownloadBusy() || aiQueue.hasInFlight() || activeImports > 0) {
@@ -1244,25 +1170,6 @@ function registerIpc(): void {
     return { ok: true }
   })
 
-  ipcMain.handle('mirror.start', async (_e, args: { seedUrl?: string; maxBooks?: number; maxPages?: number; resume?: boolean } | undefined) => {
-    // 先看镜像自己：isDownloadBusy 现在把「镜像运行中」也算忙，混在一起会给出错的提示。
-    if (getMirrorState().running) return { ok: false, message: '已有镜像任务在进行中，请等待完成或取消' }
-    if (isDownloadBusy()) return { ok: false, message: '下载任务进行中，等它结束再镜像' }
-    const seedUrl = args?.seedUrl?.trim() || browseView?.webContents.getURL() || ''
-    resetMirrorPrefetch()
-    return startMirror({
-      seedUrl,
-      maxBooks: args?.maxBooks,
-      maxPages: args?.maxPages,
-      resume: args?.resume === true,
-    })
-  })
-  ipcMain.handle('mirror.cancel', () => {
-    cancelMirror()
-    return { ok: true }
-  })
-  ipcMain.handle('mirror.state', () => ({ ok: true, state: getMirrorState() }))
-
   ipcMain.handle('settings.get', async () => getSettings())
   // 听书与 OCR 兜底（src/main/ipc/ttsIpc.ts、ocrIpc.ts）：五个频道的形状与
   // docs/ipc-contract.md 逐字一致。
@@ -1293,6 +1200,23 @@ function registerIpc(): void {
 
   // Agent 调用审计（src/main/ipc/agentAuditIpc.ts）：只读、固定字段白名单。
   registerAgentAuditIpc((channel, listener) => ipcMain.handle(channel, listener))
+
+  // 原生文件对话框（src/main/ipc/dialogIpc.ts）：父窗口从这里注入，无窗口时回空数组。
+  registerDialogIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    getParentWindow: () => mainWindow,
+  })
+
+  // 书库备份（src/main/ipc/backupIpc.ts）：「忙」的判定仍握在这里——
+  // 下载单任务锁、AI 在飞任务与导入计数都只有 index.ts 看得到。
+  registerBackupIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    isBusy: () => isDownloadBusy() || aiQueue.hasInFlight() || activeImports > 0,
+  })
+
+  // 整站镜像（src/main/ipc/mirrorIpc.ts）：种子地址缺省取当前浏览页。
+  registerMirrorIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    currentBrowseUrl: () => browseView?.webContents.getURL() || '',
+    resetMirrorPrefetch,
+  })
 
   ipcMain.handle('settings.set', async (_e, update: unknown) => {
     if (isLibraryRestoring()) throw new Error('书库正在恢复，请稍后再试')
