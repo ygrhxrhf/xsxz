@@ -46,6 +46,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：M4.1、M4.2 已完成（typecheck 0，契约测试 21/21 绿）
-- 下一步第一条命令：M4.3 目录面板拆 browse/WebReadingCatalog.vue
-- 未验证项：M4.3～M4.7、全量 npm test、build
+- 状态：M4.1～M4.4 已完成（typecheck 0，契约测试 21/21 绿，各一提交）
+- 下一步第一条命令：M4.5 useWebReading 组合式
+- 未验证项：M4.5～M4.7、全量 npm test、build
