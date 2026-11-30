@@ -121,7 +121,10 @@ const readingStyle = computed(() => {
     '--web-paper': colors.paper,
     '--web-ink': colors.text,
     '--web-outer': colors.outer,
-    '--web-font': p.fontFamily === 'serif' ? '"STSong", "Songti SC", "SimSun", serif' : p.fontFamily === 'mono' ? '"Cascadia Mono", "Consolas", monospace' : '"Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
+    '--web-font': p.fontFamily === 'serif' ? '"STSong", "Songti SC", "SimSun", serif'
+      : p.fontFamily === 'wenkai' ? '"LXGW WenKai Screen", "LXGW WenKai", "STSong", "Songti SC", "SimSun", serif'
+      : p.fontFamily === 'mono' ? '"Cascadia Mono", "Consolas", monospace'
+      : '"Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
     '--web-width': p.contentWidth === 'narrow' ? '32em' : p.contentWidth === 'wide' ? '46em' : '38em',
     // 分栏时版心改由左右留白控制：栏距取两倍留白，翻页步长才恰好等于一屏宽。
     '--web-col-pad': p.contentWidth === 'narrow' ? 'clamp(40px, 9vw, 120px)' : p.contentWidth === 'wide' ? 'clamp(18px, 3vw, 36px)' : 'clamp(28px, 6vw, 72px)',
@@ -2522,6 +2525,10 @@ onUnmounted(() => {
           <button type="button" @click="setReaderPref('fontSize', Math.max(12, readerPrefs.fontSize - 1))">A−</button>
           <strong>{{ readerPrefs.fontSize }}</strong>
           <button type="button" @click="setReaderPref('fontSize', Math.min(36, readerPrefs.fontSize + 1))">A＋</button>
+        </div>
+        <div class="web-panel-row">
+          <span>字体</span>
+          <button v-for="font in [{ value: 'serif', label: '宋体' }, { value: 'system', label: '黑体' }, { value: 'mono', label: '等宽' }, { value: 'wenkai', label: '霞鹜文楷' }]" :key="font.value" type="button" :class="{ active: readerPrefs.fontFamily === font.value }" @click="setReaderPref('fontFamily', font.value)">{{ font.label }}</button>
         </div>
         <div class="web-panel-row">
           <span>翻页</span>

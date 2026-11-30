@@ -218,4 +218,18 @@ describe('Browse web reading mode contract', () => {
     // 版心 / 字号变化会改双栏几何，变了就重测
     expect(source).toContain('watch([() => readerPrefs.value.contentWidth, () => readerPrefs.value.fontSize]')
   })
+
+  it('offers a shared font family picker on the web reading panel', async () => {
+    const source = await browseSource()
+    // 字体与本地阅读器共用 readerPrefs.fontFamily：一处设置全局生效
+    expect(source).toContain('<span>字体</span>')
+    expect(source).toContain("setReaderPref('fontFamily', font.value)")
+    // 四个共享字体档位，与本地阅读器同一枚举
+    expect(source).toContain("{ value: 'serif', label: '宋体' }")
+    expect(source).toContain("{ value: 'system', label: '黑体' }")
+    expect(source).toContain("{ value: 'mono', label: '等宽' }")
+    expect(source).toContain("{ value: 'wenkai', label: '霞鹜文楷' }")
+    // 霞鹜文楷的字体栈与 Reader.vue 同一份
+    expect(source).toContain('"LXGW WenKai Screen", "LXGW WenKai", "STSong", "Songti SC", "SimSun", serif')
+  })
 })
