@@ -128,7 +128,7 @@ import { cleanupInterruptedMigration, migrateLibrary } from './libraryMigration'
 import { ensureLibraryPathAtStartup, scriptedStartupDialogs } from './startupGuard'
 import { sessionUserAgent } from './userAgent'
 import { addAnnotation, listAnnotations, removeAnnotation, updateAnnotation } from './annotations'
-import { addWebAnnotation, listWebAnnotations, removeWebAnnotation, updateWebAnnotation } from './webAnnotations'
+import { addWebAnnotation, exportAllWebAnnotations, listWebAnnotations, removeWebAnnotation, resetWebAnnotationsCache, updateWebAnnotation } from './webAnnotations'
 import type { AiExclusiveResult, AiJobPolicy } from './aiScheduler'
 import { AiQueue } from './aiScheduler'
 import {
@@ -1311,6 +1311,16 @@ function registerIpc(): void {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
   })
+  ipcMain.handle('webAnnotations.exportAll', async (_e, args: { destDir?: string }) => {
+    try {
+      const dest = args?.destDir
+      if (typeof dest !== 'string' || !dest.trim()) return { ok: false, message: '未选择导出目录' }
+      const result = await exportAllWebAnnotations(dest)
+      return { ok: true, path: result.path, count: result.count }
+    } catch (e: unknown) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+  })
 
   ipcMain.handle('download.preview', async () => {
     try { return await previewDownload() }
@@ -1548,6 +1558,8 @@ function registerIpc(): void {
       await setLibraryPath(next.libraryPath)
       // 换库后旧库的布隆位图留着没用：缓存键含路径不会串库，但白占内存，顺手清掉。
       clearEvidenceIndexCache()
+      // 网页标注的内存态还指向旧库的文件，不清会把旧库内容写进新库。
+      resetWebAnnotationsCache()
     }
     bookOverview.settingsChanged(next.ai?.autoBookOverview !== false)
     void aiReadingFollow.settingsChanged()

@@ -439,6 +439,10 @@ const api = {
       ipcRenderer.invoke('webAnnotations.remove', { url, annotationId }) as Promise<
         { ok: true; removed: boolean } | { ok: false; message: string }
       >,
+    exportAll: (destDir: string) =>
+      ipcRenderer.invoke('webAnnotations.exportAll', { destDir }) as Promise<
+        { ok: true; path: string; count: number } | { ok: false; message: string }
+      >,
   },
   /** 站点 CSS 选择器市场：只含 CSS 规则，不含任何凭据。 */
   ruleMarket: {

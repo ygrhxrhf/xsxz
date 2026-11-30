@@ -752,3 +752,12 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：契约 61 条（readingMode 18 + siteRules 10 + ruleMarket 新断言）+ 全量 vitest 2502 条全绿；typecheck 0；build 0。
 - 未验证：真站点手测（字体切换 / 页边距档位 / 站点 readingVars 生效），合并后走查。
 - 下一步：M3 书架与标注闭环，方案 docs/网页阅读模式设计方案.md。
+
+
+## 网页阅读模式 M3（2026-11-30，待合并）
+
+- 分支：capy/m3（计划 d36ef414，M3.1 8f8570ac，M3.2a bcbbcfaa，M3.2b 5e2c6b10，M3.3 9b8b6d21，清单 a0b38505）。
+- 内容：M3.1 读完末章查书架目录提示剩余章（每本书每次会话一次）；M3.2a 丢失划线「未定位」徽标 + 重新定位（选区归位）；M3.2b 全量网页标注导出 Markdown（抽屉入口 + dialog.openDirectory）；M3.3 web-annotations.json 迁书库根目录进备份（旧 userData 文件一次性迁移，恢复成功后清内存态）。
+- 验证：typecheck 0；npm test 238 文件 2511 条全绿；npm run build 0；agentCapabilities.contract 6 条过。
+- 未验证：真站点手测（末章提示 / 归位 / 导出 / 备份恢复后标注留存）。
+- 下一步：推送 capy/m3 开 PR，按长期授权 --squash 自动合并；合并后勾计划第 6 项并补文档。

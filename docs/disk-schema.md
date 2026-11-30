@@ -364,7 +364,9 @@
 
 ## web-annotations.json
 
-网页阅读模式的标注，对齐 `WebAnnotation[]`（`{ version: 1, items: [...] }`）。放在 `userData` 根目录（与 `web-shelf.json`、`browse-state.json` 同级），**不进书库备份**。
+网页阅读模式的标注，对齐 `WebAnnotation[]`（`{ version: 1, items: [...] }`）。放在书库根目录（与 `index.json` 同级），随书库备份/恢复走：备份打包书库全部文件时它一并进 zip，恢复整体替换书库目录时它随之就位（恢复成功后主进程会清掉内存态，下次读盘重读）。
+
+旧版把文件放在 `userData` 根目录（与 `web-shelf.json`、`browse-state.json` 同级）。首次读盘时若书库根目录没有此文件而旧位置有，就一次性迁移：内容落到书库根目录成功后删除旧文件；写失败则旧文件保留，下次再迁。书库根目录已有文件时以新位置为准，不动旧文件。
 
 与 `annotations.json` 的唯一差别是归属键：本地标记挂书库 `bookId` + 章节 `chapterId`，网页阅读模式没有书库条目，改用**规范化章节地址** `url`（`canonicalizeUrl` 归一，与 `browse-state.json` 的阅读位置同键）。坐标空间、`excerpt` 漂移校正、`noteSource` 语义与 `annotations.json` 完全一致。
 

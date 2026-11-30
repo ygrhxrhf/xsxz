@@ -247,6 +247,36 @@ describe('Browse web reading mode contract', () => {
     expect(source).not.toContain('readerPrefs.fontFamily === \'serif\' }" @click="setReaderPref(\'fontFamily\', \'serif\')"')
   })
 
+  it('notifies about unread shelf chapters when the book ends', async () => {
+    const source = await browseSource()
+    expect(source).toContain('const shelfAheadNotified = ref(new Set<string>())')
+    expect(source).toContain('async function notifyShelfChaptersAhead(chapterUrl: string): Promise<void> {')
+    expect(source).toContain('if (!section.chapter?.next) void notifyShelfChaptersAhead(section.url)')
+    expect(source).toContain("if (direction === 'next') void notifyShelfChaptersAhead(readingPage.value?.url ?? '')")
+    expect(source).toContain('书架目录里还有')
+  })
+
+  it("lets readers relocate a lost highlight from the marks drawer", async () => {
+    const source = await browseSource()
+    expect(source).toContain("const relocatingMarkId = ref('')")
+    expect(source).toContain('function relocateLostMarkToSelection(): void {')
+    expect(source).toContain('<em v-if="webMarkLostIds.has(item.id)" class="web-mark-lost">')
+    expect(source).toContain('@click="relocatingMarkId = item.id; marksOpen = false"')
+    expect(source).toContain('<button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">')
+    // 归位把新选区文本一起存成摘录，否则漂移校正按旧摘录找不到会再判丢失
+    expect(source).toContain('excerpt: sel.range.text')
+    // 归位模式绑定丢失标注所在章：换章就作废
+    expect(source).toContain('// 归位模式绑定丢失标注所在章：换章就作废，免得把别的章的标注归到当前章')
+  })
+
+  it('exports all web annotations from the marks drawer', async () => {
+    const source = await browseSource()
+    expect(source).toContain('async function exportAllWebMarks()')
+    expect(source).toContain("window.api.dialog.openDirectory('选择标注导出目录')")
+    expect(source).toContain('@click="exportAllWebMarks"')
+    expect(source).toContain('已导出')
+  })
+
   it('exposes an independent page margin tier scoped to the overlay', async () => {
     const source = await browseSource()
     // 页边距三档走 WebReadingPrefs，分栏版心仍随 contentWidth（--web-col-pad），页对齐不变

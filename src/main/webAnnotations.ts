@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { app } from 'electron'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteText } from './atomicFile'
+import { getLibraryPath } from './library'
 import { canonicalizeUrl } from '../shared/urlHash'
 import type { WebAnnotation, WebAnnotationUpdate } from '../shared/types'
 
@@ -13,7 +14,9 @@ import type { WebAnnotation, WebAnnotationUpdate } from '../shared/types'
  * 所以另立一份按 URL 归属的存储，沿用 `browse-state.json` 的先例（同用
  * `canonicalizeUrl` 归一地址）。坐标空间与本地一致：规范化正文。
  *
- * 磁盘格式见 `docs/disk-schema.md` 的「web-annotations.json」。
+ * 文件落书库根目录，随书库备份/恢复走；旧版放在 userData 根目录，
+ * 首次读盘时一次性迁移（见 load）。磁盘格式见 `docs/disk-schema.md` 的
+ * 「web-annotations.json」。
  */
 const FILE_VERSION = 1
 export const WEB_ANNOTATION_LIMIT = 5000
@@ -26,15 +29,44 @@ interface WebAnnotationsFile {
 let state: WebAnnotationsFile | null = null
 let pending: Promise<void> = Promise.resolve()
 let overrideDir: string | null = null
+let overrideLegacyDir: string | null = null
 
-export function setWebAnnotationsDirForTests(dir: string | null): void {
+export function setWebAnnotationsDirForTests(dir: string | null, legacyDir: string | null = dir): void {
   overrideDir = dir
+  overrideLegacyDir = legacyDir
   state = null
   pending = Promise.resolve()
 }
 
 function filePath(): string {
-  return join(overrideDir ?? app.getPath('userData'), 'web-annotations.json')
+  return join(overrideDir ?? getLibraryPath(), 'web-annotations.json')
+}
+
+/** 旧版文件位置：userData 根目录。迁移完成后这个位置不再使用。 */
+function legacyFilePath(): string {
+  return join(overrideLegacyDir ?? app.getPath('userData'), 'web-annotations.json')
+}
+
+/** 书库恢复整体替换了目录，内存态会指向旧书库的内容：恢复成功后清掉，下次读盘重读。 */
+export function resetWebAnnotationsCache(): void {
+  state = null
+  pending = Promise.resolve()
+}
+
+/** 备份 / 首次访问前确保旧 userData 文件已迁到书库根目录：不迁就打进 zip 会漏掉所有旧标注。 */
+export async function ensureWebAnnotationsMigrated(): Promise<void> {
+  await load()
+}
+
+/** 书库根目录的 web-annotations.json 是否有内容（纯网页阅读的库也允许备份）。 */
+export async function libraryHasWebAnnotations(): Promise<boolean> {
+  try {
+    const data = JSON.parse(await readFile(join(getLibraryPath(), 'web-annotations.json'), 'utf-8')) as unknown
+    return !!(data && typeof data === 'object' && Array.isArray((data as { items?: unknown }).items)
+      && (data as { items: unknown[] }).items.length)
+  } catch {
+    return false
+  }
 }
 
 /** 地址归一：与阅读位置同一个键，非法地址返回 null。 */
@@ -65,16 +97,37 @@ function isValidItem(value: unknown): value is WebAnnotation {
 async function load(): Promise<WebAnnotationsFile> {
   if (state) return state
   let raw: unknown
+  let migrated = false
   try {
     raw = JSON.parse(await readFile(filePath(), 'utf-8'))
-  } catch {
-    raw = {}
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      raw = await readLegacyRaw()
+      migrated = raw !== null
+    } else {
+      raw = {}
+    }
   }
   const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const items = Array.isArray(input.items) ? input.items.filter(isValidItem) : []
   items.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   state = { version: FILE_VERSION, items: items.slice(-WEB_ANNOTATION_LIMIT) }
+  if (migrated) {
+    // 一次性迁移：先写进书库根目录，成功后才清掉 userData 的旧文件；写失败则旧文件保留，下次再迁。
+    try {
+      await save()
+      await rm(legacyFilePath())
+    } catch { /* 写失败保留旧文件，下次读盘再迁 */ }
+  }
   return state
+}
+
+async function readLegacyRaw(): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(legacyFilePath(), 'utf-8'))
+  } catch {
+    return null
+  }
 }
 
 function save(): Promise<void> {
@@ -144,6 +197,8 @@ export async function updateWebAnnotation(
   ) {
     item.start = patch.start
     item.end = patch.end
+    // 归位时坐标换到新位置：摘录必须同步换成新选区文本，否则漂移校正按旧摘录找不到会再判丢失。
+    if (typeof patch.excerpt === 'string' && patch.excerpt.trim()) item.excerpt = patch.excerpt.trim()
   }
   await save()
   return item
@@ -158,4 +213,39 @@ export async function removeWebAnnotation(url: string, annotationId: string): Pr
   data.items = next
   await save()
   return true
+}
+
+/** 把全部网页标注导出成一个 Markdown 文件：按页面分组、组内按创建时间排序。 */
+export async function exportAllWebAnnotations(destDir: string): Promise<{ path: string; count: number }> {
+  if (typeof destDir !== 'string' || !destDir.trim()) throw new Error('未选择导出目录')
+  const data = await load()
+  if (!data.items.length) throw new Error('还没有可导出的标注')
+  const groups = new Map<string, WebAnnotation[]>()
+  for (const item of data.items) {
+    const bucket = groups.get(item.url)
+    if (bucket) bucket.push(item)
+    else groups.set(item.url, [item])
+  }
+  const lines: string[] = [
+    '# 网页标注导出',
+    '',
+    `- 导出时间：${new Date().toLocaleString('zh-CN')}`,
+    `- 共 ${data.items.length} 条标注，覆盖 ${groups.size} 个页面`,
+    '',
+  ]
+  for (const [url, items] of groups) {
+    lines.push(`## ${url}`, '')
+    for (const item of items) {
+      const label = item.kind === 'bookmark' ? '书签' : '划线'
+      const body = item.kind === 'highlight' ? `「${item.excerpt}」` : '（本章位置）'
+      lines.push(`- **${label}** ${body}（${item.createdAt}）`)
+      if (item.note) lines.push(`  - 备注：${item.note.replace(/\n+/g, ' ')}`)
+    }
+    lines.push('')
+  }
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
+  const path = join(destDir, `web-annotations-${stamp}.md`)
+  await mkdir(destDir, { recursive: true })
+  await atomicWriteText(path, lines.join('\n'))
+  return { path, count: data.items.length }
 }
