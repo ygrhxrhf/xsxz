@@ -906,6 +906,7 @@ async function prependPreviousSection(): Promise<void> {
   if (readingSections.value.some((section) => section.url === prev.url)) return
   prependingSection.value = true
   try {
+    const headBefore = readingSections.value[0]?.url
     const anchorUrl = readingPage.value?.url
     const anchor = anchorUrl ? article.querySelector<HTMLElement>(`.web-reading-section[data-section="${CSS.escape(anchorUrl)}"]`) : null
     const columns = readingColumns.value > 0
@@ -914,6 +915,8 @@ async function prependPreviousSection(): Promise<void> {
     const anchorBefore = anchor ? (columns ? anchor.offsetLeft : anchor.offsetTop) : null
     const res = await window.api.browse.readingPage(prev.url)
     if (!res.ok) return
+    // 等待期间读者换了章或重开阅读页：屏内列表已被重置，这份响应接不上，直接丢弃
+    if (readingSections.value[0]?.url !== headBefore) return
     readingSections.value = [res.page, ...readingSections.value].slice(0, READING_SECTION_LIMIT)
     await nextTick()
     const el = readingViewportEl()
