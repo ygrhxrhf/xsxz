@@ -21,7 +21,7 @@
 - [x] 4. 全量验证：typecheck + test
       - 验：`npm test` → 238 文件 2497 条全绿；`npm run typecheck` 0
 - [x] 5. PR 并按仓库长期授权合并
-      - 验：#22 已合并（`git log origin/master --grep 63b5f1a3`），Greptile 两轮评审的
+      - 验：#22 已合并（`gh pr view 22 --json state,mergeCommit` → MERGED + 63b5f1a3），Greptile 两轮评审的
         10 条 finding 全部修复或给出不修理由并 resolve，`gh pr checks 22` 全绿
 
 ## 不做（显式出范围）
