@@ -172,4 +172,16 @@ describe('Browse web reading mode contract', () => {
     expect(source).not.toContain('window.api.ai.storySoFar(')
     expect(source).not.toContain('window.api.ai.updateMemory(')
   })
+
+  it('offers to start a catalog page from its first chapter', async () => {
+    const source = await browseSource()
+    // 目录页硬拒改为「从第一章开始读」：渲染层接住 isCatalog，章节表走既有 chapterCatalog
+    expect(source).toContain('if (res.isCatalog) void offerFirstChapter()')
+    expect(source).toContain('async function offerFirstChapter()')
+    expect(source).toContain('window.api.browse.chapterCatalog({ url })')
+    expect(source).toContain('async function startFromFirstChapter()')
+    expect(source).toContain('v-if="firstChapterOffer"')
+    expect(source).toContain('@click="startFromFirstChapter"')
+    expect(source).toContain('从第一章开始读')
+  })
 })

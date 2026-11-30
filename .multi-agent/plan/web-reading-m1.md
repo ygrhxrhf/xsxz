@@ -9,7 +9,9 @@
 
 ## 步骤
 
-- [ ] 1. M1.1 目录页直达第一章
+- [x] 1. M1.1 目录页直达第一章
+      - 验：`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts` → 13 条通过（12 旧 + 1 新）；
+        `npm run typecheck` 0；`npm run build` 通过
 - [ ] 2. M1.2 连读向前续排
 - [ ] 3. M1.3 窄窗双栏回退
 - [ ] 4. 全量验证：typecheck + test

@@ -743,3 +743,14 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：typecheck 0；全量 238 文件 2494 用例全绿；`npm run build` 0；更新 5 个测试文件的入口引用（accessibility/bookView/mapEntry/realBook/marks）。
 - 计划：`.multi-agent/plan/reader-toolbar-ia.md`。
 - 未验证：Electron 界面未点开走查。
+
+## 网页阅读模式 M1（2026-11-30，进行中）
+
+- 做到哪：M1.1 完成——目录页进阅读模式时渲染层接住 `isCatalog`，弹「从第一章开始读」
+  （章节表走既有 `browse.chapterCatalog`，不动 IPC 契约）。提交 ec937343（计划）+ 本提交。
+- 验证：`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts` 13 条通过；
+  `npm run typecheck` 0；`npm run build` 通过。
+- 未验证：真站点手测目录页入口（留到 M1 全做完一起）。
+- 下一步第一条命令：`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts`
+  （M1.2 连读向前续排做完后回归）。
+- 方案文档：`docs/网页阅读模式设计方案.md`（§6 已拍板）。

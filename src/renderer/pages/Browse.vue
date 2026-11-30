@@ -1467,13 +1467,36 @@ function prefetchNeighborChapter() {
   if (next?.url) void window.api.browse.prefetchChapter(next.url)
 }
 
+/** 目录页弹层：给「从第一章开始读」按钮，null 表示不显示。 */
+const firstChapterOffer = ref<{ first: string } | null>(null)
+
+/** 目录页进不了阅读模式：取目录快照，弹「从第一章开始读」，不把读者丢回网页找第一章。 */
+async function offerFirstChapter() {
+  const url = state.value.url
+  if (!/^https?:/i.test(url)) return
+  const res = await window.api.browse.chapterCatalog({ url })
+  if (!res.ok || !res.chapters.length) { message.warning(res.ok ? '没有找到这本书的章节目录' : res.message); return }
+  firstChapterOffer.value = { first: res.chapters[0].url }
+}
+
+async function startFromFirstChapter() {
+  const target = firstChapterOffer.value?.first
+  firstChapterOffer.value = null
+  if (target) await enterReadingMode(target)
+}
+
 /** 进阅读模式；带 url 时直接取该章（续读 / 目录跳章），不带时取当前可见网页。 */
 async function enterReadingMode(url?: string) {
   if (readingBusy.value || readingPage.value) return
   readingBusy.value = true
   try {
     const res = url ? await window.api.browse.readingPage(url) : await window.api.browse.readingPage()
-    if (!res.ok) { message.warning(res.message); return }
+    if (!res.ok) {
+      // 目录页（书页）：给「从第一章开始读」，不把读者丢回网页自己找第一章。
+      if (res.isCatalog) void offerFirstChapter()
+      else message.warning(res.message)
+      return
+    }
     const settings = await window.api.settings.get()
     readerPrefs.value = settings.reader
     webReading.value = settings.webReading ?? DEFAULT_WEB_READING_PREFS
@@ -2547,6 +2570,16 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <!-- 目录页直达第一章：目录页上进不了阅读模式，给一条正路 -->
+      <div v-if="firstChapterOffer" class="web-first-chapter-offer" role="dialog" aria-label="从第一章开始读">
+        <strong>这是书页（目录），不是章节</strong>
+        <p>要从这本书的第一章开始读吗？</p>
+        <div class="web-first-chapter-actions">
+          <button type="button" @click="firstChapterOffer = null">取消</button>
+          <button type="button" class="primary" @click="startFromFirstChapter">从第一章开始读</button>
+        </div>
+      </div>
+
       <!-- AI 结果（翻译 / 解释）：只在网页阅读模式内使用，不落盘 -->
       <div v-if="webAiTitle" class="web-ai-panel" role="dialog" aria-label="AI 结果">
         <div class="web-ai-head">
@@ -2963,6 +2996,23 @@ onUnmounted(() => {
 .web-note-actions button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
 .web-sel-popup button:disabled, .web-note-actions button:disabled, .web-find-bar button:disabled { opacity: 0.45; cursor: default; }
 
+.web-first-chapter-offer {
+  position: fixed; z-index: 24; left: 50%; top: 40%; transform: translate(-50%, -50%);
+  width: min(340px, calc(100vw - 16px));
+  display: flex; flex-direction: column; gap: 8px; padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--web-ink) 18%, transparent);
+  border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.22);
+}
+.web-first-chapter-offer p { margin: 0; font-size: 13px; color: color-mix(in srgb, var(--web-ink) 78%, transparent); }
+.web-first-chapter-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.web-first-chapter-actions button {
+  padding: 6px 14px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--web-ink) 20%, transparent);
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.web-first-chapter-actions button.primary {
+  background: color-mix(in srgb, var(--web-ink) 88%, transparent); color: var(--web-paper); border-color: transparent;
+}
 .web-note-editor {
   position: fixed; z-index: 21; width: min(340px, calc(100vw - 16px));
   display: flex; flex-direction: column; gap: 8px; padding: 14px;
