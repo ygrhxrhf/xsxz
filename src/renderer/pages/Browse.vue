@@ -203,8 +203,31 @@ const inBookFindHits = computed(() => {
     .filter((index) => index >= 0)
 })
 const readingPaged = computed(() => readerPrefs.value.readingMode === 'screen')
-/** 翻页模式下的栏数：1 单栏、2 双栏；滚动模式不分栏。 */
-const readingColumns = computed(() => (readingPaged.value ? webReading.value.columns : 0))
+/**
+ * 翻页模式下的栏数：1 单栏、2 双栏；滚动模式不分栏。
+ * 窗口窄到每栏可读宽度低于下限时双栏临时回单栏（不改偏好），恢复宽了自动回双栏。
+ */
+const MIN_COLUMN_WIDTH = 300
+const columnsFallback = ref(false)
+function measureColumnsFit(): void {
+  if (!readingPaged.value || webReading.value.columns !== 2) {
+    columnsFallback.value = false
+    return
+  }
+  const article = readingArticleEl()
+  if (!article) return
+  const cs = getComputedStyle(article)
+  const pad = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0)
+  const gap = Number.parseFloat(cs.columnGap) || 0
+  const width = (article.clientWidth - pad - gap) / 2
+  const next = width < MIN_COLUMN_WIDTH
+  if (next && !columnsFallback.value) message.info('窗口太窄，双栏已临时改为单栏')
+  columnsFallback.value = next
+  if (next) void nextTick(() => { syncReadingPage(); snapColumnPage() })
+}
+const readingColumns = computed(() =>
+  (readingPaged.value ? (webReading.value.columns === 2 && columnsFallback.value ? 1 : webReading.value.columns) : 0),
+)
 const readingChapter = computed(() => readingPage.value?.chapter ?? null)
 /** 上一章 / 下一章：阅读页上下文优先，找不到时退回可见网页识别到的链接。 */
 const canPrevChapter = computed(() => Boolean(readingChapter.value?.previous || state.value.previousChapter))
@@ -605,6 +628,7 @@ function restoreProgressDrawer() {
 function onWindowResize() {
   reportBounds()
   if (!readingPage.value) return
+  measureColumnsFit()
   syncReadingPage()
   snapColumnPage()
 }
@@ -1561,6 +1585,7 @@ async function enterReadingMode(url?: string) {
     await window.api.browse.setReadingMode(true)
     await nextTick()
     syncReadingPage()
+    measureColumnsFit()
     const saved = await window.api.browse.getReadingPos(res.page.url)
     if (saved.ok && saved.position && (saved.position.paragraphIndex > 0 || saved.position.scrollRatio > 0)) {
       restoreReadingPosition(saved.position)
@@ -1755,6 +1780,7 @@ function setPageLayout(mode: 'scroll' | 'single' | 'double') {
   if (readingPaged.value && webReading.value.columns === columns) return
   const anchor = currentReadingAnchor()
   if (webReading.value.columns !== columns) setWebReading('columns', columns)
+  measureColumnsFit()
   if (!readingPaged.value) setReaderPref('readingMode', 'screen')
   else void nextTick(() => { scrollToColumnParagraph(anchor); syncReadingPage() })
 }

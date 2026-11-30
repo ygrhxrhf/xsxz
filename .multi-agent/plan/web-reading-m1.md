@@ -15,8 +15,11 @@
 - [x] 2. M1.2 连读向前续排
       - 验：`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts` → 14 条通过（含 prepend 契约）；
         `npm run typecheck` 0；`npm run build` 通过
-- [ ] 3. M1.3 窄窗双栏回退
-- [ ] 4. 全量验证：typecheck + test
+- [x] 3. M1.3 窄窗双栏回退
+      - 验：`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts` → 15 条通过（含回退契约）；
+        `npm run typecheck` 0；`npm run build` 通过
+- [x] 4. 全量验证：typecheck + test
+      - 验：`npm test` → 238 文件 2497 条全绿；`npm run typecheck` 0
 - [ ] 5. PR 并按仓库长期授权合并
 
 ## 不做（显式出范围）
