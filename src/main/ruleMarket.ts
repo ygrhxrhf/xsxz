@@ -18,6 +18,7 @@ const MARKET_RULE_STRING_FIELDS = [
   'nextChapter',
   'adHideSelectors',
   'bodyCleanPatterns',
+  'readingVars',
   'unlockSelectors',
   'chapterApi',
   'chapterApiBody',

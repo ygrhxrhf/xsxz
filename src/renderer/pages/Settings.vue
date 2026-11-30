@@ -387,6 +387,7 @@ const ruleCatalog = ref('')
 const ruleBody = ref('')
 /** 正文噪音正则：每行一条，抓下来的正文里匹配到的片段会被删掉。 */
 const ruleBodyCleanPatterns = ref('')
+const ruleReadingVars = ref('')
 const rulePreviousChapter = ref('')
 const ruleNextChapter = ref('')
 const ruleAdFilterEnabled = ref(true)
@@ -427,6 +428,7 @@ function fillRuleForm(rule: SiteRule) {
   ruleCatalog.value = rule.catalog ?? ''
   ruleBody.value = rule.body ?? ''
   ruleBodyCleanPatterns.value = rule.bodyCleanPatterns ?? ''
+  ruleReadingVars.value = rule.readingVars ?? ''
   rulePreviousChapter.value = rule.previousChapter ?? ''
   ruleNextChapter.value = rule.nextChapter ?? ''
   ruleAdFilterEnabled.value = rule.adFilterEnabled !== false
@@ -958,6 +960,7 @@ async function saveRule() {
       catalog: ruleCatalog.value,
       body: ruleBody.value,
       bodyCleanPatterns: ruleBodyCleanPatterns.value,
+      readingVars: ruleReadingVars.value,
       previousChapter: rulePreviousChapter.value,
       nextChapter: ruleNextChapter.value,
       adFilterEnabled: ruleAdFilterEnabled.value,
@@ -1022,6 +1025,7 @@ async function removeRule(host: string) {
       ruleCatalog.value = ''
       ruleBody.value = ''
       ruleBodyCleanPatterns.value = ''
+      ruleReadingVars.value = ''
       ruleAdFilterEnabled.value = true
       ruleAdHideSelectors.value = ''
     }
@@ -1151,6 +1155,7 @@ watch(
       ruleCatalog.value = ''
       ruleBody.value = ''
       ruleBodyCleanPatterns.value = ''
+      ruleReadingVars.value = ''
       ruleAdFilterEnabled.value = true
       ruleAdHideSelectors.value = ''
     }
@@ -1765,8 +1770,15 @@ onMounted(async () => {
             :rows="3"
             placeholder="正文噪音正则，每行一条（例如 ^本章未完 或 请记住本站）"
           />
+          <n-input
+            v-model:value="ruleReadingVars"
+            type="textarea"
+            :rows="3"
+            placeholder="阅读模式排版变量，每行一条（例如 --web-col-pad: 12px）"
+          />
           <div class="field-help">
             抓下来的正文里匹配到的片段会被删掉；最多 20 条，非法正则会被忽略。清正文之前的原文仍保留，可随时撤销。
+            阅读模式的排版变量只认 --web- 开头（如 --web-col-pad、--web-indent、--web-spacing、--web-line）；最多 20 行，非法行忽略。
           </div>
         </n-input-group>
         <n-input-group>

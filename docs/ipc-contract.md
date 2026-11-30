@@ -415,6 +415,7 @@
 - `SiteRule.unlockSelectors` 可选，每行一条 CSS 选择器：全文被站点藏在页面里时的直取入口（含被样式隐藏的节点），命中即取该节点全文，优先于通用恢复路径。非法 CSS 保存不拒，恢复时当未命中。
 - `SiteRule.chapterApi` 可选：章节接口模板，占位符 `{id}` / `{cid}` / `{chapterId}` / `{page}` / `{url}` 由当前页线索替换（例 `/ajax/chapter?id={id}`）。`chapterApiMethod` 缺省 `GET`，只有同时给了 `chapterApiBody` 才真的用 `POST`。接口请求在**页面上下文**里发（见下节）。
 - `SiteRule.ocrUnlock` 可选，缺省 `false`：图片化正文 / 字形替换（字体混淆）时走本机 OCR。开了才会启动 OCR 引擎，认得慢、结果可能有错字，落盘后由体检提示核对。
+- `SiteRule.readingVars` 可选，每行一条 `--web-*: 值`，覆写网页阅读模式正文容器的排版变量；只认 `--web-` 前缀，最多 20 行、每行 160 字符，非法行忽略。渲染层按当前章 host 匹配（去 `www.`）后并入阅读舞台的样式绑定，不注入可见网页。
 - `siteRules.upsert` 仍整条替换；浏览页切换去广告时先读取当前规则并保留书名、作者、目录、正文等字段。保存规则后当前浏览页立即刷新隐藏 CSS，并重载页面以应用网络规则变化。
 - 落盘 `%APPDATA%/spbf/site-rules.json`（与 `settings.json` 同目录），不是 `settings.json`。
 - `siteRules.*` 不返回 API Key；文件内不得存 Key。

@@ -121,7 +121,14 @@ const readingStyle = computed(() => {
     '--web-paper': colors.paper,
     '--web-ink': colors.text,
     '--web-outer': colors.outer,
-    '--web-font': p.fontFamily === 'serif' ? '"STSong", "Songti SC", "SimSun", serif' : p.fontFamily === 'mono' ? '"Cascadia Mono", "Consolas", monospace' : '"Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
+    '--web-font': p.fontFamily === 'serif' ? '"STSong", "Songti SC", "SimSun", serif'
+      : p.fontFamily === 'wenkai' ? '"LXGW WenKai Screen", "LXGW WenKai", "STSong", "Songti SC", "SimSun", serif'
+      : p.fontFamily === 'mono' ? '"Cascadia Mono", "Consolas", monospace'
+      : '"Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
+    // 页边距只作用非分栏排版；分栏的版心留白仍随 contentWidth（--web-col-pad），页对齐不受影响。
+    '--web-pad': webReading.value.pageMargin === 'narrow' ? 'clamp(12px, 2vw, 28px)'
+      : webReading.value.pageMargin === 'wide' ? 'clamp(40px, 10vw, 120px)'
+      : 'clamp(28px, 6vw, 72px)',
     '--web-width': p.contentWidth === 'narrow' ? '32em' : p.contentWidth === 'wide' ? '46em' : '38em',
     // 分栏时版心改由左右留白控制：栏距取两倍留白，翻页步长才恰好等于一屏宽。
     '--web-col-pad': p.contentWidth === 'narrow' ? 'clamp(40px, 9vw, 120px)' : p.contentWidth === 'wide' ? 'clamp(18px, 3vw, 36px)' : 'clamp(28px, 6vw, 72px)',
@@ -234,6 +241,23 @@ const readingColumns = computed(() =>
   (readingPaged.value ? (webReading.value.columns === 2 && columnsFallback.value ? 1 : webReading.value.columns) : 0),
 )
 const readingChapter = computed(() => readingPage.value?.chapter ?? null)
+/** 站点规则的阅读覆层排版变量：每行一条 `--web-*: 值`，按当前章的 host 匹配（去 www）。 */
+const siteReadingRules = ref<SiteRule[]>([])
+const siteReadingVars = computed<Record<string, string>>(() => {
+  const url = readingPage.value?.url
+  if (!url) return {}
+  let host = ''
+  try { host = new URL(url).hostname.replace(/^www\./i, '') } catch { return {} }
+  const rule = siteReadingRules.value.find((item) => item.host === host)
+  if (!rule?.readingVars) return {}
+  const vars: Record<string, string> = {}
+  for (const line of rule.readingVars.split('\n')) {
+    const match = /^(--web-[a-z0-9-]+)\s*:\s*(.+)$/.exec(line.trim())
+    if (match) vars[match[1]] = match[2]
+  }
+  return vars
+})
+const readingStageStyle = computed(() => ({ ...readingStyle.value, ...siteReadingVars.value }))
 /** 上一章 / 下一章：阅读页上下文优先，找不到时退回可见网页识别到的链接。 */
 const canPrevChapter = computed(() => Boolean(readingChapter.value?.previous || state.value.previousChapter))
 const canNextChapter = computed(() => Boolean(readingChapter.value?.next || state.value.nextChapter))
@@ -1594,6 +1618,7 @@ async function enterReadingMode(url?: string) {
     const settings = await window.api.settings.get()
     readerPrefs.value = settings.reader
     webReading.value = settings.webReading ?? DEFAULT_WEB_READING_PREFS
+    try { siteReadingRules.value = (await window.api.siteRules.list()).rules } catch { siteReadingRules.value = [] }
     ttsRate.value = settings.tts.rate
     ttsAutoNext.value = settings.tts.autoNextChapter
     ttsSource.value = settings.tts.source
@@ -2457,7 +2482,7 @@ onUnmounted(() => {
       ref="readingStage"
       class="web-reading-stage"
       :class="{ paged: readingPaged, 'cols-2': readingColumns === 2, 'tools-hidden': !readingToolsVisible, 'catalog-open': catalogOpen }"
-      :style="readingStyle"
+      :style="readingStageStyle"
       @mousemove="scheduleReadingTools"
       @click.self="readingToolsVisible = !readingToolsVisible"
     >
@@ -2524,6 +2549,10 @@ onUnmounted(() => {
           <button type="button" @click="setReaderPref('fontSize', Math.min(36, readerPrefs.fontSize + 1))">A＋</button>
         </div>
         <div class="web-panel-row">
+          <span>字体</span>
+          <button v-for="font in [{ value: 'serif', label: '宋体' }, { value: 'system', label: '黑体' }, { value: 'mono', label: '等宽' }, { value: 'wenkai', label: '霞鹜文楷' }]" :key="font.value" type="button" :class="{ active: readerPrefs.fontFamily === font.value }" @click="setReaderPref('fontFamily', font.value)">{{ font.label }}</button>
+        </div>
+        <div class="web-panel-row">
           <span>翻页</span>
           <button type="button" :class="{ active: !readingPaged }" @click="setPageLayout('scroll')">滚动</button>
           <button type="button" :class="{ active: readingPaged && readingColumns === 1 }" @click="setPageLayout('single')">单栏</button>
@@ -2535,8 +2564,13 @@ onUnmounted(() => {
           <button type="button" :class="{ active: readerPrefs.contentWidth === 'narrow' }" @click="setReaderPref('contentWidth', 'narrow')">窄</button>
           <button type="button" :class="{ active: readerPrefs.contentWidth === 'medium' }" @click="setReaderPref('contentWidth', 'medium')">中</button>
           <button type="button" :class="{ active: readerPrefs.contentWidth === 'wide' }" @click="setReaderPref('contentWidth', 'wide')">宽</button>
-          <button type="button" :class="{ active: readerPrefs.fontFamily === 'serif' }" @click="setReaderPref('fontFamily', 'serif')">宋体</button>
-          <button type="button" :class="{ active: readerPrefs.fontFamily === 'system' }" @click="setReaderPref('fontFamily', 'system')">黑体</button>
+        </div>
+        <div class="web-panel-row">
+          <span>页边距</span>
+          <button type="button" :class="{ active: webReading.pageMargin === 'narrow' }" @click="setWebReading('pageMargin', 'narrow')">窄</button>
+          <button type="button" :class="{ active: webReading.pageMargin === 'normal' }" @click="setWebReading('pageMargin', 'normal')">标准</button>
+          <button type="button" :class="{ active: webReading.pageMargin === 'wide' }" @click="setWebReading('pageMargin', 'wide')">宽</button>
+          <em class="web-panel-note">只作用阅读覆层，分栏版心仍随「版心」</em>
         </div>
         <div class="web-panel-row">
           <span>行距</span>
@@ -3030,7 +3064,7 @@ onUnmounted(() => {
 
 .web-reading-article {
   box-sizing: border-box; width: min(100%, var(--web-width)); margin: 0 auto;
-  min-height: 100%; padding: 56px clamp(28px, 6vw, 72px) 96px;
+  min-height: 100%; padding: 56px var(--web-pad) 96px;
   background: var(--web-paper); color: var(--web-ink);
   font: var(--web-size)/var(--web-line) var(--web-font); white-space: pre-wrap; overflow-wrap: anywhere;
 }
