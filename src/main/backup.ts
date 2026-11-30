@@ -149,8 +149,12 @@ export async function validateStagedLibrary(root: string, allowEmpty = false): P
   const directories = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('__'))
   if (directories.length === 0 && !allowEmpty) {
     // 纯网页阅读的库只有 web-annotations.json（含 index.json）也没有书目录：照常备份/恢复。
-    const hasWebAnnotations = entries.some((entry) => entry.isFile() && entry.name === 'web-annotations.json')
-    if (!hasWebAnnotations) throw new Error('备份中没有书籍')
+    // 但这条文件是备份仅有的内容，坏 JSON 等于备了个空壳，恢复会清掉旧库：先解析确认有效。
+    const raw = await readFile(join(root, 'web-annotations.json'), 'utf-8')
+    const parsed = JSON.parse(raw) as unknown
+    const items = parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)
+      ? (parsed as { items: unknown[] }).items : []
+    if (items.length === 0) throw new Error('备份中没有书籍')
   }
   const indexedIds = new Set<string>()
   for (const item of index.books as unknown[]) {

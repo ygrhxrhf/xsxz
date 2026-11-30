@@ -132,6 +132,18 @@ describe('backup（书库备份/恢复）', () => {
       // 网页标注也没有的空书库：照旧拒绝备份
       await rm(join(libDir, 'web-annotations.json'), { force: true })
       await expect(createBackup(outDir)).resolves.toMatchObject({ ok: false, message: '书库是空的，没有可备份的内容' })
+
+      // 纯网页备份里 web-annotations.json 坏了：恢复必须拒绝，不能清掉旧库换一个空壳
+      await restoreBackup(created.path)
+      const broken = join(tmpdir(), 'spbf-backup-broken-web.zip')
+      await writeFile(broken, await readFile(created.path))
+      const zipBroken = await JSZip.loadAsync(await readFile(broken))
+      zipBroken.file('web-annotations.json', '{"version":1,"items":[')
+      await writeFile(broken, await zipBroken.generateAsync({ type: 'nodebuffer' }))
+      const before = await listWebAnnotations('https://novel.example/d/1.html')
+      expect(before).toHaveLength(1)
+      await expect(restoreBackup(broken)).resolves.toMatchObject({ ok: false })
+      expect(await listWebAnnotations('https://novel.example/d/1.html')).toHaveLength(1)
     } finally {
       setWebAnnotationsDirForTests(null)
     }
