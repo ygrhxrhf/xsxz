@@ -85,6 +85,19 @@ describe('sanitizeSiteRule', () => {
     expect(JSON.stringify(rule)).not.toContain('should-not-survive')
   })
 
+  it('同步与市场条目保留阅读覆层排版变量', () => {
+    const rule = sanitizeSiteRule({
+      host: 'example.com',
+      body: '.content',
+      readingVars: '--web-col-pad: 12px\n--web-indent: 0',
+    })
+    expect(rule!.readingVars).toBe('--web-col-pad: 12px\n--web-indent: 0')
+    // 仍然只放行 --web- 前缀之外的安全检查由 siteRules 的 asReadingVars 兜底，这里剔除凭据形状字段不变
+    const dirty = sanitizeSiteRule({ host: 'example.com', body: '.content', apiKey: 'sk-x', readingVars: '--web-col-pad: 1px' })
+    expect(JSON.stringify(dirty)).not.toContain('sk-x')
+    expect(dirty!.readingVars).toBe('--web-col-pad: 1px')
+  })
+
   it('host 不可规范化时返回 null', () => {
     expect(sanitizeSiteRule({ host: '' })).toBeNull()
     expect(sanitizeSiteRule(null)).toBeNull()

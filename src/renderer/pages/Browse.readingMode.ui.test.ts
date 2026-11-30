@@ -243,6 +243,8 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain(':style="readingStageStyle"')
     // 进阅读模式时拉一次站点规则，失败清空不挡进门
     expect(source).toContain('siteReadingRules.value = (await window.api.siteRules.list()).rules')
+    // 字体收进独立的「字体」行：版心行不再塞字体快捷按钮
+    expect(source).not.toContain('readerPrefs.fontFamily === \'serif\' }" @click="setReaderPref(\'fontFamily\', \'serif\')"')
   })
 
   it('exposes an independent page margin tier scoped to the overlay', async () => {

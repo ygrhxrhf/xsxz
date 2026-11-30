@@ -2564,8 +2564,6 @@ onUnmounted(() => {
           <button type="button" :class="{ active: readerPrefs.contentWidth === 'narrow' }" @click="setReaderPref('contentWidth', 'narrow')">窄</button>
           <button type="button" :class="{ active: readerPrefs.contentWidth === 'medium' }" @click="setReaderPref('contentWidth', 'medium')">中</button>
           <button type="button" :class="{ active: readerPrefs.contentWidth === 'wide' }" @click="setReaderPref('contentWidth', 'wide')">宽</button>
-          <button type="button" :class="{ active: readerPrefs.fontFamily === 'serif' }" @click="setReaderPref('fontFamily', 'serif')">宋体</button>
-          <button type="button" :class="{ active: readerPrefs.fontFamily === 'system' }" @click="setReaderPref('fontFamily', 'system')">黑体</button>
         </div>
         <div class="web-panel-row">
           <span>页边距</span>
