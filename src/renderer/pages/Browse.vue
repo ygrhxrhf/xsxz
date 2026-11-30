@@ -57,8 +57,6 @@ const webMarkLostIds = ref<Set<string>>(new Set())
 const marksOpen = ref(false)
 const markNoteEditingId = ref('')
 const markNoteDraft = ref('')
-/** 重新定位模式：设置后下一次选区就把选中的区间归到这条丢失标注。 */
-const relocatingMarkId = ref('')
 /** 选区工具条：选中正文后浮出，提供 复制/划线/备注/翻译/问 AI。 */
 const selPopup = ref<{ x: number; y: number; excerpt: string; range: { start: number; end: number; text: string } } | null>(null)
 const noteEditorOpen = ref(false)
@@ -905,8 +903,6 @@ function activateSection(section: BrowseReadingPage | null): void {
   void reloadWebMarks()
   void resolveWebBookDownloaded()
   void ensureReadingCatalog()
-  // 连读到末章且没有下一章：查书架目录快照，当前章之后还有章就提示一次
-  if (!section.chapter?.next) void notifyShelfChaptersAhead(section.url)
 }
 
 async function appendNextSection(): Promise<void> {
@@ -1291,20 +1287,6 @@ async function removeWebMark(item: WebAnnotation) {
   } else message.error(res.message || '删除失败')
 }
 
-/** 把选中的区间归到丢失标注：坐标已经在选区工具条的 range 里。 */
-function relocateLostMarkToSelection(): void {
-  const markId = relocatingMarkId.value
-  const sel = selPopup.value
-  if (!markId || !sel) return
-  relocatingMarkId.value = ''
-  const range = { start: sel.range.start, end: sel.range.end }
-  void window.api.webAnnotations.update(currentMarkUrl.value, markId, range).then(async (res) => {
-    if (!res.ok) { message.error(res.message || '归位失败'); return }
-    await reloadWebMarks()
-    message.success('已归位到新位置')
-  })
-}
-
 function jumpToWebMark(item: WebAnnotation) {
   const index = readingParagraphStarts.value.findIndex((start, i) => {
     const end = start + (readingParagraphs.value[i]?.length ?? 0)
@@ -1606,26 +1588,6 @@ function prefetchNeighborChapter() {
   if (next?.url) void window.api.browse.prefetchChapter(next.url)
 }
 
-/** 读完末章时查书架目录快照：当前章之后还有章就提示一次（每次阅读会话每本书一次）。 */
-const shelfAheadNotified = ref('')
-async function notifyShelfChaptersAhead(chapterUrl: string): Promise<void> {
-  try {
-    const res = await window.api.shelf.list()
-    if (!res.ok) return
-    for (const book of res.books) {
-      const index = book.chapters.findIndex((chapter) => chapter.url === chapterUrl)
-      if (index < 0) continue
-      const ahead = book.chapters.length - 1 - index
-      if (ahead > 0 && shelfAheadNotified.value !== book.id) {
-        shelfAheadNotified.value = book.id
-        message.info(`书架目录里还有 ${ahead} 章没读，点「目录」跳过去`)
-      }
-      return
-    }
-  } catch { /* 书架读不到就保持安静 */ }
-}
-
-
 /** 目录页进不了阅读模式：取目录快照，弹「从第一章开始读」，不把读者丢回网页找第一章。 */
 async function offerFirstChapter() {
   const url = state.value.url
@@ -1713,11 +1675,7 @@ async function changeChapter(direction: 'previous' | 'next', options: { keepAuto
     const link = direction === 'previous' ? readingChapter.value?.previous : readingChapter.value?.next
     const fallback = direction === 'previous' ? state.value.previousChapter?.url : state.value.nextChapter?.url
     const target = link?.url || fallback
-    if (!target) {
-      if (direction === 'next') void notifyShelfChaptersAhead(readingPage.value?.url ?? '')
-      else message.info(direction === 'previous' ? '已经是第一章' : '已经是最后一章')
-      return
-    }
+    if (!target) { message.info(direction === 'previous' ? '已经是第一章' : '已经是最后一章'); return }
     await switchReadingChapter(target, { keepAutoScroll: options.keepAutoScroll })
     return
   }
