@@ -586,7 +586,7 @@
 - 同级 `browse-state.json` 保存最近网页 `{ url, ratio, updatedAt }` 与按规范化域名映射的缩放比例；不属于书库备份。缺失或损坏时按无恢复位置、默认 100% 缩放读取。
 - `browse-state.json` 另存 `readingByUrl`：按 `canonicalizeUrl` 归一后的网页地址映射到阅读模式的 `{ paragraphIndex, scrollRatio, updatedAt }`，最多 200 条（超出按 `updatedAt` 淘汰最旧）。缺这个字段或条目非法时按无位置读取，不影响 `last` 与 `zoomByHost`。
 - 同级 `mirror-state.json` 保存最近一次整站镜像任务（`MirrorProgress`：种子地址、状态、已下/跳过/失败/总数、已扫描页数、发现阶段的书目计划 `plan` 与逐本结果），不属于书库备份。`plan` 让取消或进程中断后能从同一列表页继续；书是否已入库以书库为准，文件里不存「已下过」快照。缺失或损坏时按无历史任务读取，不影响镜像功能；读到遗留的 `running` 时启动阶段降级为 `cancelled` 并标 `interrupted`（界面据 `plan` 与逐本 `results` 决定是否给「继续上次」，该字段只作展示）。写入走原子写：这个文件的唯一用途就是崩溃后续跑，截断的 JSON 等于丢掉整份 `plan`。
-- `settings.json` 的 `webReading` 保存网页阅读模式偏好：`autoSpeed` 为 1–5 的整数（默认 3，越界夹紧、非数值回退默认），`autoPage` 为布尔值（默认 `true`），`columns` 为翻页模式的栏数（`1` 单栏 / `2` 双栏，默认 1；其它值回退 1）。缺失或损坏时补默认，不丢弃其他设置。
+- `settings.json` 的 `webReading` 保存网页阅读模式偏好：`autoSpeed` 为 1–5 的整数（默认 3，越界夹紧、非数值回退默认），`autoPage` 为布尔值（默认 `true`），`columns` 为翻页模式的栏数（`1` 单栏 / `2` 双栏，默认 1；其它值回退 1）。缺失或损坏时补默认，不丢弃其他设置。 `pageMargin` 为页边距档位（`narrow` / `normal` / `wide`，默认 `normal`；非法回退 `normal`），只作用阅读覆层的非分栏排版。
 - `autoBackup.destDir` 为空表示关闭；主进程启动时距上次成功满七天则创建 `spbf-auto-*.zip`，仅保留最近五份自动备份。旧设置缺失时按关闭读取。备份包不含设置与 API Key。
 - `autoUpdateCheck` 保存自动追更偏好：`enabled` 默认 `true`，`intervalHours` 为 1–720 的整数小时（默认 24，越界夹紧、非数值回退）。`lastCheckedAt` 为空或时间戳损坏都视为到期，不会永久不再检查；`lastSummary` 是上次检查的中文摘要，供书库页展示。下载任务在跑、书库正在恢复或已有批量检查时不写时间戳，留给下次启动重试。只检查 `importType === 'download'` 且带 `sourceUrl` 的书；检查会把新章直接补下来。
 - `coverGen` 保存 AI 封面生成偏好：`enabled`（默认 `true`）与 `autoOnImport`（默认 `true`）只接受布尔值；`baseUrl` 只接受 http(s) 并去掉尾部斜杠，留空或非法即「沿用 AI 的地址」；`model` 为非空字符串（默认 `gpt-image-1`，超长截断到 100 字符）；`size` 只接受 `1024x1536` / `1024x1024` / `768x1024`（默认 `1024x1536`）；`style` 默认给一段竖版构图说明，超长截断到 200 字符。保存时逐字段合并，非法值回退**当前有效值**而不是默认值。图片 Key 可选 `coverGenApiKeyEnc`（`coverGenApiKey` 提交后加密落盘，空串清除），未配置时回退 AI 的 `apiKeyEnc`；两者都只在主进程解密，`getSettings` 只回 `coverGenKeyConfigured` 布尔。图片请求只发提示词（书名/题材/梗概），不带正文全文；本字段只影响封面，不影响其他 AI 功能。
@@ -617,6 +617,7 @@
 - 旧规则缺少 `adFilterEnabled` 时浏览页去广告默认开启；`adHideSelectors` 缺省为空。每行一条额外隐藏选择器，无效选择器不影响内置隐藏规则。
 - `previousChapter` 与 `nextChapter` 可选，分别指向本页上一章、下一章的链接元素；旧规则缺少时自动识别。
 - `bodyCleanPatterns` 可选，每行一条正则，命中整段正文即删除（阅读模式与下载共用）。最多 20 行、每行 200 字符；非法正则忽略该行，不影响其它行与内置噪音规则。
+- `readingVars` 可选，每行一条 `--web-*: 值`，覆写网页阅读模式正文容器的排版变量。只认 `--web-` 前缀变量；最多 20 行、每行 160 字符；非法行忽略。
 - 文件内不得存 API Key。
 - `%APPDATA%/spbf/adguard-network.bin` 是从 [AdGuard Base filter](https://filters.adtidy.org/extension/chromium/filters/2.txt) 编译出的本地网络规则缓存；只解析网络规则，不加载浏览器扩展或脚本注入规则。`adguard-network.json` 记录来源和更新时间。应用启动后后台加载缓存，并在缓存超过 8 天时从官方 HTTPS 地址更新。下载或解析失败时保留上次有效缓存；首次离线时只有本地 CSS 隐藏生效。缓存不含浏览历史或 API Key。
 
