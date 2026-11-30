@@ -103,19 +103,4 @@ describe('shared visual shell contract', () => {
     expect(app).toContain('<SettingsPage\n            v-else')
   })
 
-  it('shares one decorative layer (brass accent, canvas pattern, hero/panel) across pages', async () => {
-    const styles = await readRendererSource('styles.css')
-    for (const token of ['--brass:', '--brass-line:', '--olive-glow:', '--dot-grid:', '--sheen:', '--canvas-pattern:'])
-      expect(styles).toContain(token)
-    expect(styles.split('--brass:').length - 1).toBeGreaterThanOrEqual(2)
-    for (const cls of ['.ui-kicker', '.ui-hero', '.ui-stats', '.ui-panel', '.ui-section-title']) expect(styles).toContain(cls)
-    const [library, settings] = await Promise.all(
-      ['Library.vue', 'Settings.vue'].map(async (name) =>
-        (await readFile(new URL(`./pages/${name}`, import.meta.url), 'utf-8')).split('\r\n').join('\n'),
-      ),
-    )
-    expect(library).toContain('class="library-header ui-hero"')
-    expect(library).toContain('class="ui-stats"')
-    expect(settings).toContain('class="settings-header ui-hero"')
-  })
 })

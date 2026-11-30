@@ -145,6 +145,14 @@
 - 全仓收口：`git diff --check` 0；`npm run plan:status` 仍因其他计划/已有及并发未提交改动返回1。未获提交授权，保留所有无关改动，不声称全仓干净。
 - 下一步第一条命令：继续改工具坞时先 `npx vitest run src/renderer/components/RealBookToolbar.ui.test.ts src/renderer/pages/Reader.realBook.ui.test.ts src/renderer/pages/Reader.bookView.ui.test.ts src/renderer/pages/Reader.visual.contract.test.ts`。
 
+## UI 设计体系统一 + 书库重构（2026-12-01，本轮完成）
+
+- 状态：完成——capy#31 已 squash 合并（f4fba27c）。设计体系落 styles.css（--font-serif / --radius-pill / page-head-kicker / page-metrics / seal / panel 骨架类）；Library.vue 整页重构（衬线页头 + 双细线 + 统计条 + 书卡来源印章 + 橄榄绿进度线）；Settings.vue / Browse.vue 页头与侧栏区块头消费同一套语言。
+- 验证：typecheck 0 错；vitest 2495 全绿（backup.test.ts 因 electron 二进制未装失败，装后单独复跑 17 全绿）；build 成功；书库契约 18 条、设置/浏览契约 8 条全绿。
+- 评审：Greptile P2 一条真问题（Settings 页头用了 Library scoped 类名），修复 a9fc9915 后过检合并。
+- 下一步第一条命令：`git log --oneline -3` 复核；后续如继续统一 Reader/其余组件样式，从 styles.css 骨架类出发。
+- 未验证：真机观感（浅色/深色两套皮肤下的实际渲染）留待日常使用时校准。
+
 ## 网页阅读 M4（2026-12-01，本轮完成）
 
 - 状态：M4 全部完成——capy#28 已合并（M4.1～M4.5：排版面板、标注抽屉、目录、AI 指南、搜索条拆成 browse/ 组件 + useWebReading 组合式单一真源；评审修复 f7669261：搜索条输入法组合期、AI 指南按钮样式）。

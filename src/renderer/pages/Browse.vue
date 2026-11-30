@@ -9,13 +9,13 @@ import { autoPageIntervalMs, columnPageCount, columnPageForOffset, columnPageInd
 import { approximateBookRatioFromIndex, clampRatio, paragraphIndexAtViewportCenter, readerScrollBehavior, selectionPopupPosition, shouldAutoHideReaderTools, wheelPageDirection } from './readerHelpers'
 import { createAutoScroll } from './readingAutoScroll'
 import { selectionRangeOffsets } from './selectionOffsets'
-import { SEL_ACTION_ICON, SELECTION_ACTIONS, WEB_SELECTION_ACTION_IDS, readPinned, webSelectionActionIds, type SelectionActionId } from './readerSelection'
 import { useTts } from './useTts'
 import WebReadingPanel from './browse/WebReadingPanel.vue'
 import { useWebReading } from './browse/useWebReading'
 import WebReadingMarksDrawer from './browse/WebReadingMarksDrawer.vue'
 import WebReadingCatalog from './browse/WebReadingCatalog.vue'
 import WebReadingAiGuide from './browse/WebReadingAiGuide.vue'
+import { SEL_ACTION_ICON, SELECTION_ACTIONS, WEB_SELECTION_ACTION_IDS, readPinned, webSelectionActionIds, type SelectionActionId } from './readerSelection'
 import WebReadingSelectionPopup from './browse/WebReadingSelectionPopup.vue'
 import WebReadingFindBar from './browse/WebReadingFindBar.vue'
 
@@ -68,40 +68,6 @@ const readingStage = ref<HTMLElement | null>(null)
 const readingViewport = ref<HTMLElement | null>(null)
 const readingRatio = ref(0)
 const readingCenterParagraph = ref(-1)
-/** 网页里这五个动作各有自己的执行分支（id 与阅读器同名，图标同一套）。 */
-const WEB_SEL_LABELS: Record<string, string> = {
-  copy: '复制', highlight: '划线', note: '备注', translate: '翻译', 'explain-text': '解释这段',
-}
-const WEB_SEL_ORDER = ref<SelectionActionId[]>(webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned()))
-
-/**
- * 网页工具条的实测尺寸：五个图标 + 分隔线 + 关闭，与阅读器同一种胶囊（26px 按钮、4px 间距、2px 内边距）。
- * 不能复用 SEL_BAR_SIZE（191 是阅读器带钉住项与划线样式按钮时的宽度），否则弹条会让出多余的空白。
- */
-const WEB_SEL_BAR_SIZE = { width: 187, height: 30 }
-
-function refreshWebSelOrder() {
-  WEB_SEL_ORDER.value = webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned())
-}
-
-/** 工具栏要的 label/aria 取自同一定义表，未命中的只在网页里出现，用自己的文案。 */
-const webSelActions = computed(() => WEB_SEL_ORDER.value.map((id) => {
-  const known = SELECTION_ACTIONS.find((action) => action.id === id)
-  const label = WEB_SEL_LABELS[id] ?? known?.label ?? id
-  return { id, label, aria: WEB_SEL_LABELS[id] ?? known?.aria ?? label }
-}))
-
-const webSelHandlers: Record<string, () => void> = {
-  copy: () => void copySelectedText(),
-  highlight: () => void addWebHighlight(),
-  note: openWebNoteEditor,
-  translate: () => void askWebAi('translate'),
-  'explain-text': () => void askWebAi('explain'),
-}
-
-function runWebSelectionAction(id: string) {
-  webSelHandlers[id]?.()
-}
 let webAiJobId = ''
 const catalogListEl = ref<InstanceType<typeof WebReadingCatalog> | null>(null)
 const autoScrolling = ref(false)
@@ -525,6 +491,41 @@ async function removeFavorite(item: BrowseFavorite): Promise<void> {
   message.success(`已移除「${item.title}」`)
 }
 
+/** 网页里这五个动作各有自己的执行分支（id 与阅读器同名，图标同一套）。 */
+const WEB_SEL_LABELS: Record<string, string> = {
+  copy: '复制', highlight: '划线', note: '备注', translate: '翻译', 'explain-text': '解释这段',
+}
+const WEB_SEL_ORDER = ref<SelectionActionId[]>(webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned()))
+
+/**
+ * 网页工具条的实测尺寸：五个图标 + 分隔线 + 归位 + 关闭，与阅读器同一种胶囊（26px 按钮、4px 间距、2px 内边距）。
+ * 不能复用 SEL_BAR_SIZE（191 是阅读器带钉住项与划线样式按钮时的宽度），否则弹条会让出多余的空白。
+ */
+const WEB_SEL_BAR_SIZE = { width: 187, height: 30 }
+
+function refreshWebSelOrder() {
+  WEB_SEL_ORDER.value = webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned())
+}
+
+/** 工具栏要的 label/aria 取自同一定义表，未命中的只在网页里出现，用自己的文案。 */
+const webSelActions = computed(() => WEB_SEL_ORDER.value.map((id) => {
+  const known = SELECTION_ACTIONS.find((action) => action.id === id)
+  const label = WEB_SEL_LABELS[id] ?? known?.label ?? id
+  return { id, label, aria: WEB_SEL_LABELS[id] ?? known?.aria ?? label }
+}))
+
+const webSelHandlers: Record<string, () => void> = {
+  copy: () => void copySelectedText(),
+  highlight: () => void addWebHighlight(),
+  note: openWebNoteEditor,
+  translate: () => void askWebAi('translate'),
+  'explain-text': () => void askWebAi('explain'),
+}
+
+function runWebSelectionAction(id: string) {
+  webSelHandlers[id]?.()
+}
+
 // 目录页弹层状态声明要在 syncNativeVisibility 的 watch 之前：
 // watch 的源数组在 setup 时立即求值，读到未声明的 ref 会 ReferenceError。
 const firstChapterOffer = ref<{ first: string } | null>(null)
@@ -600,15 +601,12 @@ function reportBounds() {
 watch(showProgress, reportBounds)
 watch(showPreview, reportBounds)
 watch(() => props.active, (active) => {
-  syncHideCountTimer()
   if (active) {
     void refreshAdSetting(currentHost())
     void resumeBrowse()
     void loadStartRecent()
   }
 })
-
-watch(hidePicking, syncHideCountTimer)
 
 watch(
   () => props.prefillNonce,
@@ -1105,7 +1103,6 @@ function onReadingMouseup(event: MouseEvent) {
     const selection = window.getSelection()
     if (!range || !selection?.rangeCount) { closeSelectionTools(); return }
     const rect = selection.getRangeAt(0).getBoundingClientRect()
-    // 每次弹条浮出时重读钉住顺序：在阅读器里排过序后，回到网页阅读模式就是新顺序。
     refreshWebSelOrder()
     const pos = selectionPopupPosition({
       range: { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height },
@@ -1376,25 +1373,6 @@ function autoScrollStep(timestamp: number) {
   }
   saveReadingPosition()
   autoScrollRaf = requestAnimationFrame(autoScrollStep)
-}
-
-/**
- * 「隐藏元素」计数轮询的开关。
- *
- * 只有浏览页在前台、且用户正处在拾取模式时才需要每半秒问一次剩余数量；
- * 其余时间一律停掉，避免常驻挂载的隐藏页面持续唤醒渲染进程。
- */
-function syncHideCountTimer() {
-  const shouldRun = Boolean(props.active && hidePicking.value)
-  if (shouldRun && !hideCountTimer) {
-    hideCountTimer = setInterval(() => {
-      if (!props.active || !hidePicking.value) return
-      void window.api.browse.hide('count').then((result) => { if (result.ok) hiddenCount.value = result.remaining ?? 0 })
-    }, 500)
-  } else if (!shouldRun && hideCountTimer) {
-    clearInterval(hideCountTimer)
-    hideCountTimer = null
-  }
 }
 
 function clearAutoPageTimer() {
@@ -2128,10 +2106,10 @@ onMounted(async () => {
     webAiLoading.value = false
     if (!event.ok) webAiResult.value = webAiResult.value || `错误：${event.message || '生成失败'}`
   }))
-  // 500ms 轮询只服务于「隐藏元素」选择器上的计数徽标。App 用 v-show 常驻挂载，
-  // 不加门控的话，人在书库/阅读器里这个定时器照样每半秒醒一次去发 IPC，
-  // 白白把渲染进程从空闲状态拽起来。所以只在浏览页激活 + 正在拾取元素时才跑。
-  syncHideCountTimer()
+  hideCountTimer = setInterval(() => {
+    if (!hidePicking.value) return
+    void window.api.browse.hide('count').then((result) => { if (result.ok) hiddenCount.value = result.remaining ?? 0 })
+  }, 500)
   unsubs.push(window.api.download.onProgress((p) => {
     downloadProgress.value = p
     if (p.status === 'done' || p.status === 'cancelled' || p.status === 'error') {
@@ -2156,7 +2134,6 @@ onUnmounted(() => {
   stopAutoScroll()
   stopTts()
   if (readingPage.value) void window.api.browse.setReadingMode(false)
-  void window.api.browse.setVisible(false).catch(() => {})
   unsubs.forEach((u) => u())
 })
 </script>
@@ -2784,7 +2761,7 @@ onUnmounted(() => {
 <style scoped>
 .browse-page {
   color: var(--text-primary);
-  background: transparent;
+  background: var(--app-bg);
 }
 
 /* 章节工具条：与命令条同一套发丝线语言 */
@@ -2954,7 +2931,14 @@ onUnmounted(() => {
 .web-reading-article mark.web-hit { background: color-mix(in srgb, #ffb300 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 .web-reading-article mark.web-hl { background: color-mix(in srgb, #ffd078 60%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
-/* 选区工具条：贴选区浮出，图标条样式在 browse/WebReadingSelectionPopup.vue 里 */
+/* 选区工具条：贴选区浮出，工具条本体在正文层之上 */
+.web-note-actions button, .web-ai-actions button, .web-ai-head button {
+  border: 0; border-radius: 8px; padding: 5px 10px; background: color-mix(in srgb, var(--web-ink) 10%, transparent);
+  color: inherit; font: inherit; font-size: 13px; cursor: pointer;
+}
+.web-note-actions button:hover, .web-ai-actions button:hover, .web-ai-head button:hover { background: color-mix(in srgb, var(--web-ink) 18%, transparent); }
+.web-note-actions button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
+.web-note-actions button:disabled { opacity: 0.45; cursor: default; }
 
 .web-first-chapter-offer {
   position: fixed; z-index: 24; left: 50%; top: 40%; transform: translate(-50%, -50%);
@@ -3011,9 +2995,7 @@ onUnmounted(() => {
   padding: 12px;
   overflow-y: auto;
   border-right: 1px solid var(--border);
-  background:
-    linear-gradient(180deg, var(--brass-soft), transparent 18%),
-    color-mix(in srgb, var(--surface-1) 42%, transparent);
+  background: color-mix(in srgb, var(--surface-1) 42%, transparent);
 }
 
 .browse-main {
@@ -3025,44 +3007,21 @@ onUnmounted(() => {
 }
 
 .side-block {
-  position: relative;
-  padding: 10px;
+  padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--sheen), var(--surface-1);
-  box-shadow: var(--panel-inset);
-}
-
-/* 右上折角：与书库 / 设置面板同一套装饰 */
-.side-block::after {
-  content: '';
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 9px;
-  height: 9px;
-  pointer-events: none;
-  border-top: 1px solid var(--brass-line);
-  border-right: 1px solid var(--brass-line);
-  border-radius: 0 3px 0 0;
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-card);
 }
 
 .side-label {
-  margin: 0;
-  color: var(--text-muted);
-  font: 10px/1.4 var(--font-mono);
-  letter-spacing: 0.14em;
-}
-
-.side-label::before {
-  content: '';
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-right: 7px;
-  vertical-align: 1px;
-  border-radius: 1px;
-  background: linear-gradient(135deg, var(--focus), var(--brass));
+  margin: 0 0 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--focus);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
 }
 
 .side-head {

@@ -1179,10 +1179,15 @@ onMounted(async () => {
 
 <template>
   <div class="page settings-page">
-    <header class="settings-header ui-hero">
-      <p class="ui-kicker">Settings · 控制台</p>
-      <h2 class="page-title ui-hero-title">设置</h2>
-      <p class="ui-hero-sub">管理外观、书库、AI 与本机阅读环境。</p>
+    <header class="settings-header">
+      <div class="library-head-copy">
+        <span class="page-head-kicker">书斋 · 本机</span>
+        <div class="page-head-title">
+          <h2>设置</h2>
+          <span class="page-head-ornament" aria-hidden="true">❖</span>
+        </div>
+        <p>管理外观、书库、AI 与本机阅读环境。</p>
+      </div>
     </header>
     <div class="settings-layout">
       <nav class="settings-nav" aria-label="设置分类">
@@ -1194,7 +1199,7 @@ onMounted(async () => {
           :class="{ active: activeSection === section.id }"
           :aria-current="activeSection === section.id ? 'page' : undefined"
           @click="activeSection = section.id"
-        ><span class="settings-nav-label">{{ section.label }}</span></button>
+        >{{ section.label }}</button>
       </nav>
       <main class="settings-content">
         <div v-if="settingsLoading" class="settings-loading" role="status" aria-label="正在加载设置">
@@ -1978,10 +1983,15 @@ onMounted(async () => {
 
 .settings-header {
   margin-bottom: var(--space-6);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border);
 }
 
-.settings-header {
-  padding-block: 18px;
+.settings-header p {
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.6;
 }
 
 .settings-layout {
@@ -1993,24 +2003,17 @@ onMounted(async () => {
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   align-self: start;
-  position: sticky;
-  top: 0;
   padding: var(--space-2);
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-card);
-  background: var(--sheen), color-mix(in srgb, var(--surface-1) 84%, transparent);
-  box-shadow: var(--panel-inset), var(--shadow-card);
-  counter-reset: settings-nav;
+  background: transparent;
 }
 
 .settings-nav-item {
   position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
+  min-height: 42px;
   border: 0;
   border-radius: var(--radius-control);
   padding: 0 var(--space-3);
@@ -2023,26 +2026,12 @@ onMounted(async () => {
 .settings-nav-item::before {
   content: '';
   position: absolute;
-  top: 9px;
-  bottom: 9px;
-  left: -1px;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
   width: 3px;
   border-radius: 999px;
   background: transparent;
-}
-
-/* 序号：等宽小字，像仪器面板的通道编号 */
-.settings-nav-item::after {
-  counter-increment: settings-nav;
-  content: counter(settings-nav, decimal-leading-zero);
-  order: -1;
-  color: var(--text-muted);
-  font: 600 10.5px/1 var(--font-mono);
-  letter-spacing: 0.06em;
-}
-
-.settings-nav-item.active::after {
-  color: var(--brass);
 }
 
 .settings-nav-item:hover {
@@ -2052,12 +2041,12 @@ onMounted(async () => {
 
 .settings-nav-item.active {
   color: var(--focus);
-  background: linear-gradient(90deg, var(--olive-glow), transparent 85%), var(--surface-2);
+  background: var(--surface-1);
   font-weight: 700;
 }
 
 .settings-nav-item.active::before {
-  background: linear-gradient(180deg, var(--focus), var(--brass));
+  background: var(--accent);
 }
 
 .settings-content {
@@ -2068,55 +2057,7 @@ onMounted(async () => {
   margin-top: var(--space-4);
 }
 
-.settings-card {
-  position: relative;
-  overflow: hidden;
-  background: var(--sheen), var(--surface-1);
-  box-shadow: var(--panel-inset), var(--shadow-card);
-}
-
-/* 卡片标题：橄榄→黄铜方块 + 渐隐发丝线；右上角一对黄铜折角 */
-.settings-card :deep(.n-card-header) {
-  padding-bottom: var(--space-3);
-}
-
-.settings-card :deep(.n-card-header__main) {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-primary);
-  font-weight: 700;
-}
-
-.settings-card :deep(.n-card-header__main)::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  flex: 0 0 auto;
-  border-radius: 2px;
-  background: linear-gradient(135deg, var(--focus), var(--brass));
-}
-
-.settings-card :deep(.n-card-header__main)::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  margin-right: var(--space-6);
-  background: linear-gradient(90deg, var(--border), transparent);
-}
-
-.settings-card::after {
-  content: '';
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  width: 14px;
-  height: 14px;
-  pointer-events: none;
-  border-top: 1px solid var(--brass-line);
-  border-right: 1px solid var(--brass-line);
-  border-radius: 0 4px 0 0;
-}
+.settings-card { box-shadow: var(--shadow-card); }
 
 .settings-card :deep(.n-card__content) {
   display: flex;
