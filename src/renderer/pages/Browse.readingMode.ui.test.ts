@@ -248,11 +248,12 @@ describe('Browse web reading mode contract', () => {
 
   it('falls back to single column when the window is too narrow for two', async () => {
     const source = await browseSource()
-    // 窄窗双栏自动回退（已拍板）：测量每栏可读宽度，低于 300px 临时回单栏并提示，偏好不落盘改动
+    // 窄窗双栏自动回退（已拍板）：测量每栏可读宽度，低于 300px 临时回单栏，偏好不落盘改动
     expect(source).toContain('const MIN_COLUMN_WIDTH = 300')
     expect(source).toContain('function measureColumnsFit(): void')
     expect(source).toContain('webReading.value.columns === 2 && columnsFallback.value ? 1 : webReading.value.columns')
-    expect(source).toContain('窗口太窄，双栏已临时改为单栏')
+    expect(source).toContain('columnsFallback.value = next')
+    expect(source).not.toContain('窗口太窄，双栏已临时改为单栏')
     expect(source).toContain('measureColumnsFit()')
     // 翻页判定翻转、DOM 落地后再量：从滚动切双栏也能触发窄窗回退；回退布局落地后再还原锚点
     expect(source).toContain('void nextTick(() => {\n    measureColumnsFit()')

@@ -117,7 +117,6 @@ function measureColumnsFit(): void {
   const gap = Number.parseFloat(cs.columnGap) || 0
   const width = (article.clientWidth - pad - gap) / 2
   const next = width < MIN_COLUMN_WIDTH
-  if (next && !columnsFallback.value) message.info('窗口太窄，双栏已临时改为单栏')
   columnsFallback.value = next
   if (next) {
     // 栏数变了，同一 scrollLeft 落到不同段落：翻回布局落地后按段落锚点还原，

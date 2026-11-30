@@ -867,7 +867,6 @@ async function restorePromptDefault() {
     promptUndo.value = { ...promptUndo.value, [kind]: before }
     msg.value = '已恢复默认提示词'
     msgType.value = 'success'
-    message.success('已恢复默认提示词')
   } catch (e: unknown) {
     msg.value = String(e)
     msgType.value = 'error'

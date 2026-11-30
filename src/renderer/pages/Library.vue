@@ -1892,7 +1892,7 @@ onUnmounted(() => {
       style="width:min(640px, 92vw)"
       @update:show="(open: boolean) => { if (!open) overviewBookId = null }"
     >
-      <p class="book-overview-heading">含剧透，阅读前请注意 <span>含剧透</span></p>
+      <p class="book-overview-heading">全书概览 <span>含剧透</span></p>
       <p class="book-overview-dialog-text">{{ overviewBook?.overview?.text }}</p>
     </n-modal>
     <n-modal

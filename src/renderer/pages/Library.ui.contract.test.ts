@@ -275,7 +275,8 @@ describe('Library comfortable card contract', () => {
     expect(source).toContain(':show="Boolean(overviewBook?.overview?.text)"')
     expect(source).toContain('全书概览 · ${overviewBook?.title || \'\'}')
     expect(source).toContain('class="book-overview-dialog-text"')
-    expect(source).toContain('含剧透，阅读前请注意')
+    expect(source).toContain('<p class="book-overview-heading">全书概览 <span>含剧透</span></p>')
+    expect(source).not.toContain('含剧透，阅读前请注意')
     expect(source).toContain('@update:show="(open: boolean) => { if (!open) overviewBookId = null }"')
     // 概览状态由主进程推过来后要重新拉列表。
     expect(source).toContain('window.api.bookOverview.onChanged(() => { void refresh() })')
