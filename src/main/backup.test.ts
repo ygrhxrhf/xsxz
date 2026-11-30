@@ -14,6 +14,7 @@ import {
   writeChapterFile,
 } from './library'
 import { backupFileName, createBackup, restoreBackup, recoverInterruptedRestore } from './backup'
+import { addWebAnnotation, listWebAnnotations, setWebAnnotationsDirForTests } from './webAnnotations'
 import { setAtomicWriteBeforeCommitForTests } from './atomicFile'
 
 // 保留真实文件系统实现，用可配置导出承载单用例 spy（原生 ESM 导出不可重定义）。
@@ -81,6 +82,31 @@ describe('backup（书库备份/恢复）', () => {
     expect(back.chapters[0].status).toBe('ready')
     const ch = await import('./library').then((m) => m.readChapter('d_keep_a', 'c0001'))
     expect(ch.body).toBe('正文一')
+  })
+
+  it('备份与恢复覆盖书库根目录的 web-annotations.json', async () => {
+    await seedBook('d_anno_a', '书甲')
+    setWebAnnotationsDirForTests(libDir)
+    try {
+      await addWebAnnotation({ url: 'https://novel.example/c/1.html', kind: 'highlight', start: 1, end: 5, excerpt: '划线一条' })
+      const outDir = join(tmpdir(), 'spbf-backup-out')
+      const created = await createBackup(outDir)
+      expect(created.ok).toBe(true)
+      if (!created.ok) return
+      const zip = await JSZip.loadAsync(await readFile(created.path))
+      expect(zip.file('web-annotations.json')).toBeTruthy()
+
+      // 清空书库后恢复：标注文件跟着书库整体就位，内存态被清掉后重读
+      for (const ent of await readdir(libDir)) {
+        await rm(join(libDir, ent), { recursive: true, force: true })
+      }
+      const restored = await restoreBackup(created.path)
+      expect(restored.ok).toBe(true)
+      const items = await listWebAnnotations('https://novel.example/c/1.html')
+      expect(items.map((a) => a.excerpt)).toEqual(['划线一条'])
+    } finally {
+      setWebAnnotationsDirForTests(null)
+    }
   })
 
   it('rejects zips without index.json and non-zip files with Chinese messages', async () => {

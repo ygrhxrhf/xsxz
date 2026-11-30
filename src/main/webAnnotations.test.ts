@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -121,6 +121,59 @@ describe('webAnnotations（网页阅读模式标注）', () => {
     await addWebAnnotation({ url: URL_A, kind: 'highlight', start: 1, end: 5, excerpt: '风从山口' })
     const result = await exportAllWebAnnotations(dir)
     expect(result.count).toBe(1)
+    expect(result.path).toMatch(/web-annotations-\d{8}-\d{6}\.md$/)
+  })
+
+  it('migrates the legacy userData file to the library root once', async () => {
+    const legacyDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-legacy-'))
+    const libDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-lib-'))
+    try {
+      await writeFile(join(legacyDir, 'web-annotations.json'), JSON.stringify({
+        version: 1,
+        items: [
+          { id: 'a', url: URL_A, kind: 'highlight', start: 1, end: 5, excerpt: '旧划线', createdAt: '2026-01-01T00:00:00.000Z' },
+          { id: 'bad', url: 'not-a-url', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-01-02T00:00:00.000Z' },
+        ],
+      }), 'utf-8')
+      setWebAnnotationsDirForTests(libDir, legacyDir)
+
+      const items = await listWebAnnotations(URL_A)
+      expect(items.map((a) => a.id)).toEqual(['a'])
+      // 迁移一次性完成：新位置有文件，旧位置清空
+      const moved = JSON.parse(await readFile(join(libDir, 'web-annotations.json'), 'utf-8')) as { items: { id: string }[] }
+      expect(moved.items.map((a) => a.id)).toEqual(['a'])
+      await expect(stat(join(legacyDir, 'web-annotations.json'))).rejects.toThrow()
+    } finally {
+      setWebAnnotationsDirForTests(null)
+      await rm(legacyDir, { recursive: true, force: true })
+      await rm(libDir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the legacy file when the library root already has its own file', async () => {
+    const legacyDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-legacy-'))
+    const libDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-lib-'))
+    try {
+      await writeFile(join(legacyDir, 'web-annotations.json'), JSON.stringify({
+        version: 1,
+        items: [{ id: 'old', url: URL_B, kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-01-01T00:00:00.000Z' }],
+      }), 'utf-8')
+      await writeFile(join(libDir, 'web-annotations.json'), JSON.stringify({
+        version: 1,
+        items: [{ id: 'new', url: URL_A, kind: 'highlight', start: 1, end: 2, excerpt: '新划线', createdAt: '2026-01-03T00:00:00.000Z' }],
+      }), 'utf-8')
+      setWebAnnotationsDirForTests(libDir, legacyDir)
+
+      // 新位置为准：只看到新文件的条目，旧文件原样保留
+      expect((await listWebAnnotations(URL_A)).map((a) => a.id)).toEqual(['new'])
+      expect((await listWebAnnotations(URL_B))).toHaveLength(0)
+      const legacy = JSON.parse(await readFile(join(legacyDir, 'web-annotations.json'), 'utf-8')) as { items: { id: string }[] }
+      expect(legacy.items.map((a) => a.id)).toEqual(['old'])
+    } finally {
+      setWebAnnotationsDirForTests(null)
+      await rm(legacyDir, { recursive: true, force: true })
+      await rm(libDir, { recursive: true, force: true })
+    }
   })
 
   it('drops illegal items on read and caps the file', async () => {

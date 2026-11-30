@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, normalize, relative, resolve, win32 } from '
 import { randomUUID } from 'node:crypto'
 import JSZip from 'jszip'
 import { getLibraryPath, rebuildIndex } from './library'
+import { resetWebAnnotationsCache } from './webAnnotations'
 import { getSettings, updateSettings } from './settings'
 
 const SKIP_DIRS = new Set(['__trash__', '__tmp__'])
@@ -280,6 +281,8 @@ export async function restoreBackup(
     await move(staged, lib)
     switched = true
     await rebuildIndex()
+    // 恢复整体替换了书库目录，含 web-annotations.json：内存态指向旧书库内容，清掉后下次读盘重读。
+    resetWebAnnotationsCache()
     if (movedOld) {
       await rm(previous, { recursive: true, force: true }).catch((error: unknown) => {
         console.warn('恢复已完成，但旧书库临时目录清理失败：', previous, error)

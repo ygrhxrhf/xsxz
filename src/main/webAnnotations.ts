@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { app } from 'electron'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteText } from './atomicFile'
+import { getLibraryPath } from './library'
 import { canonicalizeUrl } from '../shared/urlHash'
 import type { WebAnnotation, WebAnnotationUpdate } from '../shared/types'
 
@@ -13,7 +14,9 @@ import type { WebAnnotation, WebAnnotationUpdate } from '../shared/types'
  * 所以另立一份按 URL 归属的存储，沿用 `browse-state.json` 的先例（同用
  * `canonicalizeUrl` 归一地址）。坐标空间与本地一致：规范化正文。
  *
- * 磁盘格式见 `docs/disk-schema.md` 的「web-annotations.json」。
+ * 文件落书库根目录，随书库备份/恢复走；旧版放在 userData 根目录，
+ * 首次读盘时一次性迁移（见 load）。磁盘格式见 `docs/disk-schema.md` 的
+ * 「web-annotations.json」。
  */
 const FILE_VERSION = 1
 export const WEB_ANNOTATION_LIMIT = 5000
@@ -26,15 +29,28 @@ interface WebAnnotationsFile {
 let state: WebAnnotationsFile | null = null
 let pending: Promise<void> = Promise.resolve()
 let overrideDir: string | null = null
+let overrideLegacyDir: string | null = null
 
-export function setWebAnnotationsDirForTests(dir: string | null): void {
+export function setWebAnnotationsDirForTests(dir: string | null, legacyDir: string | null = dir): void {
   overrideDir = dir
+  overrideLegacyDir = legacyDir
   state = null
   pending = Promise.resolve()
 }
 
 function filePath(): string {
-  return join(overrideDir ?? app.getPath('userData'), 'web-annotations.json')
+  return join(overrideDir ?? getLibraryPath(), 'web-annotations.json')
+}
+
+/** 旧版文件位置：userData 根目录。迁移完成后这个位置不再使用。 */
+function legacyFilePath(): string {
+  return join(overrideLegacyDir ?? app.getPath('userData'), 'web-annotations.json')
+}
+
+/** 书库恢复整体替换了目录，内存态会指向旧书库的内容：恢复成功后清掉，下次读盘重读。 */
+export function resetWebAnnotationsCache(): void {
+  state = null
+  pending = Promise.resolve()
 }
 
 /** 地址归一：与阅读位置同一个键，非法地址返回 null。 */
@@ -65,16 +81,35 @@ function isValidItem(value: unknown): value is WebAnnotation {
 async function load(): Promise<WebAnnotationsFile> {
   if (state) return state
   let raw: unknown
+  let migrated = false
   try {
     raw = JSON.parse(await readFile(filePath(), 'utf-8'))
-  } catch {
-    raw = {}
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      raw = await readLegacyRaw()
+      migrated = raw !== null
+    } else {
+      raw = {}
+    }
   }
   const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const items = Array.isArray(input.items) ? input.items.filter(isValidItem) : []
   items.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   state = { version: FILE_VERSION, items: items.slice(-WEB_ANNOTATION_LIMIT) }
+  if (migrated) {
+    // 一次性迁移：先写进书库根目录成功，再清掉 userData 的旧文件；写失败就保留旧文件，下次再迁。
+    await save().catch(() => {})
+    await rm(legacyFilePath()).catch(() => {})
+  }
   return state
+}
+
+async function readLegacyRaw(): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(legacyFilePath(), 'utf-8'))
+  } catch {
+    return null
+  }
 }
 
 function save(): Promise<void> {
