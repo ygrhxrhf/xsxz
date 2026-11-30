@@ -2,10 +2,10 @@
 
 ## 网页阅读 M4（2026-12-01，进行中）
 
-- 状态：M4.1 排版面板拆出 `browse/WebReadingPanel.vue`（props + emits，scoped CSS 一并搬）已提交；
-  typecheck 0，`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts` 21/21 绿。Browse.vue 保留 AI 面板共用的 .web-panel-row 样式。
-- 下一步第一条命令：M4.2 标注抽屉拆 `browse/WebReadingMarksDrawer.vue`，先 grep 抽屉模板边界。
-- 未验证：M4.2～M4.7、全量 npm test、build、PR 合并。
+- 状态：M4 全部完成——M4.1 排版面板、M4.2 标注抽屉、M4.3 目录面板、M4.4 AI 指南/选区工具条/搜索条、M4.5 useWebReading 组合式（阅读状态单一真源，Browse.vue 解构接入）。
+  typecheck 0、契约测试 21/21 绿、全量 2512 全绿、build 通过；每步一提交（3aa42547～961dc7dc）。
+- 下一步第一条命令：开 PR（capy/m4 → master）并按长期授权合并。
+- 未验证：PR 合并。
 
 ## 势力分组与关系链（2026-11-29，本轮完成）
 
