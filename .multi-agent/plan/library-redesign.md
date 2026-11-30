@@ -14,7 +14,7 @@
       - 验：`npm run build` → 退出码 0；vitest → 通过
 - [x] 4. 视觉验证：Electron 启动书库页截图（浅色 + 深色），确认新设计渲染、无布局破坏
       - 验：截图文件存在且经检查
-- [ ] 5. 提交 + PR：`git commit` → `pr_create` → `gh pr merge --auto --squash`
+- [x] 5. 提交 + PR：`git commit` → `pr_create` → `gh pr merge --auto --squash`
       - 验：`git log --oneline -1`；PR 链接
 
 ## 不做
@@ -24,4 +24,4 @@
 
 ## 断点记录
 
-- 状态：进行中（步骤 1-3 已完成：typecheck/build/vitest 全过，exit 0；剩视觉验证与提交 PR）
+- 状态：完成（PR #33 已开并挂 auto-merge squash；build/typecheck/vitest/截图全过）
