@@ -21,8 +21,8 @@
 - [x] 4. 全量验证：typecheck 0；npm test 全绿；build 通过
   - 验：`npm run typecheck` 0；`npm test` → 238 文件 2502 条全绿；`npm run build` 通过
 
-- [ ] 5. PR 并按仓库长期授权合并
-  - 验：PR 链接
+- [x] 5. PR 并按仓库长期授权合并
+  - 验：#24 已合并（`gh pr view 24 --json state,mergeCommit` → MERGED + cedaeb99）；Greptile 首轮 3 条 finding（规则编辑丢字段 / 云同步丢字段 / 字体按钮重复）全部修复并 resolve，必需检查全绿
 
 ## 不做（显式出范围）
 
@@ -36,6 +36,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：进行中
-- 下一步第一条命令：npm run typecheck
-- 未验证项：全部
+- 状态：已完成——#24 已合并，squash 提交 cedaeb99；Greptile 首轮 3 条 finding 全部修复并 resolve，必需检查全绿
+- 下一步：M3 书架与标注闭环（方案 docs/网页阅读模式设计方案.md）；真站点手测留合并后走查
+- 未验证项：真站点手测（字体切换 / 页边距档位 / 站点 readingVars 生效）

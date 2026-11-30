@@ -744,10 +744,11 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 计划：`.multi-agent/plan/reader-toolbar-ia.md`。
 - 未验证：Electron 界面未点开走查。
 
-## 网页阅读模式 M2（2026-11-30，PR 中）
+## 网页阅读模式 M2（2026-11-30，已合并）
 
-- 做到哪：M2 三项全部落地，4 个提交（3811d174 M2.1 字体选择 / 60fd6e54 M2.3 页边距档位 /
-  e6c19fbf M2.2 站点规则覆写阅读覆层排版变量 / 6f8f0f1c 契约文档）。
-- 验证：契约 28 条 + 全量 vitest 2502 条全绿（首轮 3 个失败为并发偶发，复跑干净）；typecheck 0；build 通过。
-- 未验证：真站点手测（字体切换 / 页边距档位 / 站点 readingVars 生效），留合并后走查。
-- 下一步：PR 合并后进入 M3（书架与标注闭环）；方案 docs/网页阅读模式设计方案.md。
+- 合并：#24 squash 为提交 cedaeb99 上 master（必需检查全绿、Greptile 重审通过后按长期授权合并）。
+- 评审：Greptile 首轮 3 条 finding 全修——设置页站点规则编辑保留 readingVars（补表单字段与四条路径）、
+  云同步/市场条目白名单放行 readingVars（ruleMarket + 测试）、版心行旧字体快捷按钮移除（收进独立「字体」行）。
+- 验证：契约 61 条（readingMode 18 + siteRules 10 + ruleMarket 新断言）+ 全量 vitest 2502 条全绿；typecheck 0；build 0。
+- 未验证：真站点手测（字体切换 / 页边距档位 / 站点 readingVars 生效），合并后走查。
+- 下一步：M3 书架与标注闭环，方案 docs/网页阅读模式设计方案.md。
