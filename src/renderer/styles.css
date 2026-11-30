@@ -91,6 +91,9 @@ body {
     radial-gradient(46% 40% at 100% 0%, var(--brass-glow), transparent 72%),
     radial-gradient(circle at 1px 1px, var(--dot-grid) 1px, transparent 1.4px) 0 0 / 22px 22px;
   --font-display: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", "Segoe UI", serif;
+  /* 书名等「书的信息」用衬线体；页面里早已引用，此前一直没定义而回落到无衬线。 */
+  --font-serif: var(--font-display);
+  --radius-pill: 999px;
 
   /* 兼容现有页面的语义别名，后续切片可渐进迁移到完整命名。 */
   --text: var(--text-primary);

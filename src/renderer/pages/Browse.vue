@@ -2831,7 +2831,7 @@ onUnmounted(() => {
 <style scoped>
 .browse-page {
   color: var(--text-primary);
-  background: var(--app-bg);
+  background: transparent;
 }
 
 /* 章节工具条：与命令条同一套发丝线语言 */
@@ -3120,7 +3120,9 @@ onUnmounted(() => {
   padding: 12px;
   overflow-y: auto;
   border-right: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-1) 42%, transparent);
+  background:
+    linear-gradient(180deg, var(--brass-soft), transparent 18%),
+    color-mix(in srgb, var(--surface-1) 42%, transparent);
 }
 
 .browse-main {
@@ -3132,10 +3134,26 @@ onUnmounted(() => {
 }
 
 .side-block {
+  position: relative;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--surface-1);
+  background: var(--sheen), var(--surface-1);
+  box-shadow: var(--panel-inset);
+}
+
+/* 右上折角：与书库 / 设置面板同一套装饰 */
+.side-block::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 9px;
+  height: 9px;
+  pointer-events: none;
+  border-top: 1px solid var(--brass-line);
+  border-right: 1px solid var(--brass-line);
+  border-radius: 0 3px 0 0;
 }
 
 .side-label {
@@ -3143,6 +3161,17 @@ onUnmounted(() => {
   color: var(--text-muted);
   font: 10px/1.4 var(--font-mono);
   letter-spacing: 0.14em;
+}
+
+.side-label::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 7px;
+  vertical-align: 1px;
+  border-radius: 1px;
+  background: linear-gradient(135deg, var(--focus), var(--brass));
 }
 
 .side-head {
