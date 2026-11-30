@@ -20,7 +20,9 @@
         `npm run typecheck` 0；`npm run build` 通过
 - [x] 4. 全量验证：typecheck + test
       - 验：`npm test` → 238 文件 2497 条全绿；`npm run typecheck` 0
-- [ ] 5. PR 并按仓库长期授权合并
+- [x] 5. PR 并按仓库长期授权合并
+      - 验：#22 已合并（`git log origin/master --grep 63b5f1a3`），Greptile 两轮评审的
+        10 条 finding 全部修复或给出不修理由并 resolve，`gh pr checks 22` 全绿
 
 ## 不做（显式出范围）
 
@@ -34,6 +36,7 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：进行中
-- 下一步第一条命令：npm run typecheck
-- 未验证项：全部
+- 状态：已完成——[#22](https://github.com/ygrhxrhf/xsxz/pull/22) 已合并，squash commit `63b5f1a3`；
+  Greptile 两轮评审 10 条 finding 全部修复或给出不修理由并 resolve，必需检查全绿
+- 下一步：M2 排版升级（方案 docs/网页阅读模式设计方案.md），真站点手测留给合并后走查
+- 未验证项：真站点手测（目录页入口 / 连读回翻 / 窄窗回退）
