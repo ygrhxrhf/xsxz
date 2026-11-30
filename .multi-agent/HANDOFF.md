@@ -1,5 +1,31 @@
 # HANDOFF
 
+## 基线问题核查 + 根目录探针产物取消跟踪（2026-11-30，已完成并提交）
+
+- **三条「已知基线问题」实测均不复现**（在未改任何代码的基线上验）：
+  - `realBookSpine.test.ts` 旧签名 TS 报错 → **已修**。`tsconfig.web.json` 的 include 是 `src/renderer/**/*`，
+    本身就覆盖该文件；`npm.cmd run typecheck` 退出 0，该文件 10/10 通过。
+  - `Reader.pagination.contract` 的 `window.api.ai.test` 不在白名单 → **已修**，2/2 通过。
+  - `aiEvidenceIndex.test.ts` 满并发超时 → **偶发，非稳定缺陷**。单跑 5.9s 通过；
+    全量连跑三轮 240 文件 / 2562 用例全绿。
+- 偶发失败的真实形态（记录备查）：默认并发下 vitest 会同时开 **24 个 node 进程**，而本机是 **16 逻辑核 / 15.4 GB**，
+  CPU 超订。满负载时会出现随机超时（`download` / `paywallUnlock` / `readingSession` 的 jsdom 用例）
+  或随机断言失败（`aiReadingFollow` 的 `sleeps` 退避断言）。**换文件、换机器负载就会换一批失败**，
+  所以它不是任何单个文件的缺陷。`vitest.config.ts` 已把 `testTimeout` 放宽到 20s，注释里也写了这层原因。
+  真要根治应限制 `maxWorkers`，但那会让全量变慢，需单独决策，本轮未动。
+- **我一度误判**：以为 `aiReadingFollow` 的 `sleeps` 失败是 `wake()` 撞上在跑 drain 后丢待办的真实缺陷，
+  还写了 `drain()` 重构 + 回归测试。验证时发现**修复前该测试也通过**，随后基线连跑三轮全绿，
+  证明是负载偶发。已全部撤回（`git stash drop` + `git checkout`），两个文件回到干净基线。
+  **教训：写修复前先确认「修复前能稳定失败」，否则测试锁不住任何东西。**
+- 根目录清理：11 个历史上误提交进根目录的一次性产物（`*_diff.txt`、`rb_stage_test.txt`、
+  `cancri-covers-*.json`、`.cancri-cover-progress.md`）用 `git rm --cached` 取消跟踪，
+  `.gitignore` 按根目录锚定忽略，**文件仍留在磁盘上**（全仓零引用）。提交 `bf2e5b8`。
+- 验证：`npm.cmd run typecheck` 0；`npx.cmd vitest run src` → **240 文件 / 2561 用例全绿**；
+  `git status` 空。（2561 是真实基线；先前记的 2562 含我那条已撤回的测试，已更正。）
+- 提醒：本地 `master` **领先 `origin/master` 16 个提交且已分叉**（远端另有 2 个提交），
+  合并/推送需先处理分叉，本轮未碰。
+- 下一步第一条命令：`git status --short --branch`。
+
 ## 工作区清理（2026-11-30，已完成并提交）
 
 - 做到哪：开工时工作区有 3 个已跟踪文件未提交改动，均属 `ui-unified-style` 第 7 步。
