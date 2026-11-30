@@ -241,6 +241,23 @@ const readingColumns = computed(() =>
   (readingPaged.value ? (webReading.value.columns === 2 && columnsFallback.value ? 1 : webReading.value.columns) : 0),
 )
 const readingChapter = computed(() => readingPage.value?.chapter ?? null)
+/** 站点规则的阅读覆层排版变量：每行一条 `--web-*: 值`，按当前章的 host 匹配（去 www）。 */
+const siteReadingRules = ref<SiteRule[]>([])
+const siteReadingVars = computed<Record<string, string>>(() => {
+  const url = readingPage.value?.url
+  if (!url) return {}
+  let host = ''
+  try { host = new URL(url).hostname.replace(/^www\./i, '') } catch { return {} }
+  const rule = siteReadingRules.value.find((item) => item.host === host)
+  if (!rule?.readingVars) return {}
+  const vars: Record<string, string> = {}
+  for (const line of rule.readingVars.split('\n')) {
+    const match = /^(--web-[a-z0-9-]+)\s*:\s*(.+)$/.exec(line.trim())
+    if (match) vars[match[1]] = match[2]
+  }
+  return vars
+})
+const readingStageStyle = computed(() => ({ ...readingStyle.value, ...siteReadingVars.value }))
 /** 上一章 / 下一章：阅读页上下文优先，找不到时退回可见网页识别到的链接。 */
 const canPrevChapter = computed(() => Boolean(readingChapter.value?.previous || state.value.previousChapter))
 const canNextChapter = computed(() => Boolean(readingChapter.value?.next || state.value.nextChapter))
@@ -1601,6 +1618,7 @@ async function enterReadingMode(url?: string) {
     const settings = await window.api.settings.get()
     readerPrefs.value = settings.reader
     webReading.value = settings.webReading ?? DEFAULT_WEB_READING_PREFS
+    try { siteReadingRules.value = (await window.api.siteRules.list()).rules } catch { siteReadingRules.value = [] }
     ttsRate.value = settings.tts.rate
     ttsAutoNext.value = settings.tts.autoNextChapter
     ttsSource.value = settings.tts.source
@@ -2464,7 +2482,7 @@ onUnmounted(() => {
       ref="readingStage"
       class="web-reading-stage"
       :class="{ paged: readingPaged, 'cols-2': readingColumns === 2, 'tools-hidden': !readingToolsVisible, 'catalog-open': catalogOpen }"
-      :style="readingStyle"
+      :style="readingStageStyle"
       @mousemove="scheduleReadingTools"
       @click.self="readingToolsVisible = !readingToolsVisible"
     >

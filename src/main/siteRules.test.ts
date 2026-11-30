@@ -78,6 +78,25 @@ describe('findSiteRuleForUrl / persist', () => {
     expect(all[0].title).toBe('h2')
   })
 
+  it('keeps only valid --web-* reading vars and drops bad lines', async () => {
+    const stored = await upsertSiteRule({
+      host: 'example.com',
+      readingVars: [
+        '--web-col-pad: 12px',
+        '--web-indent: 0',
+        'not-a-var: 1px',
+        '--bad-name: x',
+        '--web-col-pad: 1px; dropme',
+        '--web-spacing:' + 'x'.repeat(200),
+      ].join('\n'),
+    })
+    const lines = (stored.readingVars ?? '').split('\n')
+    expect(lines).toEqual(['--web-col-pad: 12px', '--web-indent: 0'])
+    // 重复保存不丢（与 bodyCleanPatterns 的历史教训同一条）
+    const again = await upsertSiteRule(stored)
+    expect((again.readingVars ?? '').split('\n')).toEqual(['--web-col-pad: 12px', '--web-indent: 0'])
+  })
+
   it('writes site-rules.json under the injected dir, not settings.json', async () => {
     await upsertSiteRule({ host: '127.0.0.1', catalog: '#spbf-toc' })
     const raw = JSON.parse(await readFile(join(dir, 'site-rules.json'), 'utf-8')) as {

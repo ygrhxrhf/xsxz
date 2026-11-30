@@ -233,6 +233,18 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain('"LXGW WenKai Screen", "LXGW WenKai", "STSong", "Songti SC", "SimSun", serif')
   })
 
+  it('applies site readingVars to the reading overlay per host', async () => {
+    const source = await browseSource()
+    // 站点规则的 --web-* 覆写按当前章 host 匹配，并入阅读舞台的 style 绑定
+    expect(source).toContain('const siteReadingRules = ref<SiteRule[]>([])')
+    expect(source).toContain('const siteReadingVars = computed<Record<string, string>>(() => {')
+    expect(source).toContain('hostname.replace(/^www\\./i, \'\')')
+    expect(source).toContain('const readingStageStyle = computed(() => ({ ...readingStyle.value, ...siteReadingVars.value }))')
+    expect(source).toContain(':style="readingStageStyle"')
+    // 进阅读模式时拉一次站点规则，失败清空不挡进门
+    expect(source).toContain('siteReadingRules.value = (await window.api.siteRules.list()).rules')
+  })
+
   it('exposes an independent page margin tier scoped to the overlay', async () => {
     const source = await browseSource()
     // 页边距三档走 WebReadingPrefs，分栏版心仍随 contentWidth（--web-col-pad），页对齐不变

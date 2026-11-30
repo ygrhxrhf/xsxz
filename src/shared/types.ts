@@ -1133,6 +1133,11 @@ export interface SiteRule {
    * 开了之后，接口也没拿到正文才认得动图，认得的结果要本人核对。
    */
   ocrUnlock?: boolean
+  /**
+   * 阅读覆层的排版变量覆写：每行一条 `--web-*: 值`（如 `--web-col-pad: 12px`），
+   * 作用于网页阅读模式的正文容器。只认 `--web-` 前缀变量；最多 20 行、每行 160 字符，非法行忽略。
+   */
+  readingVars?: string
 }
 
 export interface AiCleanResult {
