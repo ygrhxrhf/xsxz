@@ -14,7 +14,6 @@ import { lazyRequire } from './lazyRequire'
 
 /** agent 内核首次 require 实测 1039ms，只在真的发问时才需要。 */
 const piAgent = () => lazyRequire<typeof import('@mariozechner/pi-agent-core')>('@mariozechner/pi-agent-core')
-import { Type } from '@mariozechner/pi-ai'
 import type { AiCitation, AiMemoryFile, ExternalSource } from '../shared/types'
 
 export type ReaderAgentRecallScope = 'book' | 'progress'
@@ -172,7 +171,9 @@ function describeSnapshot(chapters: AgentChapterRef[]): string {
   }).join('\n')
 }
 
-function buildTools(toolkit: AgentReaderToolkit, state: { toolCalls: number; citations: AiCitation[]; onCitations?: (citations: AiCitation[]) => void }): AgentTool<any>[] {
+async function buildTools(toolkit: AgentReaderToolkit, state: { toolCalls: number; citations: AiCitation[]; onCitations?: (citations: AiCitation[]) => void }): Promise<AgentTool<any>[]> {
+  // pi-ai 冷载实测约 530ms（含各厂商 SDK），只在真的构造工具 schema 时才 import。
+  const { Type } = await import('@mariozechner/pi-ai')
   const collect = (citations: AiCitation[]): AiCitation[] => {
     for (const citation of citations) {
       if (!state.citations.some((item) => item.id === citation.id)) state.citations.push(citation)
@@ -340,7 +341,7 @@ export async function runReaderAgent(options: RunReaderAgentOptions): Promise<Ag
       systemPrompt: options.systemPrompt,
       model: buildModel(options.config),
       thinkingLevel: 'off',
-      tools: [...buildTools(options.toolkit, state), ...wrappedExtraTools],
+      tools: [...(await buildTools(options.toolkit, state)), ...wrappedExtraTools],
       messages: options.history.map((turn) => ({
         role: turn.role,
         content: turn.content,

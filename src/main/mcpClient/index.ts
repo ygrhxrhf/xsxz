@@ -139,11 +139,13 @@ export async function buildAgentToolsForTurn(options: {
   try {
     const s = await ensureCraftSession()
     const descriptors = await s.listTools()
-    const tools = descriptors.map((descriptor) =>
-      mcpToolToAgentTool(descriptor, s, {
-        onToolEvent: options.onToolEvent,
-        onSources: options.onSources,
-      }),
+    const tools = await Promise.all(
+      descriptors.map((descriptor) =>
+        mcpToolToAgentTool(descriptor, s, {
+          onToolEvent: options.onToolEvent,
+          onSources: options.onSources,
+        }),
+      ),
     )
     return { tools }
   } catch (error) {

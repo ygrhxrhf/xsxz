@@ -61,7 +61,7 @@ export async function buildImaToolsForTurn(options: {
   const credentials: ImaCredentials | null = await getImaCredentials()
   if (!credentials) return { tools: [] }
   return {
-    tools: buildImaAgentTools({
+    tools: await buildImaAgentTools({
       credentials,
       knowledgeBaseId: options.knowledgeBaseId,
       onToolEvent: options.onToolEvent,
