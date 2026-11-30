@@ -1,5 +1,28 @@
 # HANDOFF
 
+## 工作区清理（2026-11-30，已完成并提交）
+
+- 做到哪：开工时工作区有 3 个已跟踪文件未提交改动，均属 `ui-unified-style` 第 7 步。
+  - `styles.css` 补 `--font-serif`（页面早已引用、此前静默回落无衬线）+ `--radius-pill`；
+  - `Browse.vue` 侧栏卡片套用 `.ui-panel` 语言（sheen + 内阴影、黄铜折角、标题前渐变方块）；
+  - `Library.vue` 是**半成品**：加了 `statusCounts` / `latestRecent` / `scrollToWebShelf` /
+    `sourceLabel` / `chapterStoreLabel`，但模板一处未接，且**删掉了 `recentViews` 的 `is-seen` 标记**，
+    提交即等于「改了数据层、什么都没显示、还丢了已读标记」→ 已 `git restore` 撤回，
+    补丁留存在 `.multi-agent/tmp/wip-Library-20261130/Library.vue.patch`（不在版本控制内）。
+- 提交：`78850e7` feat(ui): 浏览页侧栏套用统一面板，补齐两枚缺失的视觉 token（2 文件 +35/−3）。
+- 验证：`npm.cmd run typecheck` 0；`npx.cmd vitest run src/renderer` → **104 文件 / 950 用例全绿**；
+  定向契约 3 文件 26 用例全绿；`git diff --cached --check` 0。
+- 磁盘清理：删除 17 项、约 296 MB —— `.probe-cf/`（260 MB）、`spbf-run/`、三个
+  `codesxsxz.multi-agenttmpspbf-user*` profile，以及 `$null` / `grp.json` / `jina.txt` /
+  `*_tsc.log` / `runB.log` / `arc*.log` / `.probe-cf_*.html` / `.probe-overview.log`。
+  全部已进 `.gitignore`，权限分类器本次未拦截（此前记录过拦截）。
+- 未动：`annotations_diff.txt` / `types_diff.txt` / `layout_diff.txt` / `pagerender_diff.txt` /
+  `nm_diff.txt` 是**已被 git 跟踪的仓库文件**，不是垃圾；`cancri-covers-*` 等属于其他工具工作区；
+  `.alma-snapshots/`（216 MB）虽被忽略，但属别的工具数据，未擅自删除。
+- 收口：`git status --untracked-files=all` 为空。
+- 下一步第一条命令：`git status --short --branch`；若要继续 UI 统一，从 `ui-unified-style` 第 7b / 7c 接着做。
+
+
 ## AI 侧栏暖色阅读工具风格（2026-11-30，实现与验收完成，未提交）
 
 - 做到哪：Reader.vue 的 AI 抽屉与设置弹窗改用深棕黑、奶油白、黄铜主题；去掉灰白双层卡片和紫蓝品牌色，压缩欢迎态，统一消息/依据/记忆/笔记/输入区样式。人物关系图仅在侧栏内覆盖为低饱和黄铜、鼠尾草绿等暖色，未改共享组件。

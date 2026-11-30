@@ -16,7 +16,11 @@
 - [x] 4. 设置：hero 页头、侧栏分类面板 + 序号、卡片标题标记 + 折角。
 - [x] 5. 回归：typecheck 0；`npx vitest run src/renderer` → 104 文件 / 948 用例通过。
 - [x] 6. 真实界面验收：浅/深皮肤书库、设置、浏览截图已逐张查看（`.multi-agent/tmp/ui-tour/after3/`）。
-- [ ] 7. 后续：浏览页侧栏卡片、阅读器外框与工具条套用 `.ui-panel` / 黄铜点缀；空态/弹窗统一。
+- [x] 7a. 浏览页侧栏卡片套用统一面板（sheen + 内阴影、黄铜折角、标题前渐变方块），`styles.css` 补 `--font-serif` / `--radius-pill`。
+      - 验：`npm.cmd run typecheck` → 0；`npx.cmd vitest run src/renderer` → 104 文件 / 950 用例全绿
+      - 验：`git log --oneline -1` → `78850e7`
+- [ ] 7b. 后续：阅读器外框与工具条套用 `.ui-panel` / 黄铜点缀；空态/弹窗统一。
+- [ ] 7c. 后续：书库侧栏状态计数、页头「上次读到」、来源小签/章数标签。<br>半成品逻辑已撤回（模板未接、且误删 `recentViews` 的 `is-seen` 标记），补丁备份在 `.multi-agent/tmp/wip-Library-20261130/Library.vue.patch`。
 
 ## 已知边界
 
