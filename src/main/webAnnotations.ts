@@ -53,6 +53,22 @@ export function resetWebAnnotationsCache(): void {
   pending = Promise.resolve()
 }
 
+/** 备份 / 首次访问前确保旧 userData 文件已迁到书库根目录：不迁就打进 zip 会漏掉所有旧标注。 */
+export async function ensureWebAnnotationsMigrated(): Promise<void> {
+  await load()
+}
+
+/** 书库根目录的 web-annotations.json 是否有内容（纯网页阅读的库也允许备份）。 */
+export async function libraryHasWebAnnotations(): Promise<boolean> {
+  try {
+    const data = JSON.parse(await readFile(join(getLibraryPath(), 'web-annotations.json'), 'utf-8')) as unknown
+    return !!(data && typeof data === 'object' && Array.isArray((data as { items?: unknown }).items)
+      && (data as { items: unknown[] }).items.length)
+  } catch {
+    return false
+  }
+}
+
 /** 地址归一：与阅读位置同一个键，非法地址返回 null。 */
 export function webAnnotationKey(url: string): string | null {
   if (typeof url !== 'string') return null

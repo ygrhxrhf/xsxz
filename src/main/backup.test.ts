@@ -109,6 +109,34 @@ describe('backup（书库备份/恢复）', () => {
     }
   })
 
+  it('纯网页阅读的库：没有书也能备份/恢复标注', async () => {
+    setWebAnnotationsDirForTests(libDir)
+    try {
+      await addWebAnnotation({ url: 'https://novel.example/d/1.html', kind: 'bookmark', start: 0, end: 0, excerpt: '' })
+      const outDir = join(tmpdir(), 'spbf-backup-webonly')
+      const created = await createBackup(outDir)
+      expect(created.ok).toBe(true)
+      if (!created.ok) return
+      const zip = await JSZip.loadAsync(await readFile(created.path))
+      expect(zip.file('index.json')).toBeTruthy()
+      expect(zip.file('web-annotations.json')).toBeTruthy()
+
+      for (const ent of await readdir(libDir)) {
+        await rm(join(libDir, ent), { recursive: true, force: true })
+      }
+      const restored = await restoreBackup(created.path)
+      expect(restored.ok).toBe(true)
+      if (!restored.ok) return
+      expect(restored.books).toBe(0)
+      expect(await listWebAnnotations('https://novel.example/d/1.html')).toHaveLength(1)
+      // 网页标注也没有的空书库：照旧拒绝备份
+      await rm(join(libDir, 'web-annotations.json'), { force: true })
+      await expect(createBackup(outDir)).resolves.toMatchObject({ ok: false, message: '书库是空的，没有可备份的内容' })
+    } finally {
+      setWebAnnotationsDirForTests(null)
+    }
+  })
+
   it('rejects zips without index.json and non-zip files with Chinese messages', async () => {
     const outDir = join(tmpdir(), 'spbf-backup-out')
     await mkdir(outDir, { recursive: true })

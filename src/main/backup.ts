@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, normalize, relative, resolve, win32 } from '
 import { randomUUID } from 'node:crypto'
 import JSZip from 'jszip'
 import { getLibraryPath, rebuildIndex } from './library'
-import { resetWebAnnotationsCache } from './webAnnotations'
+import { ensureWebAnnotationsMigrated, libraryHasWebAnnotations, resetWebAnnotationsCache } from './webAnnotations'
 import { getSettings, updateSettings } from './settings'
 
 const SKIP_DIRS = new Set(['__trash__', '__tmp__'])
@@ -43,7 +43,11 @@ export async function createBackup(
   if (!rel || (!rel.startsWith('..') && !isAbsolute(rel))) {
     return { ok: false, message: '备份目录不能位于书库内' }
   }
-  if ((await rebuildIndex()).length === 0) return { ok: false, message: '书库是空的，没有可备份的内容' }
+  const books = await rebuildIndex()
+  const hasAnnotations = await libraryHasWebAnnotations()
+  if (books.length === 0 && !hasAnnotations) return { ok: false, message: '书库是空的，没有可备份的内容' }
+  // 先把旧 userData 的 web-annotations.json 迁进书库根目录，再收文件：不迁就打进 zip 会漏掉所有旧标注。
+  await ensureWebAnnotationsMigrated()
   let files: string[]
   try {
     files = await collectFiles(lib)
@@ -143,7 +147,11 @@ export async function validateStagedLibrary(root: string, allowEmpty = false): P
     !('books' in index) || !Array.isArray(index.books)) throw new Error('索引格式无效')
   const entries = await readdir(root, { withFileTypes: true })
   const directories = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('__'))
-  if (directories.length === 0 && !allowEmpty) throw new Error('备份中没有书籍')
+  if (directories.length === 0 && !allowEmpty) {
+    // 纯网页阅读的库只有 web-annotations.json（含 index.json）也没有书目录：照常备份/恢复。
+    const hasWebAnnotations = entries.some((entry) => entry.isFile() && entry.name === 'web-annotations.json')
+    if (!hasWebAnnotations) throw new Error('备份中没有书籍')
+  }
   const indexedIds = new Set<string>()
   for (const item of index.books as unknown[]) {
     if (!item || typeof item !== 'object' || !('id' in item) ||

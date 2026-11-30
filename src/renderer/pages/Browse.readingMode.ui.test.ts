@@ -249,7 +249,7 @@ describe('Browse web reading mode contract', () => {
 
   it('notifies about unread shelf chapters when the book ends', async () => {
     const source = await browseSource()
-    expect(source).toContain('const shelfAheadNotified = ref(\'\')')
+    expect(source).toContain('const shelfAheadNotified = ref(new Set<string>())')
     expect(source).toContain('async function notifyShelfChaptersAhead(chapterUrl: string): Promise<void> {')
     expect(source).toContain('if (!section.chapter?.next) void notifyShelfChaptersAhead(section.url)')
     expect(source).toContain("if (direction === 'next') void notifyShelfChaptersAhead(readingPage.value?.url ?? '')")

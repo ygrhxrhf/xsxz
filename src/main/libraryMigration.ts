@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs'
 import { cp, lstat, mkdir, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { getLibraryPath, rebuildIndex, setLibraryPath } from './library'
+import { resetWebAnnotationsCache } from './webAnnotations'
 import { updateSettings } from './settings'
 import { validateStagedLibrary } from './backup'
 
@@ -120,11 +121,13 @@ export async function migrateLibrary(targetPath: string): Promise<
     await setLibraryPath(newPath)
     await updateSettings({ libraryPath: newPath })
     await clearMigrationMarker(oldPath)
+    resetWebAnnotationsCache()
     return { ok: true, oldPath, newPath, files: sourceFiles.length }
   } catch (error) {
     if (promoted) {
       await setLibraryPath(oldPath).catch(() => {})
       await rm(newPath, { recursive: true, force: true }).catch(() => {})
+      resetWebAnnotationsCache()
     }
     await rm(stage, { recursive: true, force: true }).catch(() => {})
     if (targetExists) await mkdir(newPath, { recursive: true }).catch(() => {})

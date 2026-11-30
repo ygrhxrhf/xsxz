@@ -1598,6 +1598,8 @@ function openReadingPage(page: BrowseReadingPage) {
   readingPageIndex.value = 0
   readingRatio.value = 0
   readingCenterParagraph.value = -1
+  // 新的阅读会话：末章提示重新只各提示一次
+  shelfAheadNotified.value = new Set()
   readingParagraphIndex = 0
   // 换章：旧章的选区工具条与搜索状态作废，再拉本章标注
   closeSelectionTools(false)
@@ -1618,7 +1620,7 @@ function prefetchNeighborChapter() {
 }
 
 /** 读完末章时查书架目录快照：当前章之后还有章就提示一次（每次阅读会话每本书一次）。 */
-const shelfAheadNotified = ref('')
+const shelfAheadNotified = ref(new Set<string>())
 async function notifyShelfChaptersAhead(chapterUrl: string): Promise<void> {
   try {
     const res = await window.api.shelf.list()
@@ -1627,8 +1629,8 @@ async function notifyShelfChaptersAhead(chapterUrl: string): Promise<void> {
       const index = book.chapters.findIndex((chapter) => chapter.url === chapterUrl)
       if (index < 0) continue
       const ahead = book.chapters.length - 1 - index
-      if (ahead > 0 && shelfAheadNotified.value !== book.id) {
-        shelfAheadNotified.value = book.id
+      if (ahead > 0 && !shelfAheadNotified.value.has(book.id)) {
+        shelfAheadNotified.value.add(book.id)
         message.info(`书架目录里还有 ${ahead} 章没读，点「目录」跳过去`)
       }
       return
