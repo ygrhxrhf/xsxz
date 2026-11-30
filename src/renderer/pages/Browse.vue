@@ -16,6 +16,9 @@ import { useTts } from './useTts'
 import WebReadingPanel from './browse/WebReadingPanel.vue'
 import WebReadingMarksDrawer from './browse/WebReadingMarksDrawer.vue'
 import WebReadingCatalog from './browse/WebReadingCatalog.vue'
+import WebReadingAiGuide from './browse/WebReadingAiGuide.vue'
+import WebReadingSelectionPopup from './browse/WebReadingSelectionPopup.vue'
+import WebReadingFindBar from './browse/WebReadingFindBar.vue'
 
 const props = defineProps<{
   active?: boolean
@@ -2589,32 +2592,18 @@ onUnmounted(() => {
       />
 
       <!-- AI 面板：说清就地可用什么，跨章 AI 给「下载本书」的入口 -->
-      <div v-if="webAiPanelOpen" class="web-reading-panel web-ai-guide" role="dialog" aria-label="这本书的 AI">
-        <strong>这本书的 AI</strong>
-        <p class="web-guide-line">就地可用：选中正文后浮出的工具条里有<strong>翻译</strong>与<strong>解释这段</strong>，只处理你选中的文字，不需要书库。</p>
-        <p class="web-guide-line">跨章 AI（前情提要、人物与伏笔记忆、带依据问答、读完一章自动整理）要能回头重读已读章节，正文得留在本机。网页阅读模式刻意不存正文，所以这里给的是入口，不做半成品。</p>
-        <div class="web-panel-row">
-          <template v-if="webBookDownloadedId">
-            <span>已下载到书库</span>
-            <button type="button" class="primary" @click="openDownloadedBook">去书库读这本</button>
-          </template>
-          <template v-else-if="downloadProgress?.status === 'running' && downloadProgress.bookId">
-            <span>正在下载 {{ downloadProgress.done }} / {{ downloadProgress.total }} 章</span>
-            <button type="button" @click="showProgress = true">看进度</button>
-          </template>
-          <template v-else>
-            <span>{{ webBookDownloadChecked ? '这本书还没下载到书库' : '未确认下载状态' }}</span>
-            <button
-              type="button"
-              class="primary"
-              :disabled="previewing || downloading || mirrorRunning"
-              :loading="previewing || downloading"
-              @click="downloadFromReadingMode"
-            >下载本书</button>
-          </template>
-        </div>
-        <p class="web-panel-hint">下载完在书库里打开，就是与本地阅读器同一套 AI；网页阅读模式继续当「不落地也能读」的那一面。</p>
-      </div>
+      <WebReadingAiGuide
+        v-if="webAiPanelOpen"
+        :web-book-downloaded-id="webBookDownloadedId"
+        :download-progress="downloadProgress"
+        :web-book-download-checked="webBookDownloadChecked"
+        :previewing="previewing"
+        :downloading="downloading"
+        :mirror-running="mirrorRunning"
+        @open-downloaded="openDownloadedBook"
+        @show-progress="showProgress = true"
+        @download="downloadFromReadingMode"
+      />
 
       <div
         ref="readingViewport"
@@ -2662,18 +2651,18 @@ onUnmounted(() => {
       </div>
 
       <!-- 选区工具条：复制 / 划线 / 备注 / 翻译 / 解释 -->
-      <div
+      <WebReadingSelectionPopup
         v-if="selPopup"
-        class="web-sel-popup"
-        :style="{ left: selPopup.x + 'px', top: selPopup.y + 'px' }"
-      >
-        <button type="button" @click="copySelectedText">复制</button>
-        <button type="button" @click="addWebHighlight">划线</button>
-        <button type="button" @click="openWebNoteEditor">备注</button>
-        <button type="button" @click="askWebAi('translate')">翻译</button>
-          <button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">归到这条标注</button>
-        <button type="button" @click="askWebAi('explain')">解释这段</button>
-      </div>
+        :x="selPopup.x"
+        :y="selPopup.y"
+        :relocating="!!relocatingMarkId"
+        @copy="copySelectedText"
+        @highlight="addWebHighlight"
+        @note="openWebNoteEditor"
+        @translate="askWebAi('translate')"
+        @explain="askWebAi('explain')"
+        @relocate="relocateLostMarkToSelection"
+      />
 
       <div v-if="noteEditorOpen" class="web-note-editor" :style="{ left: (selPopup?.x ?? 0) + 'px', top: (selPopup?.y ?? 0) + 'px' }">
         <strong>添加备注</strong>
@@ -2698,13 +2687,14 @@ onUnmounted(() => {
       </div>
 
       <!-- 书内搜索：只在当前章正文里找 -->
-      <div v-if="inBookFindOpen" class="web-find-bar" role="dialog" aria-label="书内搜索">
-        <input v-model="inBookFindQuery" class="web-find-input" placeholder="在本章正文里查找" @keydown.enter.prevent="jumpInBookFind(1)" />
-        <span class="web-find-count">{{ inBookFindHits.length ? `${inBookFindIndex + 1}/${inBookFindHits.length}` : '无命中' }}</span>
-        <button type="button" :disabled="!inBookFindHits.length" @click="jumpInBookFind(-1)">上一个</button>
-        <button type="button" :disabled="!inBookFindHits.length" @click="jumpInBookFind(1)">下一个</button>
-        <button type="button" @click="closeInBookFind">关闭</button>
-      </div>
+      <WebReadingFindBar
+        v-if="inBookFindOpen"
+        v-model:query="inBookFindQuery"
+        :hits="inBookFindHits.length"
+        :index="inBookFindIndex"
+        @jump="jumpInBookFind"
+        @close="closeInBookFind"
+      />
 
       <!-- 标记抽屉：划线 / 书签 / 备注 -->
       <WebReadingMarksDrawer
@@ -3002,8 +2992,6 @@ onUnmounted(() => {
 /* 排版面板已拆成 browse/WebReadingPanel.vue（自带同一份浮层样式与按钮规则）。
    下面这些 .web-reading-panel 系样式现在只服务 AI 面板，M4.4 拆它时一并搬走。 */
 /* AI 面板：文字说明 + 一个主行动，排版沿用 .web-reading-panel 的浮层样式 */
-.web-ai-guide { width: min(460px, calc(100% - 28px)); }
-.web-guide-line { margin: 0; font-size: 13px; line-height: 1.7; opacity: 0.85; }
 .web-panel-row button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
 .web-panel-row button:disabled { opacity: 0.45; cursor: default; }
 
@@ -3050,20 +3038,13 @@ onUnmounted(() => {
 .web-reading-article mark.web-hl { background: color-mix(in srgb, #ffd078 60%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
 /* 选区工具条：贴选区浮出，工具条本体在正文层之上 */
-.web-sel-popup {
-  position: fixed; z-index: 20; display: flex; flex-wrap: wrap; gap: 4px;
-  width: min(320px, calc(100vw - 16px)); padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--web-ink) 18%, transparent);
-  border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
-}
-.web-sel-popup button, .web-note-actions button, .web-ai-actions button, .web-find-bar button, .web-ai-head button {
+.web-note-actions button, .web-ai-actions button, .web-ai-head button {
   border: 0; border-radius: 8px; padding: 5px 10px; background: color-mix(in srgb, var(--web-ink) 10%, transparent);
   color: inherit; font: inherit; font-size: 13px; cursor: pointer;
 }
-.web-sel-popup button:hover, .web-note-actions button:hover, .web-ai-actions button:hover, .web-find-bar button:hover, .web-ai-head button:hover { background: color-mix(in srgb, var(--web-ink) 18%, transparent); }
+.web-note-actions button:hover, .web-ai-actions button:hover, .web-ai-head button:hover { background: color-mix(in srgb, var(--web-ink) 18%, transparent); }
 .web-note-actions button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
-.web-sel-popup button:disabled, .web-note-actions button:disabled, .web-find-bar button:disabled { opacity: 0.45; cursor: default; }
+.web-note-actions button:disabled { opacity: 0.45; cursor: default; }
 
 .web-first-chapter-offer {
   position: fixed; z-index: 24; left: 50%; top: 40%; transform: translate(-50%, -50%);
@@ -3103,15 +3084,6 @@ onUnmounted(() => {
 .web-ai-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .web-ai-body { overflow: auto; white-space: pre-wrap; font-size: 14px; line-height: 1.7; }
 .web-ai-actions { display: flex; justify-content: flex-end; }
-
-.web-find-bar {
-  position: absolute; z-index: 22; top: 52px; right: 14px; display: flex; align-items: center; gap: 6px;
-  padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--web-ink) 18%, transparent);
-  border-radius: 12px; background: var(--web-paper); color: var(--web-ink);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
-}
-.web-find-input { width: 180px; padding: 6px 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--web-ink) 20%, transparent); background: color-mix(in srgb, var(--web-ink) 4%, transparent); color: inherit; font: inherit; font-size: 13px; }
-.web-find-count { font-size: 12px; opacity: 0.7; font-variant-numeric: tabular-nums; }
 
 /* 两栏：左侧常驻上下文栏，右侧命令条 + 网页 / 起始页 */
 .browse-body {

@@ -274,7 +274,9 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain('function relocateLostMarkToSelection(): void {')
     expect(source).toContain('<em v-if="lostIds.has(item.id)" class="web-mark-lost">')
     expect(source).toContain('@relocate="(item) => { relocatingMarkId = item.id; marksOpen = false }"')
-    expect(source).toContain('<button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">')
+    // 选区工具条也拆成了组件：归位按钮在组件里，动作回到 Browse.vue
+    expect(source).toContain('<button v-if="relocating" type="button" @click="emit(\'relocate\')">归到这条标注</button>')
+    expect(source).toContain('@relocate="relocateLostMarkToSelection"')
     // 归位把新选区文本一起存成摘录，否则漂移校正按旧摘录找不到会再判丢失
     expect(source).toContain('excerpt: sel.range.text')
     // 归位模式绑定丢失标注所在章：换章就作废

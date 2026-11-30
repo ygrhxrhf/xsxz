@@ -20,7 +20,7 @@
   - 验：`npm run typecheck` 0；`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts` 21 passed（2026-12-01）
 - [x] 3. M4.3 目录面板独立成组件：`browse/WebReadingCatalog.vue`
   - 验：`npm run typecheck` 0；`npx vitest run src/renderer/pages/Browse.readingMode.ui.test.ts` 21 passed（2026-12-01；catalogIsCurrent 内联进组件，契约断言同步改）
-- [ ] 4. M4.4 AI 指南面板 + 选区工具条 + 书内搜索条独立成组件
+- [x] 4. M4.4 AI 指南面板 + 选区工具条 + 书内搜索条独立成组件
   （browse/WebReadingAiGuide.vue / WebReadingSelectionPopup.vue / WebReadingFindBar.vue）
   - 验：typecheck 0；契约测试全绿
 - [ ] 5. M4.5 useWebReading 组合式：`src/renderer/pages/browse/useWebReading.ts`
