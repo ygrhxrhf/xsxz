@@ -195,8 +195,14 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain('[res.page, ...readingSections.value].slice(0, READING_SECTION_LIMIT)')
     // 章数窗口与向后一致：向前也只留最近 4 章
     expect(source).toContain('.slice(0, READING_SECTION_LIMIT)')
-    // 与向后 append 互斥，不并发抢滚动位置
+    // 与向后 append 互斥，不并发抢滚动位置（两个方向互相认对方的在途标记）
     expect(source).toContain('if (prependingSection.value || appendingSection.value || !prev?.url || !article) return')
+    expect(source).toContain('if (appendingSection.value || prependingSection.value || !next?.url) return')
+    // 分栏连读是横向的：触发与补位都认横向位置
+    expect(source).toContain('readingColumns.value > 0 ? el.scrollLeft <= 260 : el.scrollTop <= 260')
+    expect(source).toContain('if (columns) el.scrollLeft += delta')
+    // 锚定用排版坐标（offsetTop/offsetLeft 不随滚动变），加载期间读者的滚动不被吃掉
+    expect(source).toContain('const anchorBefore = anchor ? (columns ? anchor.offsetLeft : anchor.offsetTop) : null')
   })
 
   it('falls back to single column when the window is too narrow for two', async () => {
@@ -207,5 +213,9 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain('webReading.value.columns === 2 && columnsFallback.value ? 1 : webReading.value.columns')
     expect(source).toContain('窗口太窄，双栏已临时改为单栏')
     expect(source).toContain('measureColumnsFit()')
+    // 翻页判定翻转、DOM 落地后再量：从滚动切双栏也能触发窄窗回退
+    expect(source).toContain('void nextTick(() => { measureColumnsFit(); if (readingPaged.value) scrollToColumnParagraph(anchor) })')
+    // 版心 / 字号变化会改双栏几何，变了就重测
+    expect(source).toContain('watch([() => readerPrefs.value.contentWidth, () => readerPrefs.value.fontSize]')
   })
 })

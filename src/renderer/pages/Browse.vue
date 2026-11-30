@@ -598,11 +598,11 @@ async function removeFavorite(item: BrowseFavorite): Promise<void> {
 
 /** 原生网页视图盖在 Vue 之上：没有网页、或不在浏览页时收起来，起始页和重绘后的外壳才看得见。 */
 function syncNativeVisibility() {
-  const visible = Boolean(props.active && browsing.value && !readingPage.value && !startPageVisible.value)
+  const visible = Boolean(props.active && browsing.value && !readingPage.value && !startPageVisible.value && !firstChapterOffer.value)
   void window.api.browse.setVisible(visible).catch(() => {})
 }
 
-watch([browsing, () => props.active, readingPage, startPageVisible], syncNativeVisibility)
+watch([browsing, () => props.active, readingPage, startPageVisible, firstChapterOffer], syncNativeVisibility)
 
 function editCurrentSiteRule() {
   const host = currentHost()
@@ -632,6 +632,13 @@ function onWindowResize() {
   syncReadingPage()
   snapColumnPage()
 }
+
+// 排版偏好里能改双栏几何的只有版心（--web-col-pad 随它变）与字号（em 版心随它变）：
+// 变了就重测，窄窗该回退才回退。
+watch([() => readerPrefs.value.contentWidth, () => readerPrefs.value.fontSize], () => {
+  if (!readingPage.value) return
+  void nextTick(measureColumnsFit)
+})
 
 function reportBounds() {
   const el = slot.value
@@ -867,7 +874,7 @@ function activateSection(section: BrowseReadingPage | null): void {
 
 async function appendNextSection(): Promise<void> {
   const next = readingTailNext.value
-  if (appendingSection.value || !next?.url) return
+  if (appendingSection.value || prependingSection.value || !next?.url) return
   if (readingSections.value.some((section) => section.url === next.url)) return
   appendingSection.value = true
   readingAppendError.value = ''
@@ -897,16 +904,22 @@ async function prependPreviousSection(): Promise<void> {
   try {
     const anchorUrl = readingPage.value?.url
     const anchor = anchorUrl ? article.querySelector<HTMLElement>(`.web-reading-section[data-section="${CSS.escape(anchorUrl)}"]`) : null
-    const before = anchor?.getBoundingClientRect().top ?? null
+    const columns = readingColumns.value > 0
+    // 锚点的排版坐标（offsetTop/offsetLeft 不随滚动变）：插入新章把它往后推了多少，
+    // 就把滚动位置补回多少。读者在加载期间自己滚动的部分不受影响。
+    const anchorBefore = anchor ? (columns ? anchor.offsetLeft : anchor.offsetTop) : null
     const res = await window.api.browse.readingPage(prev.url)
     if (!res.ok) return
     readingSections.value = [res.page, ...readingSections.value].slice(0, READING_SECTION_LIMIT)
     await nextTick()
     const el = readingViewportEl()
     if (!el) return
-    if (anchor && before !== null) {
-      const delta = anchor.getBoundingClientRect().top - before
-      el.scrollTop += delta
+    if (anchor && anchorBefore !== null) {
+      const delta = (columns ? anchor.offsetLeft : anchor.offsetTop) - anchorBefore
+      if (columns) el.scrollLeft += delta
+      else el.scrollTop += delta
+    } else if (columns) {
+      el.scrollTo({ left: 0 })
     } else {
       el.scrollTo({ top: 0 })
     }
@@ -916,11 +929,12 @@ async function prependPreviousSection(): Promise<void> {
   }
 }
 
-/** 滚到章首附近就把上一章接上来，让连读可以往回翻。 */
+/** 滚到章首附近就把上一章接上来，让连读可以往回翻；分栏连读是横向的，认横向位置。 */
 function maybePrependPreviousSection(): void {
   const el = readingViewportEl()
   if (!el || prependingSection.value || appendingSection.value) return
-  if (el.scrollTop > 260) return
+  const atStart = readingColumns.value > 0 ? el.scrollLeft <= 260 : el.scrollTop <= 260
+  if (!atStart) return
   if (!readingHeadPrevious.value) return
   void prependPreviousSection()
 }
@@ -1105,7 +1119,7 @@ function onReadingScroll() {
 /** 滚到章末附近就把下一章接上来；超过窗口上限时 appendNextSection 自己丢最旧的一章。 */
 function maybeAppendNextSection(): void {
   const el = readingViewportEl()
-  if (!el || appendingSection.value) return
+  if (!el || appendingSection.value || prependingSection.value) return
   if (readingColumns.value) {
     if (el.scrollWidth - el.scrollLeft - el.clientWidth > 260) return
   } else if (el.scrollHeight - el.scrollTop - el.clientHeight > 260) return
@@ -1780,9 +1794,10 @@ function setPageLayout(mode: 'scroll' | 'single' | 'double') {
   if (readingPaged.value && webReading.value.columns === columns) return
   const anchor = currentReadingAnchor()
   if (webReading.value.columns !== columns) setWebReading('columns', columns)
-  measureColumnsFit()
   if (!readingPaged.value) setReaderPref('readingMode', 'screen')
-  else void nextTick(() => { scrollToColumnParagraph(anchor); syncReadingPage() })
+  // 翻页判定翻转、DOM 落地之后再量：readingPaged 还是 false 时测量直接短路，
+  // 从滚动切双栏就会漏掉窄窗回退；切栏前后 padding 也可能变，量新布局。
+  void nextTick(() => { measureColumnsFit(); if (readingPaged.value) scrollToColumnParagraph(anchor) })
 }
 
 /** 聚焦模式：朗读中跟朗读段，否则跟视口中心段。 */
@@ -2413,6 +2428,17 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- 目录页直达第一章：目录页上进不了阅读模式，给一条正路。
+         必须在阅读覆层之外——目录页时 readingPage 还是 null，弹层独立于它渲染。 -->
+    <div v-if="firstChapterOffer" class="web-first-chapter-offer" role="dialog" aria-label="从第一章开始读">
+      <strong>这是书页（目录），不是章节</strong>
+      <p>要从这本书的第一章开始读吗？</p>
+      <div class="web-first-chapter-actions">
+        <button type="button" @click="firstChapterOffer = null">取消</button>
+        <button type="button" class="primary" @click="startFromFirstChapter">从第一章开始读</button>
+      </div>
+    </div>
+
     <div
       v-if="readingPage"
       ref="readingStage"
@@ -2640,16 +2666,6 @@ onUnmounted(() => {
         <div class="web-note-actions">
           <button type="button" @click="closeSelectionTools()">取消</button>
           <button type="button" class="primary" :disabled="!noteEditorDraft.trim()" @click="saveWebNote">保存</button>
-        </div>
-      </div>
-
-      <!-- 目录页直达第一章：目录页上进不了阅读模式，给一条正路 -->
-      <div v-if="firstChapterOffer" class="web-first-chapter-offer" role="dialog" aria-label="从第一章开始读">
-        <strong>这是书页（目录），不是章节</strong>
-        <p>要从这本书的第一章开始读吗？</p>
-        <div class="web-first-chapter-actions">
-          <button type="button" @click="firstChapterOffer = null">取消</button>
-          <button type="button" class="primary" @click="startFromFirstChapter">从第一章开始读</button>
         </div>
       </div>
 
