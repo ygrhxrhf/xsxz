@@ -223,7 +223,12 @@ function measureColumnsFit(): void {
   const next = width < MIN_COLUMN_WIDTH
   if (next && !columnsFallback.value) message.info('窗口太窄，双栏已临时改为单栏')
   columnsFallback.value = next
-  if (next) void nextTick(() => { syncReadingPage(); snapColumnPage() })
+  if (next) {
+    // 栏数变了，同一 scrollLeft 落到不同段落：翻回布局落地后按段落锚点还原，
+    // 不然 resize 跨阈值会把读者弹到别的段落。
+    const anchorIndex = resolveParagraphAnchor()
+    void nextTick(() => { syncReadingPage(); snapColumnPage(); if (anchorIndex >= 0) scrollToColumnParagraph(anchorIndex) })
+  }
 }
 const readingColumns = computed(() =>
   (readingPaged.value ? (webReading.value.columns === 2 && columnsFallback.value ? 1 : webReading.value.columns) : 0),
