@@ -256,6 +256,15 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain('书架目录里还有')
   })
 
+  it("lets readers relocate a lost highlight from the marks drawer", async () => {
+    const source = await browseSource()
+    expect(source).toContain("const relocatingMarkId = ref('')")
+    expect(source).toContain('function relocateLostMarkToSelection(): void {')
+    expect(source).toContain('<em v-if="webMarkLostIds.has(item.id)" class="web-mark-lost">')
+    expect(source).toContain('@click="relocatingMarkId = item.id; marksOpen = false"')
+    expect(source).toContain('<button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">')
+  })
+
   it('exposes an independent page margin tier scoped to the overlay', async () => {
     const source = await browseSource()
     // 页边距三档走 WebReadingPrefs，分栏版心仍随 contentWidth（--web-col-pad），页对齐不变
