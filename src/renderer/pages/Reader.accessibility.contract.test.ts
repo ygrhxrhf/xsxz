@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { NMessageProvider } from 'naive-ui'
 import Reader from './Reader.vue'
 import { readerScrollBehavior, resolveReaderKey } from './readerHelpers'
+import { readerSurface } from '../testSupport/readerSurface'
 
 class ResizeObserverStub { observe() {}; unobserve() {}; disconnect() {} }
 // 捕获 ResizeObserver 回调，用来手动模拟「阅读页隐藏 → 重新可见」。
@@ -139,7 +140,7 @@ describe('Reader P2.4 accessibility wrap-up', () => {
   })
 
   it('keeps focus-visible outlines, reduced-motion rails, and toolbar title shrink in source', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain(':focus-visible')
     expect(source).toContain('outline: 2px solid var(--r-focus)')
     expect(source).toContain('@media (prefers-reduced-motion: reduce)')
@@ -170,7 +171,7 @@ describe('Reader P2.4 accessibility wrap-up', () => {
   })
 
   it('locks focus-mode copy, dim class, and viewport anchor in source', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain('行焦点')
     expect(source).toContain('1 段')
     expect(source).toContain('3 段')
@@ -183,7 +184,7 @@ describe('Reader P2.4 accessibility wrap-up', () => {
   })
 
   it('locks reading-mode copy and wheel paging in source', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain('阅读方式')
     expect(source).toContain('连续滚动')
     expect(source).toContain('屏幕翻页')
@@ -202,7 +203,7 @@ describe('Reader P2.4 accessibility wrap-up', () => {
   })
 
   it('locks the eye-care dim overlay and its z-order in source', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain('屏幕压暗')
     expect(source).toContain('class="reader-dim"')
     expect(source).toContain(':style="{ opacity: dim / 100 }"')
@@ -213,7 +214,7 @@ describe('Reader P2.4 accessibility wrap-up', () => {
   })
 
   it('makes resuming to the last position visible in source', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain('已回到上次读到')
     expect(source).toContain('resumeRatio > 0.02')
     // 关键回归护栏：openChapter 内部会自增 navEpoch，若用外层 `epoch !== navEpoch` 判断早退，
@@ -264,7 +265,7 @@ describe('Reader U1.1 re-entry', () => {
   })
 
   it('resets the tools on every entry path in source', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain('ref="readerRootRef"')
     expect(source).toContain('collapseToolsForEntry')
     expect(source).toContain('shouldResetReaderToolsOnEntry')
@@ -277,7 +278,7 @@ describe('Reader U1.1 re-entry', () => {
 
 describe('Reader U1.2 progress scrubbing', () => {
   it('shows the target chapter name while dragging, not after release', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     // 目标章名来自拖动中的 scrubRatio（pointermove 更新），不能只靠松手后的 currentChapter。
     expect(source).toContain('const scrubLabel = computed(')
     expect(source).toContain('progressScrubLabel(target.chapter, target.index)')
@@ -290,7 +291,7 @@ describe('Reader U1.2 progress scrubbing', () => {
 
   it('opens the target chapter at its start on release', async () => {
     const helpers = await readFile(join(process.cwd(), 'src/renderer/pages/readerHelpers.ts'), 'utf-8')
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     expect(helpers).toContain('export function progressScrubTarget')
     expect(helpers).toContain('return { index, chapter, scrollRatio: 0 }')
     expect(source).toContain('if (target) void openChapter(target.chapter, 0)')
@@ -300,7 +301,7 @@ describe('Reader U1.2 progress scrubbing', () => {
   })
 
   it('keeps the track keyboard reachable and its old labels', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain('role="slider"')
     expect(source).toContain('tabindex="0"')
     expect(source).toContain(':aria-label="bookProgressDetail"')
@@ -348,7 +349,7 @@ describe('Reader U1.4 渲染层整段尾巴净化', () => {
   })
 
   it('字体面板有「净化」与「本章显示原文」，原文开关只活在内存里', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain('<n-switch v-model:value="hideSiteTail" /> 净化')
     expect(source).toContain('<n-switch v-model:value="showRawThisChapter"')
     // 默认开启净化；原文开关是内存 ref，不进 currentReaderPrefs（不落盘）。
@@ -508,7 +509,7 @@ describe('Reader U1.6 净化与工具常显两个持久开关', () => {
   })
 
   it('下载 running 的露出优先于「工具收起」缺省，两条规则都在源码里', async () => {
-    const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const source = await readerSurface()
     const collapse = source.slice(source.indexOf('function collapseToolsForEntry'), source.indexOf('function currentDownloadSignal'))
     expect(collapse).toContain('revealToolsForDownload()')
     expect(collapse).toContain('revealToolsForPreference()')

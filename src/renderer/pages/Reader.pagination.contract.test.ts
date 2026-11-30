@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { readerSurface } from '../testSupport/readerSurface'
 import { describe, expect, it } from 'vitest'
 
 const EXISTING_API_CHANNELS = new Set([
@@ -71,7 +72,7 @@ const EXISTING_API_CHANNELS = new Set([
 
 describe('Reader P3.3 visual pagination wrap-up', () => {
   it('wires readerPager helpers into the screen-page path and keeps scroll paging', async () => {
-    const source = await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain("from './readerPager'")
     expect(source).toContain('visualPageCount')
     expect(source).toContain('adjacentVisualPage')
@@ -89,7 +90,7 @@ describe('Reader P3.3 visual pagination wrap-up', () => {
   })
 
   it('does not use html, css columns, ipcRenderer, or unlisted window.api channels', async () => {
-    const source = await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')
+    const source = await readerSurface()
     expect(source).not.toContain('v-html')
     expect(source).not.toContain('column-count')
     expect(source).not.toMatch(/(?<![-\w])columns\s*:/)

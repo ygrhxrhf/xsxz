@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises'
+import { readerSurface } from '../testSupport/readerSurface'
 import { describe, expect, it } from 'vitest'
 
 describe('Reader dual progress bars', () => {
   it('shows book and chapter fills without leaving the flow', async () => {
-    const source = await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')
+    const source = await readerSurface()
     expect(source).toContain(':style="{ width: `${bookPercent}%` }"')
     expect(source).toContain(':style="{ width: `${chapterPercent}%` }"')
     expect(source).toContain('`${bookPercent}%`')
@@ -23,7 +24,7 @@ describe('Reader dual progress bars', () => {
 
   it('keeps the chapter scroll formula and does not require new IPC', async () => {
     const helpers = await readFile(new URL('./readerHelpers.ts', import.meta.url), 'utf-8')
-    const source = await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')
+    const source = await readerSurface()
     expect(helpers).toContain('return clampRatio(scrollTop / distance)')
     expect(helpers).not.toContain('window.api')
     expect(helpers).not.toContain('ipcRenderer')
@@ -51,7 +52,7 @@ describe('Reader dual progress bars', () => {
   })
 
   it('阅读进度只有一个写入口，排期不再各写一遍', async () => {
-    const source = await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')
+    const source = await readerSurface()
     // 手搓的滚动定时器不能再出现
     expect(source).not.toContain('scrollTimer')
     expect(source).not.toMatch(/setTimeout\(\s*saveProgress/)

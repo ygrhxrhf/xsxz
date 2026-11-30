@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises'
+import { readerSurface } from '../testSupport/readerSurface'
 import { describe, expect, it } from 'vitest'
 
 describe('Reader visual surface contract', () => {
   it('uses semantic reader surfaces for the toolbar, panels, progress, and interaction states', async () => {
-    const source = (await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')).replace(/\r\n/g, '\n')
+    const source = await readerSurface()
     for (const token of ['--r-surface: var(--surface-2)', '--r-hover: var(--hover)', '--r-focus: var(--focus)']) {
       expect(source).toContain(token)
     }
@@ -20,7 +21,7 @@ describe('Reader visual surface contract', () => {
   })
 
   it('keeps popover and toolbar foregrounds on the app chrome palette, not the paper theme', async () => {
-    const source = (await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')).replace(/\r\n/g, '\n')
+    const source = await readerSurface()
     // 底栏是深色半透明条，字色是奶油白；面板与顶栏刷的是浅色应用浮层底，
     // 不显式归位就会白底白字（背景面板、真实书籍顶栏的字号/平放按钮都踩过）。
     expect(source).toContain('color: var(--text);\n  animation: bottom-panel-in')
@@ -34,7 +35,7 @@ describe('Reader visual surface contract', () => {
   })
 
   it('keeps real-book chrome immersive: no app toolbar, tools in the dock, dark drawer', async () => {
-    const source = (await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')).replace(/\r\n/g, '\n')
+    const source = await readerSurface()
     // 真实书籍不摆应用顶栏：工具栏容器只剩一个零高度锚点，入口收进底栏「更多」。
     expect(source).toContain("'reader-toolbar-realbook': isRealBook")
     expect(source).toContain('.reader-toolbar.reader-toolbar-realbook {')
@@ -47,7 +48,7 @@ describe('Reader visual surface contract', () => {
   })
 
   it('keeps the real-book appearance overlay on the dark dock palette', async () => {
-    const source = (await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')).replace(/\r\n/g, '\n')
+    const source = await readerSurface()
     // 真实书籍底栏是深色图标带：外观/字体浮层必须跟着刷暗，不能被经典模式的
     // 浅色面板规则盖回白底（白底 + 继承来的奶油白字色 = 整块不可读）。
     expect(source).toContain('.reader-bottombar.is-realbook .bottom-panel {\n  border-color: rgba(233, 220, 188, 0.16);\n  background: rgba(24, 28, 25, 0.96);')
@@ -57,7 +58,7 @@ describe('Reader visual surface contract', () => {
   })
 
   it('preserves the reader interaction structure and motion safety rails', async () => {
-    const source = (await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')).replace(/\r\n/g, '\n')
+    const source = await readerSurface()
     expect(source).toContain('class="reader-toolbar"')
     expect(source).not.toContain(':class="[\'reader-toolbar\', { visible: toolsVisible }]"')
     expect(source).toContain('class="tool-panel"')
@@ -81,7 +82,7 @@ describe('Reader visual surface contract', () => {
   })
 
   it('takes reading paper colours from the shared theme source', async () => {
-    const source = (await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')).replace(/\r\n/g, '\n')
+    const source = await readerSurface()
     expect(source).toContain("import { READER_THEME_COLORS } from '@shared/readerTheme'")
     expect(source).toContain("READER_THEME_COLORS[theme.value].paper")
     expect(source).toContain("READER_THEME_COLORS[theme.value].text")

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { readerSurface } from '../testSupport/readerSurface'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -6,7 +7,7 @@ import { describe, expect, it } from 'vitest'
  * 这些断言看的是「Reader.vue 里有没有接上」，而不是渲染结果。
  */
 async function readerSource(): Promise<string> {
-  return readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')
+  return readerSurface()
 }
 
 describe('划词问答的完整链路', () => {
