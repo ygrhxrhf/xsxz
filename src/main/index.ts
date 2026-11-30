@@ -58,13 +58,10 @@ import {
 } from './library'
 import { importTxt } from './importTxt'
 import { importEpub } from './importEpub'
-import { assertTrustedAiEndpoint, getSettings, updateSettings, getApiKey, getTierSenseApiKey, getTencentMapKey, normalizeCustomOrigin, normalizeSettingsUpdatePayload, resolveEffectiveAiProvider, getProxyPassword } from './settings'
+import { assertTrustedAiEndpoint, getSettings, updateSettings, getApiKey, getTierSenseApiKey, normalizeCustomOrigin, normalizeSettingsUpdatePayload, resolveEffectiveAiProvider, getProxyPassword } from './settings'
 import { parsePlaceExtraction, placeExtractionPlan } from './aiPlaces'
-import { choosePlaceCandidate, confirmPlace as confirmMapPlace, geocodePlaces, readPlaces, savePlaces, searchPlaceCandidates } from './mapPlaces'
-import { getMapImage, setMapImage } from './mapImage'
-import { DEFAULT_ATLAS_VISION_PREFS } from '../shared/types'
+import { savePlaces } from './mapPlaces'
 import type { ExternalSource } from '../shared/types'
-import { readMatchingRecognition, localVisionAvailable, recognizeOriginalMap, ATLAS_LOCAL_VISION } from './atlasRecognition'
 import { previewDownload, confirmDownload, previewCurrentSiteRule, redownloadChapter, cancelDownload, retryFailed, openUnblock, resumeUnblock, checkUpdate, checkAllUpdates, cancelCheckAll, isDownloadBusy, setExternalBusyProbe, setOwnerWindow, setBrowseView, disposeHiddenView, loadPageHtml, loadPageHtmlWithView, startDownloadFromPage, waitForIdleSlice, getPausedForHuman } from './download'
 import { atomicWriteText } from './atomicFile'
 import { cancelMirror, getMirrorState, setMirrorDeps, setMirrorLastState, startMirror } from './mirror'
@@ -86,6 +83,9 @@ import { mainFrameStatus, observeHttpStatus } from './httpStatus'
 import { createSerialQueue } from './serialQueue'
 import { installAgentRegistry, startAgentBridge, stopAgentBridge } from './agentBridge'
 import { registerLibraryIpc } from './ipc/libraryIpc'
+import { registerMapIpc } from './ipc/mapIpc'
+import { registerOcrIpc } from './ipc/ocrIpc'
+import { registerTtsIpc } from './ipc/ttsIpc'
 import { readAgentAudit, type AgentAuditEntry } from './agentAudit'
 import { installJobEventTap } from './agentJobs'
 import { registerProxyIpc } from './proxyIpc'
@@ -97,10 +97,9 @@ import { createCraftStore } from './craftPush'
 import { pullCraftFromConfigured } from './craftPull'
 import { loadCraftMaterials } from './craftMaterials'
 import { readMarketSubscriptions, removeMarketSubscription, saveMarketSubscription } from './ruleMarketStore'
-import { addManualPlace } from './mapManualPlace'
 import { beginLibraryRestore, isLibraryRestoring, runAsLibraryRestore } from './libraryMaintenance'
 import { listSiteRules, upsertSiteRule, removeSiteRule, findSiteRuleForUrl, normalizeHost } from './siteRules'
-import { ocrEngineReady, shutdownOcrEngine } from './ocrText'
+import { shutdownOcrEngine } from './ocrText'
 import { browserAdCss } from './browserAds'
 import { discoverChapterLinks, extractBrowseReadingPage } from './browseReading'
 import { getBrowseZoom, getLastBrowsePosition, getReadingPos, setBrowsePosition, setBrowseZoom, setReadingPos, clampZoom } from './browseState'
@@ -185,7 +184,6 @@ import { configureSemanticQueue, findScenes, semanticStatus, setSemanticEnabled,
 import { monthlyBudgetStatus } from './aiMonthlyBudget'
 import { parseResumeCard, readResumeCard, resumeContext, writeResumeCard } from './aiResumeCard'
 import { syncTimeline, timelineView } from './aiTimeline'
-import { cancelTts, readTtsPosition, synthesizeTts, writeTtsPosition } from './tts'
 import {
   parseMemoryAliasPayload,
   parseMemoryBookPayload,
@@ -1157,23 +1155,6 @@ function registerIpc(): void {
     pullDoc: (docId) => pullCraftFromConfigured(createCraftStore(), docId),
   })
 
-  /** 手工标注一个地名坐标：不消耗腾讯地图配额，坐标由本人给定。 */
-  ipcMain.handle('map.addManualPlace', async (_e, payload: { bookId?: unknown; name?: unknown; latitude?: unknown; longitude?: unknown; kind?: unknown; paragraphIndex?: unknown; paragraphOffset?: unknown } | undefined) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      if (!bookId) return { ok: false, message: '请先选择一本书' }
-      const result = await addManualPlace(bookId, {
-        name: payload?.name,
-        latitude: payload?.latitude,
-        longitude: payload?.longitude,
-        kind: payload?.kind,
-        paragraphIndex: payload?.paragraphIndex,
-        paragraphOffset: payload?.paragraphOffset,
-      })
-      return { ok: true, places: result.places }
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-
   ipcMain.handle('backup.create', async (_e, args: { destDir: string }) => {
     try {
       // 与 restore/runAuto/migrate 同一道闸门：否则会一边下载/导入一边重建索引、逐文件读取，
@@ -1390,127 +1371,6 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('settings.get', async () => getSettings())
-  // Key 明文只在打开地图页时按需下发；不写日志、不进 Settings。
-  ipcMain.handle('map.getKey', async () => getTencentMapKey())
-  ipcMain.handle('map.getImage', async (_e, payload?: { bookId?: unknown }) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      if (!bookId) return { ok: false, message: '缺少书籍标识' }
-      return { ok: true, url: await getMapImage(bookId) }
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('map.setImage', async (_e, payload?: { bookId?: unknown; sourcePath?: unknown }) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      const sourcePath = typeof payload?.sourcePath === 'string' ? payload.sourcePath.trim() : ''
-      if (!bookId) return { ok: false, message: '缺少书籍标识' }
-      return await setMapImage(bookId, sourcePath)
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('map.searchPlaceCandidates', async (_e, payload?: { bookId?: unknown; placeId?: unknown }) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      const placeId = typeof payload?.placeId === 'string' ? payload.placeId.trim() : ''
-      if (!bookId || !placeId) return { ok: false, message: '缺少书籍或地点标识' }
-      return { ok: true, view: await searchPlaceCandidates(bookId, placeId) }
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('map.choosePlaceCandidate', async (_e, payload?: { bookId?: unknown; placeId?: unknown; candidate?: unknown }) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      const placeId = typeof payload?.placeId === 'string' ? payload.placeId.trim() : ''
-      const candidate = payload?.candidate
-      if (!bookId || !placeId || !candidate || typeof candidate !== 'object') {
-        return { ok: false, message: '缺少书籍、地点或候选坐标' }
-      }
-      const result = await choosePlaceCandidate(bookId, placeId, candidate as { latitude: number; longitude: number })
-      if (!result) return { ok: false, message: '候选坐标无效' }
-      return { ok: true, places: result.places }
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('map.confirmPlace', async (_e, payload?: { bookId?: unknown; placeId?: unknown; accepted?: unknown }) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      const placeId = typeof payload?.placeId === 'string' ? payload.placeId.trim() : ''
-      if (!bookId || !placeId) return { ok: false, message: '缺少书籍或地点标识' }
-      const result = await confirmMapPlace(bookId, placeId, payload?.accepted === true)
-      if (!result) return { ok: false, message: '这条地名没有可确认的坐标' }
-      return { ok: true, places: result.places }
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('map.getPlaces', async (_e, payload?: { bookId?: unknown }) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      if (!bookId) return { ok: false, message: '缺少书籍标识' }
-      return { ok: true, places: await readPlaces(bookId) }
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('map.geocodePlaces', async (_e, payload?: { bookId?: unknown; retryNotFound?: unknown }) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      if (!bookId) return { ok: false, message: '缺少书籍标识' }
-      return { ok: true, view: await geocodePlaces(bookId, { retryNotFound: payload?.retryNotFound === true }) }
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('map.recognize', async (_e, payload?: { bookId?: unknown; refresh?: unknown }) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      if (!bookId) return { ok: false, message: '缺少书籍标识' }
-      const settings = await getSettings()
-      // 识别只要求模型能看图并返回 JSON，不要求聊天 Key：
-      // 设置里的视觉服务可用就直接用；没填地址时用本机 magpie；两者都不可用才回退聊天 AI。
-      const vision = settings.atlasVision ?? DEFAULT_ATLAS_VISION_PREFS
-      const configuredUrl = vision.baseUrl
-      const builtInLocal = DEFAULT_ATLAS_VISION_PREFS.baseUrl
-      let visionUrl = ''
-      let visionModel = vision.model
-      if (configuredUrl && configuredUrl !== builtInLocal) {
-        visionUrl = configuredUrl
-      } else if (await localVisionAvailable()) {
-        visionUrl = ATLAS_LOCAL_VISION.baseUrl
-        visionModel = visionModel.trim() || ATLAS_LOCAL_VISION.model
-      }
-      const apiKey = visionUrl ? '' : await getApiKey()
-      if (!visionUrl && !apiKey) {
-        return { ok: false, message: '地图识别需要视觉模型：本机 magpie 网关不可用，请先启动它，或在设置中填写识别服务地址，或配置聊天 API Key' }
-      }
-      const config: AiConfig = visionUrl
-        ? { baseUrl: visionUrl, model: visionModel, apiKey: '', provider: 'custom' }
-        : trustedAiConfig(settings, apiKey)
-      const book = await getBook(bookId)
-      const result = await aiExclusive(
-        { lane: 'interactive', cls: 'places', bookId, dedupeKey: `atlas:${bookId}` },
-        async (signal) => {
-          const outcome = await recognizeOriginalMap(bookId, {
-            config,
-            bookTitle: book.title,
-            refresh: payload?.refresh === true,
-            fetchImpl: (input, init) => {
-              // 取消/超时由 aiExclusive 的信号控制；识别内部另有 90 秒上限。
-              const source = init?.signal
-              const merged = signal
-                ? (source ? AbortSignal.any([signal, source]) : signal)
-                : source
-              return fetch(input, merged ? { ...init, signal: merged } : init)
-            },
-          })
-          if (!outcome.ok) throw new Error(outcome.message)
-          // 只有真正跑了模型才记账；缓存命中的返回里没有 usage。
-          if (outcome.usage) await persistAiUsage(bookId, outcome.usage)
-          return outcome.recognition
-        },
-      )
-      return result.ok ? { ok: true, recognition: result.value } : result
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('map.getRecognition', async (_e, payload?: { bookId?: unknown }) => {
-    try {
-      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
-      if (!bookId) return { ok: false, message: '缺少书籍标识' }
-      // 只读上次保存的结论，不触发任何模型调用；原图换过就不返回旧图的地名。
-      return { ok: true, recognition: await readMatchingRecognition(bookId) }
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
   ipcMain.handle('agentAudit.list', async (_e, payload?: { limit?: number }) => {
     const limit = typeof payload?.limit === 'number' ? Math.min(500, Math.max(1, Math.floor(payload.limit))) : 100
     // Rebuild from the narrow audit schema: never spread arbitrary disk values to the renderer.
@@ -1529,13 +1389,20 @@ function registerIpc(): void {
       argsHash: entry.argsHash,
     })) }
   })
-  ipcMain.handle('tts.getPosition', async (_e, { bookId }: { bookId: string }) => readTtsPosition(bookId))
-  ipcMain.handle('tts.setPosition', async (_e, args: { bookId: string; position: unknown }) => {
-    await writeTtsPosition(args.bookId, args.position)
-    return { ok: true }
+  // 听书与 OCR 兜底（src/main/ipc/ttsIpc.ts、ocrIpc.ts）：五个频道的形状与
+  // docs/ipc-contract.md 逐字一致。
+  registerTtsIpc((channel, listener) => ipcMain.handle(channel, listener))
+  registerOcrIpc((channel, listener) => ipcMain.handle(channel, listener))
+
+  // 书中地图（src/main/ipc/mapIpc.ts）：十一个频道与 docs/ipc-contract.md「书中地图」一节逐字一致。
+  // AI 队列相关的三个闭包仍从这里注入，避免同一次识别被两条车道各记一遍账。
+  registerMapIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    getSettings,
+    aiExclusive,
+    persistAiUsage,
+    trustedAiConfig,
   })
-  ipcMain.handle('tts.synthesize', async (_e, args: { requestId: string; text: string }) => synthesizeTts(args.requestId, args.text))
-  ipcMain.handle('tts.cancel', (_e, { requestId }: { requestId: string }) => { cancelTts(requestId); return { ok: true } })
+
   ipcMain.handle('settings.set', async (_e, update: unknown) => {
     if (isLibraryRestoring()) throw new Error('书库正在恢复，请稍后再试')
     const patch = normalizeSettingsUpdatePayload(update)
@@ -2108,16 +1975,6 @@ function registerIpc(): void {
       return { ok: true, coverage: await aiReadingFollow.retry(bookId) }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-
-  // OCR 兜底引擎：设置页需要知道本机到底装没装，否则开关看起来永远「可以打开」
-  ipcMain.handle('ocr.status', async () => {
-    try {
-      const status = await ocrEngineReady()
-      return status.ok ? { ok: true, ready: true } : { ok: true, ready: false, reason: status.reason }
-    } catch (e: unknown) {
-      return { ok: true, ready: false, reason: e instanceof Error ? e.message : String(e) }
     }
   })
 
