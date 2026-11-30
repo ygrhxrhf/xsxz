@@ -1,8 +1,14 @@
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 
 async function browseSource(): Promise<string> {
-  return await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')
+  // 阅读覆层拆成 browse/ 下的组件与组合式后，契约断言要同时看到 Browse.vue 与 browse/ 下源码
+  const parts = [await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')]
+  const dir = new URL('./browse/', import.meta.url)
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith('.vue') || f.endsWith('.ts')).sort()) {
+    parts.push(await readFile(new URL(`./browse/${file}`, import.meta.url), 'utf-8'))
+  }
+  return parts.join('\n')
 }
 
 describe('Browse web reading mode contract', () => {
@@ -47,9 +53,11 @@ describe('Browse web reading mode contract', () => {
   it('ships catalog, auto scroll, TTS and shelf entries inside reading mode', async () => {
     const source = await browseSource()
     expect(source).toContain('class="web-reading-catalog"')
-    expect(source).toContain('jumpToCatalogChapter(index)')
+    // 目录拆成 browse/WebReadingCatalog.vue：点章 emit('jump', index)，当前章高亮在组件里算
+    expect(source).toContain('@click="emit(\'jump\', index)"')
+    expect(source).toContain('@jump="jumpToCatalogChapter"')
     expect(source).toContain("window.api.browse.chapterCatalog({ catalogUrl: '', url: readingPage.value?.url })")
-    expect(source).toContain('catalogIsCurrent(index)')
+    expect(source).toContain('currentUrl === chapter.url || index === currentIndex')
     expect(source).toContain('const autoScroll = createAutoScroll(')
     expect(source).toContain('requestAnimationFrame(autoScrollStep)')
     expect(source).toContain('const tts = useTts({')
@@ -120,7 +128,11 @@ describe('Browse web reading mode contract', () => {
 
   it('exposes the full typographic set in the reading-mode panel', async () => {
     const source = await browseSource()
-    const panel = source.slice(source.indexOf('v-if="readingPanel"'), source.indexOf('v-if="webAiPanelOpen"'))
+    // 面板已拆成 browse/WebReadingPanel.vue：Browse.vue 只管挂载与回调接线
+    const panel = await readFile(new URL('./browse/WebReadingPanel.vue', import.meta.url), 'utf-8')
+    expect(source).toContain('<WebReadingPanel')
+    expect(source).toContain('v-if="readingPanel"')
+    expect(source).toContain('aria-label="阅读排版"')
     // 与书库阅读器同一份 ReaderPrefs：行距 / 段间距 / 首行缩进 / 行焦点都要能就地调
     expect(panel).toContain("setReaderPref('lineHeight'")
     expect(panel).toContain("setReaderPref('paragraphSpacing'")
@@ -131,7 +143,7 @@ describe('Browse web reading mode contract', () => {
   it('persists reading-mode marks by canonical chapter url', async () => {
     const source = await browseSource()
     expect(source).toContain("import { selectionRangeOffsets } from './selectionOffsets'")
-    expect(source).toContain('import { decorateText } from \'@shared/paragraphSearch\'')
+    expect(source).toContain("import { decorateText, relocateRange } from '@shared/paragraphSearch'")
     expect(source).toContain('window.api.webAnnotations.add({')
     expect(source).toContain('window.api.webAnnotations.list(url)')
     expect(source).toContain('window.api.webAnnotations.update(')
@@ -289,9 +301,11 @@ describe('Browse web reading mode contract', () => {
     const source = await browseSource()
     expect(source).toContain("const relocatingMarkId = ref('')")
     expect(source).toContain('function relocateLostMarkToSelection(): void {')
-    expect(source).toContain('<em v-if="webMarkLostIds.has(item.id)" class="web-mark-lost">')
-    expect(source).toContain('@click="relocatingMarkId = item.id; marksOpen = false"')
-    expect(source).toContain('<button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">')
+    expect(source).toContain('<em v-if="lostIds.has(item.id)" class="web-mark-lost">')
+    expect(source).toContain('@relocate="(item) => { relocatingMarkId = item.id; marksOpen = false }"')
+    // 选区工具条也拆成了组件：归位按钮在组件里，动作回到 Browse.vue
+    expect(source).toContain('<button v-if="relocating" type="button" @click="emit(\'relocate\')">归到这条标注</button>')
+    expect(source).toContain('@relocate="relocateLostMarkToSelection"')
     // 归位把新选区文本一起存成摘录，否则漂移校正按旧摘录找不到会再判丢失
     expect(source).toContain('excerpt: sel.range.text')
     // 归位模式绑定丢失标注所在章：换章就作废
@@ -302,7 +316,7 @@ describe('Browse web reading mode contract', () => {
     const source = await browseSource()
     expect(source).toContain('async function exportAllWebMarks()')
     expect(source).toContain("window.api.dialog.openDirectory('选择标注导出目录')")
-    expect(source).toContain('@click="exportAllWebMarks"')
+    expect(source).toContain('@export-all="exportAllWebMarks"')
     expect(source).toContain('已导出')
   })
 

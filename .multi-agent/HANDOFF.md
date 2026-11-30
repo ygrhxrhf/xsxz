@@ -144,6 +144,14 @@
 - 证据与截图：`.multi-agent/tmp/realbook-toolbar/`；完整本轮计划 `.multi-agent/plan/realbook-toolbar.md`。
 - 全仓收口：`git diff --check` 0；`npm run plan:status` 仍因其他计划/已有及并发未提交改动返回1。未获提交授权，保留所有无关改动，不声称全仓干净。
 - 下一步第一条命令：继续改工具坞时先 `npx vitest run src/renderer/components/RealBookToolbar.ui.test.ts src/renderer/pages/Reader.realBook.ui.test.ts src/renderer/pages/Reader.bookView.ui.test.ts src/renderer/pages/Reader.visual.contract.test.ts`。
+
+## 网页阅读 M4（2026-12-01，进行中）
+
+- 状态：M4 全部完成——M4.1 排版面板、M4.2 标注抽屉、M4.3 目录面板、M4.4 AI 指南/选区工具条/搜索条、M4.5 useWebReading 组合式（阅读状态单一真源，Browse.vue 解构接入）。
+  typecheck 0、契约测试 21/21 绿、全量 2512 全绿、build 通过；每步一提交（3aa42547～961dc7dc）。
+- 下一步第一条命令：开 PR（capy/m4 → master）并按长期授权合并。
+- 未验证：PR 合并。
+
 ## 势力分组与关系链（2026-11-29，本轮完成）
 
 - 做到哪（P1 + P2，2 个提交）：
