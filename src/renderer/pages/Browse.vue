@@ -15,6 +15,7 @@ import { relocateRange } from '@shared/paragraphSearch'
 import { useTts } from './useTts'
 import WebReadingPanel from './browse/WebReadingPanel.vue'
 import WebReadingMarksDrawer from './browse/WebReadingMarksDrawer.vue'
+import WebReadingCatalog from './browse/WebReadingCatalog.vue'
 
 const props = defineProps<{
   active?: boolean
@@ -87,7 +88,7 @@ const catalogOpen = ref(false)
 const catalogChapters = ref<WebShelfChapter[]>([])
 const catalogIndex = ref(-1)
 const catalogBusy = ref(false)
-const catalogListEl = ref<HTMLElement | null>(null)
+const catalogListEl = ref<InstanceType<typeof WebReadingCatalog> | null>(null)
 const autoScrolling = ref(false)
 const shelfSaving = ref(false)
 const ttsRate = ref(DEFAULT_TTS_PREFS.rate)
@@ -1809,7 +1810,7 @@ async function openCatalog() {
     catalogChapters.value = res.chapters
     catalogIndex.value = res.currentIndex
     await nextTick()
-    catalogListEl.value?.querySelector('.catalog-item.current')?.scrollIntoView({ block: 'center' })
+    catalogListEl.value?.scrollToCurrent()
   } catch { message.warning('目录加载失败') }
   finally { catalogBusy.value = false }
 }
@@ -1819,13 +1820,6 @@ async function jumpToCatalogChapter(index: number) {
   if (!chapter) return
   catalogOpen.value = false
   await switchReadingChapter(chapter.url)
-}
-
-function catalogIsCurrent(index: number): boolean {
-  const chapter = catalogChapters.value[index]
-  if (!chapter) return false
-  if (readingPage.value?.url === chapter.url) return true
-  return index === catalogIndex.value
 }
 
 async function addCurrentToShelf() {
@@ -2569,27 +2563,17 @@ onUnmounted(() => {
         </div>
       </header>
 
-      <aside v-if="catalogOpen" class="web-reading-catalog" role="dialog" aria-label="章节目录">
-        <div class="catalog-head">
-          <strong :title="readingPage.title">{{ readingPage.title }}</strong>
-          <button type="button" @click="catalogOpen = false">关闭</button>
-        </div>
-        <div v-if="catalogBusy" class="catalog-empty">正在读取目录…</div>
-        <div v-else-if="catalogChapters.length === 0" class="catalog-empty">
-          这个站没有识别出目录，用底部「上一章 / 下一章」也能一直读下去。
-        </div>
-        <ol v-else ref="catalogListEl" class="catalog-list">
-          <li v-for="(chapter, index) in catalogChapters" :key="chapter.url">
-            <button
-              type="button"
-              class="catalog-item"
-              :class="{ current: catalogIsCurrent(index) }"
-              :title="chapter.title"
-              @click="jumpToCatalogChapter(index)"
-            >{{ chapter.title }}</button>
-          </li>
-        </ol>
-      </aside>
+      <WebReadingCatalog
+        v-if="catalogOpen"
+        ref="catalogListEl"
+        :title="readingPage.title"
+        :busy="catalogBusy"
+        :chapters="catalogChapters"
+        :current-index="catalogIndex"
+        :current-url="readingPage.url"
+        @close="catalogOpen = false"
+        @jump="jumpToCatalogChapter"
+      />
 
       <WebReadingPanel
         v-if="readingPanel"
@@ -2980,7 +2964,7 @@ onUnmounted(() => {
 .web-reading-stage.tools-hidden .web-reading-chrome.bottom { transform: translate(-50%, 100%); }
 .web-reading-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .web-chrome-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; }
-.web-reading-chrome button, .web-reading-panel button, .catalog-head button {
+.web-reading-chrome button, .web-reading-panel button {
   border: 0; border-radius: 8px; background: transparent; color: inherit;
   padding: 6px 10px; font-size: 13px; line-height: 1.4; cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
@@ -3003,7 +2987,7 @@ onUnmounted(() => {
 .web-reading-chrome.top .web-chrome-actions button.secondary:hover { color: var(--web-ink); }
 /* 分组竖线：导航动作 | 朗读 / 自动 / AI | 书架 / 排版 */
 .web-chrome-sep { width: 1px; height: 16px; margin: 0 6px; background: color-mix(in srgb, var(--web-ink) 14%, transparent); }
-.web-reading-chrome button:hover:not(:disabled), .web-reading-panel button:hover, .catalog-head button:hover { background: color-mix(in srgb, var(--web-ink) 10%, transparent); }
+.web-reading-chrome button:hover:not(:disabled), .web-reading-panel button:hover { background: color-mix(in srgb, var(--web-ink) 10%, transparent); }
 .web-reading-chrome button.active, .web-reading-panel button.active { background: color-mix(in srgb, var(--web-ink) 18%, transparent); font-weight: 600; }
 .web-reading-chrome button:disabled { opacity: 0.4; cursor: default; }
 .web-reading-progress { font-variant-numeric: tabular-nums; }
@@ -3022,20 +3006,6 @@ onUnmounted(() => {
 .web-guide-line { margin: 0; font-size: 13px; line-height: 1.7; opacity: 0.85; }
 .web-panel-row button.primary { background: color-mix(in srgb, var(--web-ink) 26%, transparent); font-weight: 600; }
 .web-panel-row button:disabled { opacity: 0.45; cursor: default; }
-
-/* 章节目录：从右侧滑出，当前章高亮并自动滚到可见处 */
-.web-reading-catalog {
-  position: absolute; z-index: 5; top: 0; bottom: 0; right: 0; width: min(360px, 86%);
-  display: flex; flex-direction: column; background: var(--web-paper); color: var(--web-ink);
-  box-shadow: -8px 0 24px rgb(0 0 0 / 14%);
-}
-.catalog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid color-mix(in srgb, var(--web-ink) 12%, transparent); }
-.catalog-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.catalog-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 6px 0; list-style: none; }
-.catalog-item { display: block; width: 100%; text-align: left; padding: 8px 14px; border: 0; background: transparent; color: inherit; font-size: 13px; cursor: pointer; }
-.catalog-item:hover { background: color-mix(in srgb, var(--web-ink) 8%, transparent); }
-.catalog-item.current { background: color-mix(in srgb, var(--web-ink) 15%, transparent); font-weight: 600; }
-.catalog-empty { padding: 16px 14px; font-size: 13px; opacity: 0.75; }
 
 .web-reading-article {
   box-sizing: border-box; width: min(100%, var(--web-width)); margin: 0 auto;

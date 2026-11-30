@@ -53,9 +53,11 @@ describe('Browse web reading mode contract', () => {
   it('ships catalog, auto scroll, TTS and shelf entries inside reading mode', async () => {
     const source = await browseSource()
     expect(source).toContain('class="web-reading-catalog"')
-    expect(source).toContain('jumpToCatalogChapter(index)')
+    // 目录拆成 browse/WebReadingCatalog.vue：点章 emit('jump', index)，当前章高亮在组件里算
+    expect(source).toContain('@click="emit(\'jump\', index)"')
+    expect(source).toContain('@jump="jumpToCatalogChapter"')
     expect(source).toContain("window.api.browse.chapterCatalog({ catalogUrl: '', url: readingPage.value?.url })")
-    expect(source).toContain('catalogIsCurrent(index)')
+    expect(source).toContain('currentUrl === chapter.url || index === currentIndex')
     expect(source).toContain('const autoScroll = createAutoScroll(')
     expect(source).toContain('requestAnimationFrame(autoScrollStep)')
     expect(source).toContain('const tts = useTts({')
