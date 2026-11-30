@@ -30,7 +30,8 @@
       - 验：`git log --oneline -1` → `e01a412`
 - [x] 6. 全量验证：typecheck + 全量单测 + build
       - 验：`npm run typecheck && npm run test && npm run build`（或 setup 命令 test）
-- [ ] 7. 交付物：PR（含手测步骤），PR 挂 auto-merge 前先过 Greptile 无未解决 finding 的门槛
+- [x] 7. 交付物：PR（含手测步骤），PR 挂 auto-merge 前先过 Greptile 无未解决 finding 的门槛
+      - 验：已交付并合并为 #21（master 上的 b96b56b1），HANDOFF.md 有对应记录
       - 验：PR 链接
 
 ## 不做（显式出范围）
