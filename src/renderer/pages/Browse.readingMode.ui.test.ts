@@ -263,6 +263,10 @@ describe('Browse web reading mode contract', () => {
     expect(source).toContain('<em v-if="webMarkLostIds.has(item.id)" class="web-mark-lost">')
     expect(source).toContain('@click="relocatingMarkId = item.id; marksOpen = false"')
     expect(source).toContain('<button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">')
+    // 归位把新选区文本一起存成摘录，否则漂移校正按旧摘录找不到会再判丢失
+    expect(source).toContain('excerpt: sel.range.text')
+    // 归位模式绑定丢失标注所在章：换章就作废
+    expect(source).toContain('// 归位模式绑定丢失标注所在章：换章就作废，免得把别的章的标注归到当前章')
   })
 
   it('exports all web annotations from the marks drawer', async () => {

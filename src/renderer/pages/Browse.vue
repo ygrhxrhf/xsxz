@@ -1297,7 +1297,7 @@ function relocateLostMarkToSelection(): void {
   const sel = selPopup.value
   if (!markId || !sel) return
   relocatingMarkId.value = ''
-  void window.api.webAnnotations.update(currentMarkUrl.value, markId, { start: sel.range.start, end: sel.range.end }).then(async (res) => {
+  void window.api.webAnnotations.update(currentMarkUrl.value, markId, { start: sel.range.start, end: sel.range.end, excerpt: sel.range.text }).then(async (res) => {
     if (!res.ok) { message.error(res.message || '归位失败'); return }
     await reloadWebMarks()
     message.success('已归位到新位置')
@@ -1602,6 +1602,8 @@ function openReadingPage(page: BrowseReadingPage) {
   // 换章：旧章的选区工具条与搜索状态作废，再拉本章标注
   closeSelectionTools(false)
   closeInBookFind()
+  // 归位模式绑定丢失标注所在章：换章就作废，免得把别的章的标注归到当前章
+  relocatingMarkId.value = ''
   webAiTitle.value = ''
   webAiResult.value = ''
   webAiPanelOpen.value = false

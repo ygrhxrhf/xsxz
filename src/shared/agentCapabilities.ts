@@ -889,7 +889,7 @@ const SPECS: readonly CapabilitySpec[] = [
     params: obj({
       url: str('章节地址'),
       annotationId: str('标注 ID'),
-      patch: openProp('{ note?, noteSource?, start?, end?, tags?, color? }'),
+      patch: openProp('{ note?, noteSource?, start?, end?, excerpt? }'),
     }),
     result: '{ ok: true; item: WebAnnotation } 或 { ok: false, message }',
     description: '只改备注或坐标。',

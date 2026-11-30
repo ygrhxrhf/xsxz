@@ -78,6 +78,14 @@ describe('webAnnotations（网页阅读模式标注）', () => {
     expect(moved?.start).toBe(40)
     expect(moved?.end).toBe(44)
 
+    // 归位丢失划线：坐标换到新位置的同时把摘录换成新选区文本，否则漂移校正按旧摘录找不到会再判丢失
+    const relocated = await updateWebAnnotation(URL_A, hl.id, { start: 80, end: 88, excerpt: '新选区文本' })
+    expect(relocated?.start).toBe(80)
+    expect(relocated?.excerpt).toBe('新选区文本')
+    // 不带摘录的坐标修改不动旧摘录
+    const nudged = await updateWebAnnotation(URL_A, hl.id, { start: 90, end: 94 })
+    expect(nudged?.excerpt).toBe('新选区文本')
+
     // 清空备注：note 与 noteSource 一起删
     const cleared = await updateWebAnnotation(URL_A, hl.id, { note: '' })
     expect(cleared?.note).toBeUndefined()

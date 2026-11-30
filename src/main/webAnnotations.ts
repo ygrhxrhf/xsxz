@@ -97,9 +97,11 @@ async function load(): Promise<WebAnnotationsFile> {
   items.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   state = { version: FILE_VERSION, items: items.slice(-WEB_ANNOTATION_LIMIT) }
   if (migrated) {
-    // 一次性迁移：先写进书库根目录成功，再清掉 userData 的旧文件；写失败就保留旧文件，下次再迁。
-    await save().catch(() => {})
-    await rm(legacyFilePath()).catch(() => {})
+    // 一次性迁移：先写进书库根目录，成功后才清掉 userData 的旧文件；写失败则旧文件保留，下次再迁。
+    try {
+      await save()
+      await rm(legacyFilePath())
+    } catch { /* 写失败保留旧文件，下次读盘再迁 */ }
   }
   return state
 }
@@ -179,6 +181,8 @@ export async function updateWebAnnotation(
   ) {
     item.start = patch.start
     item.end = patch.end
+    // 归位时坐标换到新位置：摘录必须同步换成新选区文本，否则漂移校正按旧摘录找不到会再判丢失。
+    if (typeof patch.excerpt === 'string' && patch.excerpt.trim()) item.excerpt = patch.excerpt.trim()
   }
   await save()
   return item

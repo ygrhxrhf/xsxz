@@ -547,11 +547,11 @@
 |---|---|---|---|
 | `webAnnotations.list` | invoke | `{ url?: string }` | `{ ok: true; items: WebAnnotation[] } \| { ok: false; message: string }` |
 | `webAnnotations.add` | invoke | `WebAnnotation` 草稿（无 id/createdAt） | `{ ok: true; item: WebAnnotation } \| { ok: false; message: string }` |
-| `webAnnotations.update` | invoke | `{ url: string; annotationId: string; patch: { note?; noteSource?; start?; end? } }` | `{ ok: true; item: WebAnnotation } \| { ok: false; message: string }` |
+| `webAnnotations.update` | invoke | `{ url: string; annotationId: string; patch: { note?; noteSource?; start?; end?; excerpt? } }` | `{ ok: true; item: WebAnnotation } \| { ok: false; message: string }` |
 | `webAnnotations.remove` | invoke | `{ url: string; annotationId: string }` | `{ ok: true; removed: boolean } \| { ok: false; message: string }` |
 | `webAnnotations.exportAll` | invoke | `{ destDir: string }` | `{ ok: true; path: string; count: number } \| { ok: false; message: string }` |
 
-落盘单文件 `<userData>/web-annotations.json`，不进书库备份。坐标空间、`excerpt` 漂移校正、`noteSource` 语义与本地 `Annotation` **完全一致**；差别只有归属键（`url` 取代 `bookId`+`chapterId`）。地址非法、坐标非法、划线无摘录都返回中文错误。`webAnnotations.list` 的 `url` 在 handler 类型中可省略；省略时按空地址查询并返回空数组。`url` 一律先经 `canonicalizeUrl` 归一后再比较与存储，避免同一章不同参数（`?page=`、`utm_*`）算成两条。`webAnnotations.exportAll` 由渲染进程先调 `dialog.openDirectory` 选目录，再把全量标注落成一个 Markdown 文件（`web-annotations-<时间戳>.md`，按页面分组、组内按创建时间排序）；没有标注时返回中文错误，不写空文件。
+落盘单文件 `<书库根目录>/web-annotations.json`，随书库备份/恢复走（旧版在 `<userData>/web-annotations.json`，首次读盘一次性迁移，见 `docs/disk-schema.md`）。坐标空间、`excerpt` 漂移校正、`noteSource` 语义与本地 `Annotation` **完全一致**；差别只有归属键（`url` 取代 `bookId`+`chapterId`）。地址非法、坐标非法、划线无摘录都返回中文错误。`webAnnotations.list` 的 `url` 在 handler 类型中可省略；省略时按空地址查询并返回空数组。`url` 一律先经 `canonicalizeUrl` 归一后再比较与存储，避免同一章不同参数（`?page=`、`utm_*`）算成两条。`update` 的 `patch.excerpt` 只在归位丢失划线时随 `start`/`end` 一起给：坐标换到新位置的同时把摘录换成新选区文本，否则漂移校正按旧摘录找不到会再判丢失。`webAnnotations.exportAll` 由渲染进程先调 `dialog.openDirectory` 选目录，再把全量标注落成一个 Markdown 文件（`web-annotations-<时间戳>.md`，按页面分组、组内按创建时间排序）；没有标注时返回中文错误，不写空文件。
 
 ---
 
