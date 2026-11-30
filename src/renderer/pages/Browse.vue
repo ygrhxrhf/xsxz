@@ -596,6 +596,10 @@ async function removeFavorite(item: BrowseFavorite): Promise<void> {
   message.success(`已移除「${item.title}」`)
 }
 
+// 目录页弹层状态声明要在 syncNativeVisibility 的 watch 之前：
+// watch 的源数组在 setup 时立即求值，读到未声明的 ref 会 ReferenceError。
+const firstChapterOffer = ref<{ first: string } | null>(null)
+
 /** 原生网页视图盖在 Vue 之上：没有网页、或不在浏览页时收起来，起始页和重绘后的外壳才看得见。 */
 function syncNativeVisibility() {
   const visible = Boolean(props.active && browsing.value && !readingPage.value && !startPageVisible.value && !firstChapterOffer.value)
@@ -1552,9 +1556,6 @@ function prefetchNeighborChapter() {
   if (next?.url) void window.api.browse.prefetchChapter(next.url)
 }
 
-/** 目录页弹层：给「从第一章开始读」按钮，null 表示不显示。 */
-const firstChapterOffer = ref<{ first: string } | null>(null)
-
 /** 目录页进不了阅读模式：取目录快照，弹「从第一章开始读」，不把读者丢回网页找第一章。 */
 async function offerFirstChapter() {
   const url = state.value.url
@@ -1797,7 +1798,11 @@ function setPageLayout(mode: 'scroll' | 'single' | 'double') {
   if (!readingPaged.value) setReaderPref('readingMode', 'screen')
   // 翻页判定翻转、DOM 落地之后再量：readingPaged 还是 false 时测量直接短路，
   // 从滚动切双栏就会漏掉窄窗回退；切栏前后 padding 也可能变，量新布局。
-  void nextTick(() => { measureColumnsFit(); if (readingPaged.value) scrollToColumnParagraph(anchor) })
+  void nextTick(() => {
+    measureColumnsFit()
+    // 回退（双栏→单栏）会再渲染一帧，锚点还原等它落地后再做，不然按双栏几何还原又挪一次
+    void nextTick(() => { if (readingPaged.value) scrollToColumnParagraph(anchor) })
+  })
 }
 
 /** 聚焦模式：朗读中跟朗读段，否则跟视口中心段。 */
@@ -2430,7 +2435,7 @@ onUnmounted(() => {
 
     <!-- 目录页直达第一章：目录页上进不了阅读模式，给一条正路。
          必须在阅读覆层之外——目录页时 readingPage 还是 null，弹层独立于它渲染。 -->
-    <div v-if="firstChapterOffer" class="web-first-chapter-offer" role="dialog" aria-label="从第一章开始读">
+    <div v-if="firstChapterOffer" class="web-first-chapter-offer" :style="readingStyle" role="dialog" aria-label="从第一章开始读">
       <strong>这是书页（目录），不是章节</strong>
       <p>要从这本书的第一章开始读吗？</p>
       <div class="web-first-chapter-actions">
