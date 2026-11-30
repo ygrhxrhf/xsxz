@@ -40,6 +40,12 @@ scripts/tmp-arc-*
 .multi-agent/e2e-artifacts/
 docs/img/*.log.bak-*
 
+# 历史上误提交进根目录的一次性探针/诊断产物：取消跟踪，仅本地保留
+/*_diff.txt
+/rb_stage_test.txt
+/cancri-covers-*.json
+/.cancri-cover-progress.md
+
 # 真机运行的临时 profile / 书库（Electron userData 与 spbf-run 启动脚本）
 spbf-run/
 /codesxsxz.multi-agenttmp*/
