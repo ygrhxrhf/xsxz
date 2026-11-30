@@ -1180,8 +1180,14 @@ onMounted(async () => {
 <template>
   <div class="page settings-page">
     <header class="settings-header">
-      <h2 class="page-title">设置</h2>
-      <p>管理外观、书库、AI 与本机阅读环境。</p>
+      <div class="library-head-copy">
+        <span class="page-head-kicker">书斋 · 本机</span>
+        <div class="library-head-title">
+          <h2 class="library-head-title-text">设置</h2>
+          <span class="library-head-ornament" aria-hidden="true">❖</span>
+        </div>
+        <p>管理外观、书库、AI 与本机阅读环境。</p>
+      </div>
     </header>
     <div class="settings-layout">
       <nav class="settings-nav" aria-label="设置分类">
@@ -1977,12 +1983,15 @@ onMounted(async () => {
 
 .settings-header {
   margin-bottom: var(--space-6);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border);
 }
 
 .settings-header p {
-  margin: var(--space-1) 0 0;
-  color: var(--text-muted);
-  font-size: 13px;
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.6;
 }
 
 .settings-layout {

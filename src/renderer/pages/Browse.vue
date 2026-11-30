@@ -2967,17 +2967,21 @@ onUnmounted(() => {
 }
 
 .side-block {
-  padding: 10px;
+  padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--surface-1);
+  box-shadow: var(--shadow-card);
 }
 
 .side-label {
-  margin: 0;
-  color: var(--text-muted);
-  font: 10px/1.4 var(--font-mono);
-  letter-spacing: 0.14em;
+  margin: 0 0 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--focus);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
 }
 
 .side-head {
