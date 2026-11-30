@@ -2,10 +2,10 @@ import { readdir, readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 
 async function browseSource(): Promise<string> {
-  // 阅读覆层拆成 browse/ 下的组件后，契约断言要同时看到 Browse.vue 与组件源码
+  // 阅读覆层拆成 browse/ 下的组件与组合式后，契约断言要同时看到 Browse.vue 与 browse/ 下源码
   const parts = [await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')]
   const dir = new URL('./browse/', import.meta.url)
-  for (const file of (await readdir(dir)).filter((f) => f.endsWith('.vue')).sort()) {
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith('.vue') || f.endsWith('.ts')).sort()) {
     parts.push(await readFile(new URL(`./browse/${file}`, import.meta.url), 'utf-8'))
   }
   return parts.join('\n')
@@ -143,7 +143,7 @@ describe('Browse web reading mode contract', () => {
   it('persists reading-mode marks by canonical chapter url', async () => {
     const source = await browseSource()
     expect(source).toContain("import { selectionRangeOffsets } from './selectionOffsets'")
-    expect(source).toContain('import { decorateText } from \'@shared/paragraphSearch\'')
+    expect(source).toContain("import { decorateText, relocateRange } from '@shared/paragraphSearch'")
     expect(source).toContain('window.api.webAnnotations.add({')
     expect(source).toContain('window.api.webAnnotations.list(url)')
     expect(source).toContain('window.api.webAnnotations.update(')
