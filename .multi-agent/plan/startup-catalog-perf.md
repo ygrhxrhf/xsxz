@@ -108,10 +108,15 @@
       - 验：`npx tsc --noEmit -p tsconfig.node.json` → exit 0
       - 验：`npx vitest run` → 232 文件 / 2429 用例全绿
       - 验：真机 `spawn → 模块开始执行` 2721ms → **1845ms**；`spawn → 界面可点` 2111ms → **1673ms**
-- [ ] 待办：`@ghostery/adblocker`（冷载 1725ms）、`@modelcontextprotocol/sdk`（3120ms）、`@mariozechner/pi-agent-core`（1039ms）同样懒加载
+- [x] `@ghostery/adblocker`、`@modelcontextprotocol/sdk`、`@mariozechner/pi-agent-core` 同样懒加载（分别由下方三条已完成项覆盖）
 - [x] `@ghostery/adblocker` 同样懒加载（`src/main/adfilter` 用 `lazyRequire`），真机 spawn → 界面可点 **1673ms → 1364ms**
-- [ ] 待办：`@modelcontextprotocol/sdk`（3120ms）与 `@mariozechner/pi-*`（1039ms）在模块顶层就用 `Type` 构 schema，需要改造成工厂函数才能懒加载
+- [x] `@modelcontextprotocol/sdk`（3120ms）与 `@mariozechner/pi-agent-core`（1039ms）也懒加载（`craftSession.ts` / `aiAgent.ts`）
 - [x] `@modelcontextprotocol/sdk`（3120ms）与 `@mariozechner/pi-agent-core`（1039ms）也懒加载（`craftSession.ts` / `aiAgent.ts`）
       - 验：`npx tsc --noEmit -p tsconfig.node.json` → exit 0；`npx vitest run` → 2429 用例全绿
       - 说明：真机启动落在 1.37~2.21s（三次采样，中位约 1.6s），与机器空载状态/杀软扫描强相关
-- [ ] 未做：`@mariozechner/pi-ai` 的 `Type` 在工具 schema 里按模块级使用，要改工厂函数才能懒加载
+- [x] `@mariozechner/pi-ai` 懒加载完成。核查证实三个文件（`aiAgent.ts` / `imaClient/agentTools.ts` / `mcpClient/agentTools.ts`）中 `Type` 全部在函数体内使用、无模块级使用，无需工厂重构——移除静态 `import { Type } from '@mariozechner/pi-ai'`，改为函数内 `const { Type } = await import('@mariozechner/pi-ai')`（`buildTools` / `buildImaAgentTools` / `mcpToolToAgentTool` 转为 async，三处调用方均为 async 上下文，已相应 await / Promise.all）
+      - 验：`npm run typecheck` → exit 0
+      - 验：`npx vitest run` → 238 文件 / 2512 用例全绿
+      - 验：`npm run build` → exit 0；编译产物 `out/main/index.js` 保留 3 处原生 `import("@mariozechner/pi-ai")`（未被转换为 require，规避 pi-ai exports 门禁止 require 的问题）
+      - 验：`node -e "import('@mariozechner/pi-ai').then(m=>console.log(typeof m.Type))"` → `object`（CJS 上下文动态 import 实测可加载）
+      - 验：node 实测 pi-ai 冷载约 532ms、暖载 0ms（启动路径不再支付此成本）

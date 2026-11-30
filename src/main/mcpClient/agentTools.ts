@@ -2,7 +2,6 @@
  * MCP 工具 → pi AgentTool 适配：把 craft__ 前缀工具变成模型可调的工具。
  * 参数 schema 用 Type.Unsafe 原样透传（Crafty 的三个工具都只有扁平的字符串/数字参数，没有嵌套 anyOf）。
  */
-import { Type } from '@mariozechner/pi-ai'
 import type { AgentTool } from '@mariozechner/pi-agent-core'
 import type { ExternalSource } from '../../shared/types'
 import type { McpToolDescriptor } from './types'
@@ -94,11 +93,12 @@ export function extractSourcesFromText(text: string): ExternalSource[] {
  * 把一条 MCP 只读工具描述转成 pi AgentTool。
  * execute 的返回值压成纯文本给模型；抽到的外部引用经 onSources 回调。
  */
-export function mcpToolToAgentTool(
+export async function mcpToolToAgentTool(
   descriptor: McpToolDescriptor,
   session: CraftSession,
   context: AgentToolContext,
-): AgentTool<any> {
+): Promise<AgentTool<any>> {
+  const { Type } = await import('@mariozechner/pi-ai')
   return {
     name: descriptor.toolName,
     label: descriptor.title || descriptor.serverName,
