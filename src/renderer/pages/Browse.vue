@@ -57,6 +57,8 @@ const webMarkLostIds = ref<Set<string>>(new Set())
 const marksOpen = ref(false)
 const markNoteEditingId = ref('')
 const markNoteDraft = ref('')
+/** 重新定位模式：设置后下一次选区就把选中的区间归到这条丢失标注。 */
+const relocatingMarkId = ref('')
 /** 选区工具条：选中正文后浮出，提供 复制/划线/备注/翻译/问 AI。 */
 const selPopup = ref<{ x: number; y: number; excerpt: string; range: { start: number; end: number; text: string } } | null>(null)
 const noteEditorOpen = ref(false)
@@ -1287,6 +1289,20 @@ async function removeWebMark(item: WebAnnotation) {
     webMarks.value = webMarks.value.filter((mark) => mark.id !== item.id)
     message.success('已删除')
   } else message.error(res.message || '删除失败')
+}
+
+/** 把选中的区间归到丢失标注：坐标已经在选区工具条的 range 里。 */
+function relocateLostMarkToSelection(): void {
+  const markId = relocatingMarkId.value
+  const sel = selPopup.value
+  if (!markId || !sel) return
+  relocatingMarkId.value = ''
+  const range = { start: sel.range.start, end: sel.range.end }
+  void window.api.webAnnotations.update(currentMarkUrl.value, markId, range).then(async (res) => {
+    if (!res.ok) { message.error(res.message || '归位失败'); return }
+    await reloadWebMarks()
+    message.success('已归位到新位置')
+  })
 }
 
 function jumpToWebMark(item: WebAnnotation) {
