@@ -5,15 +5,20 @@ body {
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
+  --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
   --radius-control: 10px;
   --radius-card: 16px;
   --radius-overlay: 18px;
+  --radius-pill: 999px;
   --motion-duration: 150ms;
   --motion-easing: ease;
   --font-ui: "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
+  /* 霞鹜文楷（main.ts 已引入 webfont）：书名、页面大标题、印章等「书卷」场景使用。 */
+  --font-serif: "LXGW WenKai Screen", "Noto Serif SC", "SimSun", serif;
+  --font-display: "Segoe UI", "Microsoft YaHei UI", sans-serif;
 
   /* 首帧与浅色外观一致：纸白画布、近黑墨色、单一橄榄绿强调。 */
   --text-primary: #0d0f0c;
@@ -759,3 +764,200 @@ body[data-skin] {
   background: var(--app-bg);
   background-attachment: fixed;
 }
+
+/* ============================================================
+   设计体系 · 共享骨架（各页面统一消费，不各自发明）
+   ============================================================ */
+
+/* 页头：kicker 小签 + 衬线大标题 + 副题 + 右侧动作区 */
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-6);
+  margin-bottom: var(--space-6);
+}
+
+.page-head-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--focus);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+}
+
+.page-head-kicker::before {
+  content: '';
+  width: 18px;
+  height: 1px;
+  background: color-mix(in srgb, var(--focus) 55%, transparent);
+}
+
+.page-head-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 0;
+}
+
+.page-head-title h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+}
+
+.page-head-title .page-head-ornament {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 12px;
+  letter-spacing: 0.3em;
+}
+
+.page-head-sub {
+  margin: var(--space-2) 0 0;
+  max-width: 52ch;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.page-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* 页头下的统计条：一排发丝线分隔的小数字，交代「这一页现在有多少」 */
+.page-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-5);
+  margin-bottom: var(--space-6);
+  padding: var(--space-3) var(--space-5);
+  border-block: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-1) 60%, transparent);
+}
+
+.page-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: var(--space-5);
+  border-right: 1px solid var(--border);
+}
+
+.page-metric:last-child {
+  border-right: 0;
+  padding-right: 0;
+}
+
+.page-metric-value {
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.page-metric-label {
+  color: var(--text-muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.page-metric.is-accent .page-metric-value {
+  color: var(--focus);
+}
+
+/* 区块头：kicker + 区块标题 + 计数 + 右侧动作，全站同一形状 */
+.section-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.section-head-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.section-head-title::before {
+  content: '';
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--focus) 70%, transparent);
+}
+
+.section-head-count {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.section-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* 面板：书库卡片、工具栏、空态等统一的一层「纸面」容器 */
+.panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-card);
+}
+
+.panel-soft {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+}
+
+/* 发丝线分隔条：面板内部分组用 */
+.hairline {
+  height: 1px;
+  border: 0;
+  margin: var(--space-3) 0;
+  background: var(--border);
+}
+
+/* 印章式小徽标：状态、来源等一枚小签 */
+.seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--focus);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  line-height: 1.5;
+}
+
+.seal.tone-muted { color: var(--text-muted); }
+.seal.tone-success { color: var(--success); }
+.seal.tone-warning { color: var(--warning-text); }
+.seal.tone-error { color: var(--error); }
