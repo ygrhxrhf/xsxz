@@ -83,10 +83,12 @@ import { mainFrameStatus, observeHttpStatus } from './httpStatus'
 import { createSerialQueue } from './serialQueue'
 import { installAgentRegistry, startAgentBridge, stopAgentBridge } from './agentBridge'
 import { registerLibraryIpc } from './ipc/libraryIpc'
+import { registerAgentAuditIpc } from './ipc/agentAuditIpc'
+import { registerAnnotationsIpc } from './ipc/annotationsIpc'
 import { registerMapIpc } from './ipc/mapIpc'
 import { registerOcrIpc } from './ipc/ocrIpc'
+import { registerSiteRulesIpc } from './ipc/siteRulesIpc'
 import { registerTtsIpc } from './ipc/ttsIpc'
-import { readAgentAudit, type AgentAuditEntry } from './agentAudit'
 import { installJobEventTap } from './agentJobs'
 import { registerProxyIpc } from './proxyIpc'
 import { createProxyAutoUpdate, type ProxyAutoUpdateRuntime } from './proxyAutoUpdate'
@@ -98,7 +100,7 @@ import { pullCraftFromConfigured } from './craftPull'
 import { loadCraftMaterials } from './craftMaterials'
 import { readMarketSubscriptions, removeMarketSubscription, saveMarketSubscription } from './ruleMarketStore'
 import { beginLibraryRestore, isLibraryRestoring, runAsLibraryRestore } from './libraryMaintenance'
-import { listSiteRules, upsertSiteRule, removeSiteRule, findSiteRuleForUrl, normalizeHost } from './siteRules'
+import { listSiteRules, upsertSiteRule, removeSiteRule, findSiteRuleForUrl } from './siteRules'
 import { shutdownOcrEngine } from './ocrText'
 import { browserAdCss } from './browserAds'
 import { discoverChapterLinks, extractBrowseReadingPage } from './browseReading'
@@ -126,8 +128,7 @@ import { runAutoUpdateCheckIfDue } from './autoUpdateCheck'
 import { cleanupInterruptedMigration, migrateLibrary } from './libraryMigration'
 import { ensureLibraryPathAtStartup, scriptedStartupDialogs } from './startupGuard'
 import { sessionUserAgent } from './userAgent'
-import { addAnnotation, listAnnotations, removeAnnotation, updateAnnotation } from './annotations'
-import { addWebAnnotation, listWebAnnotations, removeWebAnnotation, updateWebAnnotation } from './webAnnotations'
+import { listAnnotations } from './annotations'
 import type { AiExclusiveResult, AiJobPolicy } from './aiScheduler'
 import { AiQueue } from './aiScheduler'
 import {
@@ -1216,83 +1217,6 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('annotations.list', async (_e, { bookId }: { bookId: string }) => {
-    try {
-      return { ok: true, items: await listAnnotations(bookId) }
-    } catch (e: unknown) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-  ipcMain.handle(
-    'annotations.add',
-    async (_e, draft: import('../shared/types').Annotation) => {
-      try {
-        const item = await addAnnotation(draft)
-        return { ok: true, item }
-      } catch (e: unknown) {
-        return { ok: false, message: e instanceof Error ? e.message : String(e) }
-      }
-    },
-  )
-  ipcMain.handle(
-    'annotations.update',
-    async (
-      _e,
-      args: { bookId: string; annotationId: string; patch: import('../shared/types').AnnotationUpdate },
-    ) => {
-      try {
-        const item = await updateAnnotation(args.bookId, args.annotationId, args.patch)
-        if (!item) return { ok: false, message: '标记不存在' }
-        return { ok: true, item }
-      } catch (e: unknown) {
-        return { ok: false, message: e instanceof Error ? e.message : String(e) }
-      }
-    },
-  )
-  ipcMain.handle('annotations.remove', async (_e, args: { bookId: string; annotationId: string }) => {
-    try {
-      await removeAnnotation(args.bookId, args.annotationId)
-      return { ok: true }
-    } catch (e: unknown) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-
-  // 网页阅读模式的标注：归属键是规范化章节地址（见 webAnnotations.ts）
-  ipcMain.handle('webAnnotations.list', async (_e, args: { url?: string }) => {
-    try {
-      return { ok: true, items: await listWebAnnotations(args?.url ?? '') }
-    } catch (e: unknown) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-  ipcMain.handle('webAnnotations.add', async (_e, draft: import('../shared/types').WebAnnotation) => {
-    try {
-      return { ok: true, item: await addWebAnnotation(draft) }
-    } catch (e: unknown) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-  ipcMain.handle(
-    'webAnnotations.update',
-    async (_e, args: { url: string; annotationId: string; patch: import('../shared/types').WebAnnotationUpdate }) => {
-      try {
-        const item = await updateWebAnnotation(args.url, args.annotationId, args.patch)
-        if (!item) return { ok: false, message: '标记不存在' }
-        return { ok: true, item }
-      } catch (e: unknown) {
-        return { ok: false, message: e instanceof Error ? e.message : String(e) }
-      }
-    },
-  )
-  ipcMain.handle('webAnnotations.remove', async (_e, args: { url: string; annotationId: string }) => {
-    try {
-      return { ok: true, removed: await removeWebAnnotation(args.url, args.annotationId) }
-    } catch (e: unknown) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-
   ipcMain.handle('download.preview', async () => {
     try { return await previewDownload() }
     catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
@@ -1339,56 +1263,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('mirror.state', () => ({ ok: true, state: getMirrorState() }))
 
-  ipcMain.handle('siteRules.list', async () => {
-    const rules = await listSiteRules()
-    return { rules }
-  })
-  ipcMain.handle('siteRules.preview', async (_e, rule: SiteRule) => {
-    try { return await previewCurrentSiteRule(rule) }
-    catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('siteRules.upsert', async (_e, rule: SiteRule) => {
-    try {
-      const saved = await upsertSiteRule(rule)
-      browserAdRequestFilter?.updateSiteRule(saved)
-      void refreshBrowseAdCss()
-      if (browseView?.webContents.getURL().startsWith('http')) void inspectBrowsePage()
-      return { ok: true, rule: saved }
-    } catch (e: unknown) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-  ipcMain.handle('siteRules.remove', async (_e, payload: { host: string }) => {
-    try {
-      await removeSiteRule(payload?.host ?? '')
-      browserAdRequestFilter?.removeSiteRule(normalizeHost(payload?.host ?? ''))
-      void refreshBrowseAdCss()
-      if (browseView?.webContents.getURL().startsWith('http')) void inspectBrowsePage()
-      return { ok: true }
-    } catch (e: unknown) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) }
-    }
-  })
-
   ipcMain.handle('settings.get', async () => getSettings())
-  ipcMain.handle('agentAudit.list', async (_e, payload?: { limit?: number }) => {
-    const limit = typeof payload?.limit === 'number' ? Math.min(500, Math.max(1, Math.floor(payload.limit))) : 100
-    // Rebuild from the narrow audit schema: never spread arbitrary disk values to the renderer.
-    const entries = await readAgentAudit(limit)
-    return { ok: true, entries: entries.map((entry: AgentAuditEntry) => ({
-      ts: entry.ts,
-      client: entry.client,
-      tool: entry.tool,
-      channel: entry.channel,
-      tier: entry.tier,
-      dryRun: entry.dryRun,
-      confirmed: entry.confirmed,
-      ok: entry.ok,
-      ...(entry.code ? { code: entry.code } : {}),
-      ms: entry.ms,
-      argsHash: entry.argsHash,
-    })) }
-  })
   // 听书与 OCR 兜底（src/main/ipc/ttsIpc.ts、ocrIpc.ts）：五个频道的形状与
   // docs/ipc-contract.md 逐字一致。
   registerTtsIpc((channel, listener) => ipcMain.handle(channel, listener))
@@ -1402,6 +1277,22 @@ function registerIpc(): void {
     persistAiUsage,
     trustedAiConfig,
   })
+
+  // 标注（src/main/ipc/annotationsIpc.ts）：书签 / 划线九个频道。
+  registerAnnotationsIpc((channel, listener) => ipcMain.handle(channel, listener))
+
+  // 本机站点规则（src/main/ipc/siteRulesIpc.ts）：保存后要同步网络过滤器条目、
+  // 重算浏览页隐藏 CSS 并让它重新体检，这三处都挂在浏览 View 上，所以从这里注入。
+  registerSiteRulesIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    onRuleChanged: (saved) => browserAdRequestFilter?.updateSiteRule(saved),
+    onRuleRemoved: (host) => browserAdRequestFilter?.removeSiteRule(host),
+    refreshBrowseAdCss: () => { void refreshBrowseAdCss() },
+    inspectBrowsePage: () => { void inspectBrowsePage() },
+    browseOnHttpPage: () => Boolean(browseView?.webContents.getURL().startsWith('http')),
+  })
+
+  // Agent 调用审计（src/main/ipc/agentAuditIpc.ts）：只读、固定字段白名单。
+  registerAgentAuditIpc((channel, listener) => ipcMain.handle(channel, listener))
 
   ipcMain.handle('settings.set', async (_e, update: unknown) => {
     if (isLibraryRestoring()) throw new Error('书库正在恢复，请稍后再试')
