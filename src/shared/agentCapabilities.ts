@@ -889,7 +889,7 @@ const SPECS: readonly CapabilitySpec[] = [
     params: obj({
       url: str('章节地址'),
       annotationId: str('标注 ID'),
-      patch: openProp('{ note?, noteSource?, start?, end?, tags?, color? }'),
+      patch: openProp('{ note?, noteSource?, start?, end?, excerpt? }'),
     }),
     result: '{ ok: true; item: WebAnnotation } 或 { ok: false, message }',
     description: '只改备注或坐标。',
@@ -904,6 +904,17 @@ const SPECS: readonly CapabilitySpec[] = [
     params: obj({ url: str('章节地址'), annotationId: str('标注 ID') }),
     result: '{ ok: true; removed: boolean } 或 { ok: false, message }',
     description: '删除一条网页标注。',
+    coreToolset: false,
+  },
+  {
+    channel: 'webAnnotations.exportAll',
+    title: '导出网页标注',
+    tier: 'write',
+    confirm: 'dry-run',
+    deps: ['disk'],
+    params: obj({ destDir: str('目标目录绝对路径') }),
+    result: '{ ok: true; path; count } 或 { ok: false, message }',
+    description: '把全部网页标注导出成一个 Markdown 文件到指定目录，按页面分组；没有标注时拒绝。',
     coreToolset: false,
   },
 

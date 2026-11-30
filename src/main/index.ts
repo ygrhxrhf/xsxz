@@ -132,6 +132,7 @@ import { cleanupInterruptedMigration, migrateLibrary } from './libraryMigration'
 import { ensureLibraryPathAtStartup, scriptedStartupDialogs } from './startupGuard'
 import { sessionUserAgent } from './userAgent'
 import { listAnnotations } from './annotations'
+import { resetWebAnnotationsCache } from './webAnnotations'
 import type { AiExclusiveResult, AiJobPolicy } from './aiScheduler'
 import { AiQueue } from './aiScheduler'
 import {
@@ -1226,6 +1227,8 @@ function registerIpc(): void {
       await setLibraryPath(next.libraryPath)
       // 换库后旧库的布隆位图留着没用：缓存键含路径不会串库，但白占内存，顺手清掉。
       clearEvidenceIndexCache()
+      // 网页标注的内存态还指向旧库的文件，不清会把旧库内容写进新库。
+      resetWebAnnotationsCache()
     }
     bookOverview.settingsChanged(next.ai?.autoBookOverview !== false)
     void aiReadingFollow.settingsChanged()

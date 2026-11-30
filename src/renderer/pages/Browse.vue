@@ -58,6 +58,8 @@ const webMarkLostIds = ref<Set<string>>(new Set())
 const marksOpen = ref(false)
 const markNoteEditingId = ref('')
 const markNoteDraft = ref('')
+/** 重新定位模式：设置后下一次选区就把选中的区间归到这条丢失标注。 */
+const relocatingMarkId = ref('')
 /** 选区工具条：选中正文后浮出。
  * 图标与顺序跟阅读器共用一份：`spbf:selection-pinned` 只在挂载/开弹条时读一次，不实时互通。 */
 const selPopup = ref<{ x: number; y: number; excerpt: string; range: { start: number; end: number; text: string } } | null>(null)
@@ -948,6 +950,8 @@ function activateSection(section: BrowseReadingPage | null): void {
   void reloadWebMarks()
   void resolveWebBookDownloaded()
   void ensureReadingCatalog()
+  // 连读到末章且没有下一章：查书架目录快照，当前章之后还有章就提示一次
+  if (!section.chapter?.next) void notifyShelfChaptersAhead(section.url)
 }
 
 async function appendNextSection(): Promise<void> {
@@ -1334,6 +1338,19 @@ async function removeWebMark(item: WebAnnotation) {
   } else message.error(res.message || '删除失败')
 }
 
+/** 把选中的区间归到丢失标注：坐标已经在选区工具条的 range 里。 */
+function relocateLostMarkToSelection(): void {
+  const markId = relocatingMarkId.value
+  const sel = selPopup.value
+  if (!markId || !sel) return
+  relocatingMarkId.value = ''
+  void window.api.webAnnotations.update(currentMarkUrl.value, markId, { start: sel.range.start, end: sel.range.end, excerpt: sel.range.text }).then(async (res) => {
+    if (!res.ok) { message.error(res.message || '归位失败'); return }
+    await reloadWebMarks()
+    message.success('已归位到新位置')
+  })
+}
+
 function jumpToWebMark(item: WebAnnotation) {
   const index = readingParagraphStarts.value.findIndex((start, i) => {
     const end = start + (readingParagraphs.value[i]?.length ?? 0)
@@ -1343,6 +1360,16 @@ function jumpToWebMark(item: WebAnnotation) {
   const el = activeSectionEl()?.querySelectorAll('p')[index] as HTMLElement | undefined
   if (el) el.scrollIntoView({ block: 'center' })
   marksOpen.value = false
+}
+
+/** 导出全部网页标注：先选目录，再由主进程落 Markdown（跨页面全量，不只是本章）。 */
+async function exportAllWebMarks() {
+  const { filePaths } = await window.api.dialog.openDirectory('选择标注导出目录')
+  const dest = filePaths?.[0]
+  if (!dest) return
+  const res = await window.api.webAnnotations.exportAll(dest)
+  if (res.ok) message.success(`已导出 ${res.count} 条标注到 ${res.path}`)
+  else message.error(res.message || '导出失败')
 }
 
 // ---------------------------------------------------------------------------
@@ -1637,10 +1664,14 @@ function openReadingPage(page: BrowseReadingPage) {
   readingPageIndex.value = 0
   readingRatio.value = 0
   readingCenterParagraph.value = -1
+  // 新的阅读会话：末章提示重新只各提示一次
+  shelfAheadNotified.value = new Set()
   readingParagraphIndex = 0
   // 换章：旧章的选区工具条与搜索状态作废，再拉本章标注
   closeSelectionTools(false)
   closeInBookFind()
+  // 归位模式绑定丢失标注所在章：换章就作废，免得把别的章的标注归到当前章
+  relocatingMarkId.value = ''
   webAiTitle.value = ''
   webAiResult.value = ''
   webAiPanelOpen.value = false
@@ -1653,6 +1684,26 @@ function prefetchNeighborChapter() {
   const next = readingPage.value?.chapter?.next
   if (next?.url) void window.api.browse.prefetchChapter(next.url)
 }
+
+/** 读完末章时查书架目录快照：当前章之后还有章就提示一次（每次阅读会话每本书一次）。 */
+const shelfAheadNotified = ref(new Set<string>())
+async function notifyShelfChaptersAhead(chapterUrl: string): Promise<void> {
+  try {
+    const res = await window.api.shelf.list()
+    if (!res.ok) return
+    for (const book of res.books) {
+      const index = book.chapters.findIndex((chapter) => chapter.url === chapterUrl)
+      if (index < 0) continue
+      const ahead = book.chapters.length - 1 - index
+      if (ahead > 0 && !shelfAheadNotified.value.has(book.id)) {
+        shelfAheadNotified.value.add(book.id)
+        message.info(`书架目录里还有 ${ahead} 章没读，点「目录」跳过去`)
+      }
+      return
+    }
+  } catch { /* 书架读不到就保持安静 */ }
+}
+
 
 /** 目录页进不了阅读模式：取目录快照，弹「从第一章开始读」，不把读者丢回网页找第一章。 */
 async function offerFirstChapter() {
@@ -1741,7 +1792,11 @@ async function changeChapter(direction: 'previous' | 'next', options: { keepAuto
     const link = direction === 'previous' ? readingChapter.value?.previous : readingChapter.value?.next
     const fallback = direction === 'previous' ? state.value.previousChapter?.url : state.value.nextChapter?.url
     const target = link?.url || fallback
-    if (!target) { message.info(direction === 'previous' ? '已经是第一章' : '已经是最后一章'); return }
+    if (!target) {
+      if (direction === 'next') void notifyShelfChaptersAhead(readingPage.value?.url ?? '')
+      else message.info(direction === 'previous' ? '已经是第一章' : '已经是最后一章')
+      return
+    }
     await switchReadingChapter(target, { keepAutoScroll: options.keepAutoScroll })
     return
   }
@@ -2782,6 +2837,7 @@ onUnmounted(() => {
           <svg viewBox="0 0 24 24" aria-hidden="true" class="web-sel-glyph"><path :d="SEL_ACTION_ICON[action.id]" /></svg>
         </button>
         <span class="web-sel-sep" />
+        <button v-if="relocatingMarkId" type="button" @click="relocateLostMarkToSelection">归到这条标注</button>
         <button class="web-sel-btn" type="button" title="关闭" aria-label="关闭" @click="closeSelectionTools()">
           <svg viewBox="0 0 24 24" aria-hidden="true" class="web-sel-glyph"><path d="M7 7l10 10M17 7 7 17" /></svg>
         </button>
@@ -2822,12 +2878,15 @@ onUnmounted(() => {
       <aside v-if="marksOpen" class="web-marks-drawer" role="dialog" aria-label="本章标记">
         <div class="web-marks-head">
           <strong>本章标记</strong>
-          <button type="button" @click="marksOpen = false">关闭</button>
+          <span class="web-marks-head-actions">
+            <button type="button" @click="exportAllWebMarks">导出全部标注</button>
+            <button type="button" @click="marksOpen = false">关闭</button>
+          </span>
         </div>
         <div v-if="!webSortedMarks.length" class="web-marks-empty">还没有划线和备注。选中正文即可划线或写备注。</div>
         <ul v-else class="web-marks-list">
           <li v-for="item in webSortedMarks" :key="item.id" class="web-mark-row">
-            <button type="button" class="web-mark-main" @click="jumpToWebMark(item)">
+            <button type="button" class="web-mark-main" @click="jumpToWebMark(item)"><em v-if="webMarkLostIds.has(item.id)" class="web-mark-lost">未定位</em>
               <span class="web-mark-icon">{{ item.kind === 'bookmark' ? '书签' : '划线' }}</span>
               <span class="web-mark-excerpt">{{ item.excerpt || '（本章位置）' }}</span>
             </button>
@@ -2836,7 +2895,7 @@ onUnmounted(() => {
             </p>
             <div class="web-mark-actions">
               <button type="button" @click="markNoteEditingId = item.id; markNoteDraft = item.note || ''">编辑备注</button>
-              <button type="button" @click="removeWebMark(item)">删除</button>
+              <button v-if="webMarkLostIds.has(item.id)" type="button" @click="relocatingMarkId = item.id; marksOpen = false">重新定位</button><button type="button" @click="removeWebMark(item)">删除</button>
             </div>
             <div v-if="markNoteEditingId === item.id" class="web-mark-note-edit">
               <textarea v-model="markNoteDraft" rows="2" placeholder="写下备注…"></textarea>
@@ -3215,6 +3274,12 @@ onUnmounted(() => {
   stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round;
 }
 .web-sel-sep { width: 1px; height: 14px; margin: 0 1px; background: color-mix(in srgb, var(--web-ink) 14%, transparent); }
+.web-sel-popup > button:not(.web-sel-btn) {
+  display: inline-flex; align-items: center; height: 26px; padding: 0 8px;
+  border: 0; border-radius: 8px; background: transparent; color: inherit;
+  font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+}
+.web-sel-popup > button:not(.web-sel-btn):hover { background: color-mix(in srgb, var(--web-ink) 10%, transparent); }
 .web-note-actions button, .web-ai-actions button, .web-mark-actions button, .web-mark-note-edit button, .web-find-bar button, .web-marks-head button, .web-ai-head button {
   border: 0; border-radius: 8px; padding: 5px 10px; background: color-mix(in srgb, var(--web-ink) 10%, transparent);
   color: inherit; font: inherit; font-size: 13px; cursor: pointer;
@@ -3279,6 +3344,7 @@ onUnmounted(() => {
   box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16); overflow-y: auto;
 }
 .web-marks-head { display: flex; align-items: center; justify-content: space-between; }
+.web-marks-head-actions { display: flex; align-items: center; gap: 6px; }
 .web-marks-empty { font-size: 13px; opacity: 0.7; line-height: 1.6; }
 .web-marks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .web-mark-row { border: 1px solid color-mix(in srgb, var(--web-ink) 14%, transparent); border-radius: 10px; padding: 8px 10px; }

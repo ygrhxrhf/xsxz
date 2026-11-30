@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   addWebAnnotation,
+  exportAllWebAnnotations,
   listWebAnnotations,
   removeWebAnnotation,
   setWebAnnotationsDirForTests,
@@ -77,6 +78,14 @@ describe('webAnnotations（网页阅读模式标注）', () => {
     expect(moved?.start).toBe(40)
     expect(moved?.end).toBe(44)
 
+    // 归位丢失划线：坐标换到新位置的同时把摘录换成新选区文本，否则漂移校正按旧摘录找不到会再判丢失
+    const relocated = await updateWebAnnotation(URL_A, hl.id, { start: 80, end: 88, excerpt: '新选区文本' })
+    expect(relocated?.start).toBe(80)
+    expect(relocated?.excerpt).toBe('新选区文本')
+    // 不带摘录的坐标修改不动旧摘录
+    const nudged = await updateWebAnnotation(URL_A, hl.id, { start: 90, end: 94 })
+    expect(nudged?.excerpt).toBe('新选区文本')
+
     // 清空备注：note 与 noteSource 一起删
     const cleared = await updateWebAnnotation(URL_A, hl.id, { note: '' })
     expect(cleared?.note).toBeUndefined()
@@ -89,6 +98,90 @@ describe('webAnnotations（网页阅读模式标注）', () => {
     expect(await listWebAnnotations(URL_A)).toHaveLength(1)
     expect(await removeWebAnnotation(URL_A, hl.id)).toBe(true)
     expect(await listWebAnnotations(URL_A)).toHaveLength(0)
+  })
+
+  it('exports all annotations to markdown grouped by page', async () => {
+    const outDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-export-'))
+    try {
+      await addWebAnnotation({ url: URL_B, kind: 'bookmark', start: 0, end: 0, excerpt: '' })
+      const hl = await addWebAnnotation({ url: URL_A, kind: 'highlight', start: 1, end: 5, excerpt: '风从山口' })
+      await updateWebAnnotation(URL_A, hl.id, { note: '第一行\n第二行' })
+
+      const result = await exportAllWebAnnotations(outDir)
+      expect(result.count).toBe(2)
+      expect(result.path).toMatch(/web-annotations-\d{8}-\d{6}\.md$/)
+      const md = await readFile(result.path, 'utf-8')
+      // 组顺序跟随全局创建时间：先加的 URL_B 在前
+      expect(md.indexOf(URL_B)).toBeGreaterThan(0)
+      expect(md.indexOf(URL_B)).toBeLessThan(md.indexOf(URL_A))
+      expect(md).toContain('「风从山口」')
+      expect(md).toContain('备注：第一行 第二行')
+      expect(md).toContain('书签')
+    } finally {
+      await rm(outDir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to export when nothing is stored or no directory is given', async () => {
+    await expect(exportAllWebAnnotations('')).rejects.toThrow('未选择导出目录')
+    await expect(exportAllWebAnnotations('   ')).rejects.toThrow('未选择导出目录')
+    await expect(exportAllWebAnnotations(dir)).rejects.toThrow('还没有可导出的标注')
+    await addWebAnnotation({ url: URL_A, kind: 'highlight', start: 1, end: 5, excerpt: '风从山口' })
+    const result = await exportAllWebAnnotations(dir)
+    expect(result.count).toBe(1)
+    expect(result.path).toMatch(/web-annotations-\d{8}-\d{6}\.md$/)
+  })
+
+  it('migrates the legacy userData file to the library root once', async () => {
+    const legacyDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-legacy-'))
+    const libDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-lib-'))
+    try {
+      await writeFile(join(legacyDir, 'web-annotations.json'), JSON.stringify({
+        version: 1,
+        items: [
+          { id: 'a', url: URL_A, kind: 'highlight', start: 1, end: 5, excerpt: '旧划线', createdAt: '2026-01-01T00:00:00.000Z' },
+          { id: 'bad', url: 'not-a-url', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-01-02T00:00:00.000Z' },
+        ],
+      }), 'utf-8')
+      setWebAnnotationsDirForTests(libDir, legacyDir)
+
+      const items = await listWebAnnotations(URL_A)
+      expect(items.map((a) => a.id)).toEqual(['a'])
+      // 迁移一次性完成：新位置有文件，旧位置清空
+      const moved = JSON.parse(await readFile(join(libDir, 'web-annotations.json'), 'utf-8')) as { items: { id: string }[] }
+      expect(moved.items.map((a) => a.id)).toEqual(['a'])
+      await expect(stat(join(legacyDir, 'web-annotations.json'))).rejects.toThrow()
+    } finally {
+      setWebAnnotationsDirForTests(null)
+      await rm(legacyDir, { recursive: true, force: true })
+      await rm(libDir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the legacy file when the library root already has its own file', async () => {
+    const legacyDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-legacy-'))
+    const libDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-lib-'))
+    try {
+      await writeFile(join(legacyDir, 'web-annotations.json'), JSON.stringify({
+        version: 1,
+        items: [{ id: 'old', url: URL_B, kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-01-01T00:00:00.000Z' }],
+      }), 'utf-8')
+      await writeFile(join(libDir, 'web-annotations.json'), JSON.stringify({
+        version: 1,
+        items: [{ id: 'new', url: URL_A, kind: 'highlight', start: 1, end: 2, excerpt: '新划线', createdAt: '2026-01-03T00:00:00.000Z' }],
+      }), 'utf-8')
+      setWebAnnotationsDirForTests(libDir, legacyDir)
+
+      // 新位置为准：只看到新文件的条目，旧文件原样保留
+      expect((await listWebAnnotations(URL_A)).map((a) => a.id)).toEqual(['new'])
+      expect((await listWebAnnotations(URL_B))).toHaveLength(0)
+      const legacy = JSON.parse(await readFile(join(legacyDir, 'web-annotations.json'), 'utf-8')) as { items: { id: string }[] }
+      expect(legacy.items.map((a) => a.id)).toEqual(['old'])
+    } finally {
+      setWebAnnotationsDirForTests(null)
+      await rm(legacyDir, { recursive: true, force: true })
+      await rm(libDir, { recursive: true, force: true })
+    }
   })
 
   it('drops illegal items on read and caps the file', async () => {

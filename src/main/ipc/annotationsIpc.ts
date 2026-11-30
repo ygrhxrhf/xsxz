@@ -11,7 +11,7 @@
 
 import type { Annotation, AnnotationUpdate, WebAnnotation, WebAnnotationUpdate } from '../../shared/types'
 import { addAnnotation, listAnnotations, removeAnnotation, updateAnnotation } from '../annotations'
-import { addWebAnnotation, listWebAnnotations, removeWebAnnotation, updateWebAnnotation } from '../webAnnotations'
+import { addWebAnnotation, exportAllWebAnnotations, listWebAnnotations, removeWebAnnotation, updateWebAnnotation } from '../webAnnotations'
 import type { IpcRegistrar } from './libraryIpc'
 
 export function registerAnnotationsIpc(register: IpcRegistrar): void {
@@ -87,6 +87,16 @@ export function registerAnnotationsIpc(register: IpcRegistrar): void {
   register('webAnnotations.remove', async (_e, args: { url: string; annotationId: string }) => {
     try {
       return { ok: true, removed: await removeWebAnnotation(args.url, args.annotationId) }
+    } catch (e: unknown) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  register('webAnnotations.exportAll', async (_e, args: { destDir?: string }) => {
+    try {
+      const dest = args?.destDir
+      if (typeof dest !== 'string' || !dest.trim()) return { ok: false, message: '未选择导出目录' }
+      const result = await exportAllWebAnnotations(dest)
+      return { ok: true, path: result.path, count: result.count }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }

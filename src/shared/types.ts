@@ -441,6 +441,8 @@ export interface WebAnnotationUpdate {
   noteSource?: AnnotationNoteSource
   start?: number
   end?: number
+  /** 丢失划线归位时的新摘录：必须与 start/end 一起给，否则正文按旧摘录对不上会再判为丢失。 */
+  excerpt?: string
 }
 
 export interface CharacterEntry {
