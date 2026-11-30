@@ -903,6 +903,8 @@ function activateSection(section: BrowseReadingPage | null): void {
   void reloadWebMarks()
   void resolveWebBookDownloaded()
   void ensureReadingCatalog()
+  // 连读到末章且没有下一章：查书架目录快照，当前章之后还有章就提示一次
+  if (!section.chapter?.next) void notifyShelfChaptersAhead(section.url)
 }
 
 async function appendNextSection(): Promise<void> {
@@ -1588,6 +1590,26 @@ function prefetchNeighborChapter() {
   if (next?.url) void window.api.browse.prefetchChapter(next.url)
 }
 
+/** 读完末章时查书架目录快照：当前章之后还有章就提示一次（每次阅读会话每本书一次）。 */
+const shelfAheadNotified = ref('')
+async function notifyShelfChaptersAhead(chapterUrl: string): Promise<void> {
+  try {
+    const res = await window.api.shelf.list()
+    if (!res.ok) return
+    for (const book of res.books) {
+      const index = book.chapters.findIndex((chapter) => chapter.url === chapterUrl)
+      if (index < 0) continue
+      const ahead = book.chapters.length - 1 - index
+      if (ahead > 0 && shelfAheadNotified.value !== book.id) {
+        shelfAheadNotified.value = book.id
+        message.info(`书架目录里还有 ${ahead} 章没读，点「目录」跳过去`)
+      }
+      return
+    }
+  } catch { /* 书架读不到就保持安静 */ }
+}
+
+
 /** 目录页进不了阅读模式：取目录快照，弹「从第一章开始读」，不把读者丢回网页找第一章。 */
 async function offerFirstChapter() {
   const url = state.value.url
@@ -1675,7 +1697,11 @@ async function changeChapter(direction: 'previous' | 'next', options: { keepAuto
     const link = direction === 'previous' ? readingChapter.value?.previous : readingChapter.value?.next
     const fallback = direction === 'previous' ? state.value.previousChapter?.url : state.value.nextChapter?.url
     const target = link?.url || fallback
-    if (!target) { message.info(direction === 'previous' ? '已经是第一章' : '已经是最后一章'); return }
+    if (!target) {
+      if (direction === 'next') void notifyShelfChaptersAhead(readingPage.value?.url ?? '')
+      else message.info(direction === 'previous' ? '已经是第一章' : '已经是最后一章')
+      return
+    }
     await switchReadingChapter(target, { keepAutoScroll: options.keepAutoScroll })
     return
   }
