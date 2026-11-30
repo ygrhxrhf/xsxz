@@ -2942,8 +2942,8 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
         // 分页渲染层的恢复走页表：先把锚点交给舞台，页表重排后自行落位。
         realBookRestoreAnchor.value = pendingRealBookAnchor.value
           ?? (progress && progress.paragraphIndex !== undefined
-? { paragraph: progress.paragraphIndex, offset: progress.paragraphOffset ?? 0, chapterId: progress.chapterId }
-            : classicAnchorSnapshot.value)
+            ? { paragraph: progress.paragraphIndex, offset: progress.paragraphOffset ?? 0, chapterId: progress.chapterId }
+            : null)
         pendingRealBookAnchor.value = null
         realBookRestoreToken.value += 1
       } else if (pendingScrollPara >= 0) {

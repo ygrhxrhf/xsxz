@@ -29,6 +29,7 @@ interface MountOptions {
   indexes?: number[]
   highlights?: Array<{ index: number; start: number; end: number; color?: string }>
   startAnchor?: { paragraph: number; offset: number } | null
+  startRatio?: number
   chapterTitle?: string
   /** 页眉页脚占高（px）：显式传入才能单独验证签名是否吃占高 */
   headHeight?: number
@@ -44,6 +45,8 @@ async function mountStage(options: MountOptions = {}) {
   const indexes = options.indexes ?? paragraphs.map((_, i) => i)
   const events: Array<{ type: string; payload: unknown }> = []
   const showNotes = ref(options.showNotes ?? true)
+  const startAnchor = ref(options.startAnchor ?? null)
+  const restoreToken = ref(0)
   const host = document.createElement('div')
   document.body.appendChild(host)
   const stageRef = ref<InstanceType<typeof RealBookStage> | null>(null)
@@ -54,7 +57,9 @@ async function mountStage(options: MountOptions = {}) {
       paragraphIndexes: indexes,
       totalChars: paragraphs.join('').length,
       highlights: options.highlights ?? [],
-      startAnchor: options.startAnchor ?? null,
+      startAnchor: startAnchor.value,
+      startRatio: options.startRatio ?? 0,
+      restoreToken: restoreToken.value,
       chapterTitle: options.chapterTitle ?? '',
       headHeight: options.headHeight ?? 0,
       footHeight: options.footHeight ?? 0,
@@ -80,7 +85,17 @@ async function mountStage(options: MountOptions = {}) {
     prevPage: () => void
     hasNextPage: boolean
   }
-  return { app, events, stage, showNotes }
+  return {
+    app,
+    events,
+    stage,
+    showNotes,
+    resetPosition: async () => {
+      startAnchor.value = null
+      restoreToken.value += 1
+      await nextTick(); await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
+    },
+  }
 }
 
 function note(partial: Partial<RealBookNote> = {}): RealBookNote {
@@ -409,6 +424,16 @@ describe('RealBookStage（真实书籍舞台）', () => {
     const hl = document.querySelector('.real-book-right mark.hl-mark')
     expect(hl?.textContent).toBe('第一段')
     expect(hl?.classList.contains('hl-green')).toBe(true)
+    app.unmount()
+  })
+
+  it('换章时显式清除旧锚点并回到第一页', async () => {
+    const { app, resetPosition } = await mountStage({ startAnchor: { paragraph: 29, offset: 0 } })
+    const label = () => document.querySelector('.real-book-page-label')?.textContent ?? ''
+    expect(label()).not.toMatch(/第 1 \/ /)
+
+    await resetPosition()
+    expect(label()).toMatch(/第 1 \/ /)
     app.unmount()
   })
 

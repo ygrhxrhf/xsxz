@@ -681,7 +681,10 @@ function applyRestore(): void {
     const sheetCount = Math.max(1, Math.ceil(pages.value.length / step))
     const target = Math.round(props.startRatio * Math.max(0, sheetCount - 1)) * step
     goToPage(target, false)
+    return
   }
+  // 清空旧章锚点且比例为 0 表示从新章章首开始；不能沿用舞台上一次的页码。
+  goToPage(0, false)
 }
 
 /**

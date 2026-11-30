@@ -75,6 +75,10 @@ describe('Reader dual progress bars', () => {
     const openBlock = source.slice(openStart, openEnd)
     expect(openBlock.indexOf('readerProgress.writeNow()')).toBeGreaterThan(-1)
     expect(openBlock.indexOf('readerProgress.writeNow()')).toBeLessThan(openBlock.indexOf('currentChapter.value = { ...ch'))
+    expect(openBlock).toContain('realBookRestoreAnchor.value = pendingRealBookAnchor.value')
+    expect(openBlock).toContain('?? (progress && progress.paragraphIndex !== undefined')
+    expect(openBlock).toContain(': null')
+    expect(openBlock).not.toContain('classicAnchorSnapshot.value')
     for (const site of ['void readerProgress.writeNow()', 'readerProgress.writeNow().then(']) {
       expect(source).toContain(site)
     }
