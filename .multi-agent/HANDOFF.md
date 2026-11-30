@@ -1,5 +1,29 @@
 # HANDOFF
 
+## 拆分巨文件（2026-11-30/12-01，已完成并提交）
+
+- 背景：`main/index.ts` 3255 行 / 128 个 handler；`Reader.vue` 9288 行。
+- **main 侧**（沿用 `ipc/libraryIpc.ts` 的 `register(register, deps)` 样板，共搬走 32 个频道）：
+  - `65d920c` `ipc/ttsIpc.ts`(4) + `ipc/ocrIpc.ts`(1) + `ipc/mapIpc.ts`(11)
+  - `9810af6` `ipc/annotationsIpc.ts`(9) + `ipc/siteRulesIpc.ts`(4) + `ipc/agentAuditIpc.ts`(1)
+  - `0678e7a` `ipc/dialogIpc.ts`(3) + `ipc/backupIpc.ts`(3) + `ipc/mirrorIpc.ts`(3)
+  - 结果：`index.ts` 3255 → 2926 行。频道名、入参、返回结构逐字未变，**`docs/ipc-contract.md` 与 preload 白名单一行没改**。
+  - 关键：`ipcChannels.contract.test.ts` 的 `mainHandlers()` 本就递归扫描 `src/main/`，且支持 `register('频道'` 写法，
+    所以拆分不破坏契约测试。跨模块的闭包（AI 队列三件套、浏览视图、下载锁、导入计数）一律**注入**，不在新模块里复制状态。
+- **Reader 侧**：`10c9f01` 样式搬到 `reader.css`，`<style scoped src="./reader.css">` 引入。
+  - 结果：`Reader.vue` 9288 → 6211 行（script 4673 / template 1846 / 收尾）。
+  - 验证不是「能构建就算过」：产物 `Reader-*.css` 里字面 `:deep(` `:global(` 残留均为 0、`data-v-` 标记 1846 个，
+    证明 33 处 `:deep` + 3 处 `:global` 被 Vue 正确展开。
+  - 5 个按文本断言样式的契约测试改为读 `Reader.vue + reader.css` 合并面（`testSupport/readerSurface.ts`），**断言内容一字未改**。
+  - 坑：`readerSurface` 必须用 `process.cwd()` 拼路径；带 `@vitest-environment jsdom` 的测试里
+    `import.meta.url` 不是 `file:` 协议，`new URL` 会抛「The URL must be of scheme file」。
+- 验证：`npm.cmd run typecheck` 0；`npm.cmd run build` 0；全量 `npx.cmd vitest run src` → **240 文件 / 2561 用例全绿**。
+- 过程中重跑全量时 `aiEvidenceIndex` 的「八百章」用例**偶发** 60s 超时一次；单跑 5.8s 通过，紧接着再跑全量全绿，
+  与已知的机器超订（24 进程 / 16 核）一致，非本次改动引入。
+- 未做：`Reader.vue` 的 script 段（4673 行）尚未拆成组合式函数。障碍是 17 个契约测试按文本断言该文件里出现某串字符，
+  每抽一块都要同步扩 `readerSurface` 合并面或改读取位置，工作量大且易踩空，建议单独排期。
+- 下一步第一条命令：`git status --short --branch`。
+
 ## 基线问题核查 + 根目录探针产物取消跟踪（2026-11-30，已完成并提交）
 
 - **三条「已知基线问题」实测均不复现**（在未改任何代码的基线上验）：
