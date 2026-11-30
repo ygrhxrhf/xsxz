@@ -1182,9 +1182,9 @@ onMounted(async () => {
     <header class="settings-header">
       <div class="library-head-copy">
         <span class="page-head-kicker">书斋 · 本机</span>
-        <div class="library-head-title">
-          <h2 class="library-head-title-text">设置</h2>
-          <span class="library-head-ornament" aria-hidden="true">❖</span>
+        <div class="page-head-title">
+          <h2>设置</h2>
+          <span class="page-head-ornament" aria-hidden="true">❖</span>
         </div>
         <p>管理外观、书库、AI 与本机阅读环境。</p>
       </div>
