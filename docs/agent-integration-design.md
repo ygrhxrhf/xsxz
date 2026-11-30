@@ -320,7 +320,7 @@ export interface AgentCapability {
 | `backup.runAuto` | `backup_run_auto` | 写 | — | disk | 到期才创建，否则 `notDue` |
 | `library.migrate` | `library_migrate` | 破 | tok | disk | 换书库路径；仅接受空目标目录，成功后原目录保留 |
 
-### 4.6 标记（8）
+### 4.6 标记（9）
 
 | 频道 | MCP tool | 类 | 确认 | 依赖 | 说明 |
 |---|---|---|---|---|---|
@@ -332,6 +332,7 @@ export interface AgentCapability {
 | `webAnnotations.add` | `web_annotations_add` | 写 | — | disk | |
 | `webAnnotations.update` | `web_annotations_update` | 写 | — | disk | |
 | `webAnnotations.remove` | `web_annotations_remove` | 写 | dry | disk | |
+| `webAnnotations.exportAll` | `web_annotations_export_all` | 写 | dry | disk | 落 Markdown 到指定目录 |
 
 ### 4.7 下载（10）
 
