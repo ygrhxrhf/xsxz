@@ -51,6 +51,24 @@ function asSelector(value: unknown): string | undefined {
 
 const CLEAN_PATTERN_LINE_LIMIT = 200
 const CLEAN_PATTERN_MAX_LINES = 20
+const READING_VARS_LINE_LIMIT = 160
+const READING_VARS_MAX_LINES = 20
+const READING_VAR_LINE = /^--web-[a-z0-9-]+\s*:\s*\S.*$/
+const READING_VAR_SAFE = /^[^;{}<>]*$/
+
+/** 阅读覆层排版变量：每行一条 `--web-*: 值`，丢空行、超限行与非法行，最多 20 条。 */
+function asReadingVars(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined
+  const lines: string[] = []
+  for (const line of value.split('\n')) {
+    const text = line.trim()
+    if (!text || text.length > READING_VARS_LINE_LIMIT) continue
+    if (!READING_VAR_LINE.test(text) || !READING_VAR_SAFE.test(text)) continue
+    lines.push(text)
+    if (lines.length >= READING_VARS_MAX_LINES) break
+  }
+  return lines.length ? lines.join('\n') : undefined
+}
 
 /** 正文噪音正则：每行一条，丢空行、超限行与非法正则，最多 20 条。 */
 function asCleanPatterns(value: unknown): string | undefined {
@@ -92,6 +110,8 @@ function toStoredRule(rule: SiteRule, host: string): SiteRule {
   // site-rules.json 里写好的 bodyCleanPatterns 会在任何一次保存后消失
   const cleanPatterns = asCleanPatterns(rule.bodyCleanPatterns)
   if (cleanPatterns !== undefined) stored.bodyCleanPatterns = cleanPatterns
+  const readingVars = asReadingVars(rule.readingVars)
+  if (readingVars !== undefined) stored.readingVars = readingVars
   return stored
 }
 
@@ -130,6 +150,7 @@ function parseFile(raw: unknown): SiteRulesFile {
         ? (item as SiteRule).chapterApiMethod : undefined,
       chapterApiBody: asSelector((item as SiteRule).chapterApiBody),
       ocrUnlock: typeof (item as SiteRule).ocrUnlock === 'boolean' ? (item as SiteRule).ocrUnlock : undefined,
+      readingVars: asReadingVars((item as SiteRule).readingVars),
     })
   }
   return { version: FILE_VERSION, rules }

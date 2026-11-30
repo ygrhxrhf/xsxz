@@ -894,3 +894,11 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：typecheck 0；renderer 104 文件 948 用例通过；浅/深皮肤真实 Electron 截图已看（`.multi-agent/tmp/ui-tour/after3/`，脚本 `.multi-agent/tmp/ui-tour.mjs <label>`，需 `timeout` 包一层）。
 - 下一步：计划 `.multi-agent/plan/ui-unified-style.md` 第 7 项——浏览页侧栏卡片、阅读器外框/工具条、空态与弹窗套用同一语言。
 - 第一条命令：`node .multi-agent/tmp/ui-tour.mjs next`（先 `npm.cmd run build`）。
+## 网页阅读模式 M2（2026-11-30，已合并）
+
+- 合并：#24 squash 为提交 cedaeb99 上 master（必需检查全绿、Greptile 重审通过后按长期授权合并）。
+- 评审：Greptile 首轮 3 条 finding 全修——设置页站点规则编辑保留 readingVars（补表单字段与四条路径）、
+  云同步/市场条目白名单放行 readingVars（ruleMarket + 测试）、版心行旧字体快捷按钮移除（收进独立「字体」行）。
+- 验证：契约 61 条（readingMode 18 + siteRules 10 + ruleMarket 新断言）+ 全量 vitest 2502 条全绿；typecheck 0；build 0。
+- 未验证：真站点手测（字体切换 / 页边距档位 / 站点 readingVars 生效），合并后走查。
+- 下一步：M3 书架与标注闭环，方案 docs/网页阅读模式设计方案.md。

@@ -22,8 +22,9 @@
       - 验：`npx vitest run src/main/aiMemoryOrchestrator.test.ts src/main/library.test.ts` → 全绿
 - [x] 6. 全量门禁：类型检查 + 构建 + 相关测试
       - 验：`npm run typecheck` → 0；`npm run build` → 0
-- [ ] 7. 提交与 HANDOFF
-      - 验：`npm run plan:status` → 退出码 0
+- [x] 7. 提交与 HANDOFF
+      - 验：提交已上 master（`git log --grep` → 9422ef33 #10 含势力分组与关系链，83c14312 系列在列）；
+        HANDOFF.md 有对应记录（势力分组 / 关系按章重放两节，2026-11-29）；`npm run plan:status` → 退出码 0
 
 ## 不做（显式出范围）
 
