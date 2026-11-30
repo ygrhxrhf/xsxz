@@ -198,7 +198,6 @@ const qualityCleanConfirmation = ref('')
 let unsubProgress: (() => void) | null = null
 let unsubBlocked: (() => void) | null = null
 let unsubOverview: (() => void) | null = null
-let unsubCheckAll: (() => void) | null = null
 let unsubAiChunk: (() => void) | null = null
 let unsubAiDone: (() => void) | null = null
 let lastErrorToast = ''
@@ -398,6 +397,16 @@ const recentItems = computed<ContinueItem[]>(() => {
     .filter((book) => book.progress)
     .map((book) => ({ kind: 'web', book, at: Date.parse(book.progress?.updatedAt || '') || 0 }))
   return [...local, ...web].sort((a, b) => b.at - a.at).slice(0, RECENT_LIMIT)
+})
+
+/** 页头数据条：只数本机书架已有的数据，不额外读盘。 */
+const shelfStats = computed(() => {
+  const list = books.value
+  return {
+    total: list.length + webBooks.value.length,
+    reading: list.filter((b) => b.progress?.chapterId).length + webBooks.value.filter((b) => b.progress).length,
+    chapters: list.reduce((sum, b) => sum + (b.readyCount || 0), 0),
+  }
 })
 
 const recentViews = computed<RecentView[]>(() => recentItems.value.map((item) => {
@@ -783,7 +792,6 @@ async function handlePurge(name?: string) {
 
 // 全部检查更新
 const checkAllLoading = ref(false)
-const checkAllStatus = ref('')
 
 function checkAllSummary(res: import('@shared/types').CheckAllResult): string {
   const updated = res.results.filter((r) => r.ok && r.added > 0)
@@ -801,7 +809,6 @@ async function handleCheckAll() {
   checkAllLoading.value = true
   try {
     const res = await window.api.download.checkAll()
-    checkAllStatus.value = ''
     if (!res.ok) {
       message.warning(res.message || '无法开始批量检查')
       return
@@ -1379,9 +1386,6 @@ onMounted(() => {
     blockedByBook.value = { ...blockedByBook.value, [payload.bookId]: payload }
     message.warning(payload.message)
   })
-  unsubCheckAll = window.api.download.onCheckAllProgress((p) => {
-    checkAllStatus.value = `正在检查 ${p.current}/${p.total}：《${p.title}》`
-  })
   window.addEventListener('scroll', hideHoverOverview, true)
   pageRef.value?.addEventListener('scroll', onGridScroll, { passive: true })
   requestAnimationFrame(onGridScroll)
@@ -1397,7 +1401,6 @@ onUnmounted(() => {
   pageRef.value?.removeEventListener('scroll', onGridScroll)
   unsubProgress?.()
   unsubBlocked?.()
-  unsubCheckAll?.()
   unsubAiChunk?.()
   unsubAiDone?.()
 })
@@ -1405,17 +1408,22 @@ onUnmounted(() => {
 
 <template>
   <div ref="pageRef" class="page library-page">
-    <header class="library-header">
-      <div>
-        <h2 class="page-title">书架</h2>
-        <p class="library-subtitle">最近在读放在最前，其余按最近读过排开。</p>
+    <header class="library-header ui-hero">
+      <div class="library-header-main">
+        <p class="ui-kicker">Library · 本地书库</p>
+        <h2 class="page-title ui-hero-title">书架</h2>
+        <p class="library-subtitle ui-hero-sub">最近在读放在最前，其余按最近读过排开。</p>
+        <ul class="ui-stats" aria-label="书架概况">
+          <li class="ui-stat"><b>{{ shelfStats.total }}</b><span>藏书</span></li>
+          <li class="ui-stat is-accent"><b>{{ shelfStats.reading }}</b><span>在读</span></li>
+          <li class="ui-stat"><b>{{ shelfStats.chapters }}</b><span>已存章节</span></li>
+        </ul>
       </div>
       <div class="library-header-actions">
         <span v-if="loading && books.length" class="library-refresh-status" role="status" aria-label="正在加载书库">
           <n-spin size="small" />
           正在刷新
         </span>
-        <span v-if="checkAllStatus" class="checkall-status">{{ checkAllStatus }}</span>
         <n-button
           v-if="recentViews.length"
           class="shelf-action"
@@ -2030,7 +2038,7 @@ onUnmounted(() => {
   overflow: auto;
   padding: var(--space-8) clamp(24px, 3vw, 48px) 48px;
   color: var(--text-primary);
-  background: var(--app-bg);
+  background: transparent;
 }
 
 .library-header {
@@ -2038,16 +2046,11 @@ onUnmounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
-  margin-bottom: var(--space-8);
+  margin-bottom: var(--space-6);
 }
 
-.library-page :deep(.page-title) {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 28px;
-  font-weight: 700;
-  line-height: 1.25;
-  letter-spacing: 0.01em;
+.library-header-main {
+  min-width: 0;
 }
 
 .library-subtitle {
@@ -2100,6 +2103,12 @@ onUnmounted(() => {
   flex-direction: column;
   gap: var(--space-3);
   margin-bottom: var(--space-6);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--sheen), color-mix(in srgb, var(--surface-1) 82%, transparent);
+  box-shadow: var(--panel-inset);
+  backdrop-filter: blur(6px);
 }
 
 .lib-toolbar-row {
@@ -2187,15 +2196,6 @@ onUnmounted(() => {
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-}
-
-.checkall-status {
-  max-width: 280px;
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .book-grid {
@@ -2462,7 +2462,12 @@ onUnmounted(() => {
   left: 0;
   width: 3px;
   border-radius: var(--radius-card) 0 0 var(--radius-card);
-  background: linear-gradient(to bottom, var(--focus), color-mix(in srgb, var(--focus) 35%, transparent));
+  background: linear-gradient(to bottom, var(--focus), var(--brass));
+}
+
+.shelf-recent-card.is-latest {
+  border-color: var(--brass-line);
+  box-shadow: var(--panel-inset), 0 0 0 3px var(--brass-soft), var(--shadow-card);
 }
 
 .shelf-recent-card:hover {
@@ -2521,14 +2526,14 @@ onUnmounted(() => {
   min-width: 0;
   border-color: var(--border);
   border-radius: var(--radius-card);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-card);
+  background: var(--sheen), var(--surface-1);
+  box-shadow: var(--panel-inset), var(--shadow-card);
   transition: transform var(--motion-duration) var(--motion-easing), box-shadow var(--motion-duration) var(--motion-easing), border-color var(--motion-duration) var(--motion-easing);
 }
 
 .book-card:hover {
   transform: translateY(-2px);
-  border-color: var(--card-hover-border);
+  border-color: var(--brass-line);
   box-shadow: var(--card-hover-shadow);
 }
 
@@ -2741,7 +2746,8 @@ onUnmounted(() => {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--focus), color-mix(in srgb, var(--focus) 60%, #e0a06e));
+  background: linear-gradient(90deg, var(--focus), var(--brass));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--brass) 45%, transparent);
 }
 
 .book-open-hint i {

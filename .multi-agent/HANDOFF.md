@@ -814,3 +814,10 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：typecheck 0；全量 238 文件 2494 用例全绿；`npm run build` 0；更新 5 个测试文件的入口引用（accessibility/bookView/mapEntry/realBook/marks）。
 - 计划：`.multi-agent/plan/reader-toolbar-ia.md`。
 - 未验证：Electron 界面未点开走查。
+
+## 统一 UI 视觉层（2026-11-30，第一批完成并提交）
+
+- 做了：styles.css 新增黄铜第二强调色、点阵画布+光晕、导航轨刻度；公共类 `.ui-hero/.ui-kicker/.ui-stats/.ui-panel/.ui-section-title`。书库与设置套用（页头 hero、数据条、面板化工具栏/侧栏、卡片标题标记）。浏览页本就有终端风，仅继承画布。
+- 验证：typecheck 0；renderer 104 文件 948 用例通过；浅/深皮肤真实 Electron 截图已看（`.multi-agent/tmp/ui-tour/after3/`，脚本 `.multi-agent/tmp/ui-tour.mjs <label>`，需 `timeout` 包一层）。
+- 下一步：计划 `.multi-agent/plan/ui-unified-style.md` 第 7 项——浏览页侧栏卡片、阅读器外框/工具条、空态与弹窗套用同一语言。
+- 第一条命令：`node .multi-agent/tmp/ui-tour.mjs next`（先 `npm.cmd run build`）。

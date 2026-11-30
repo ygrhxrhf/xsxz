@@ -77,6 +77,21 @@ body {
   --bubble-ai-border: #e0e0d6;
   --grid-line: rgba(13, 15, 12, 0.07);
 
+  /* 视觉层：黄铜作第二强调色（与阅读器 AI 侧栏同源），橄榄绿负责交互，网格与光晕负责纵深。 */
+  --brass: #a67c2e;
+  --brass-soft: rgba(166, 124, 46, 0.12);
+  --brass-line: rgba(166, 124, 46, 0.38);
+  --olive-glow: rgba(95, 127, 20, 0.11);
+  --brass-glow: rgba(166, 124, 46, 0.1);
+  --dot-grid: rgba(13, 15, 12, 0.075);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0) 46%);
+  --panel-inset: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --canvas-pattern:
+    radial-gradient(60% 46% at 0% 0%, var(--olive-glow), transparent 70%),
+    radial-gradient(46% 40% at 100% 0%, var(--brass-glow), transparent 72%),
+    radial-gradient(circle at 1px 1px, var(--dot-grid) 1px, transparent 1.4px) 0 0 / 22px 22px;
+  --font-display: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", "Segoe UI", serif;
+
   /* 兼容现有页面的语义别名，后续切片可渐进迁移到完整命名。 */
   --text: var(--text-primary);
   --muted: var(--text-muted);
@@ -226,6 +241,15 @@ body[data-skin='dark'] {
   --bubble-ai-text: #ecefe6;
   --bubble-ai-border: #2a312a;
   --grid-line: rgba(250, 250, 250, 0.055);
+
+  --brass: #d8bd73;
+  --brass-soft: rgba(216, 189, 115, 0.13);
+  --brass-line: rgba(216, 189, 115, 0.34);
+  --olive-glow: rgba(168, 230, 79, 0.08);
+  --brass-glow: rgba(216, 189, 115, 0.09);
+  --dot-grid: rgba(250, 250, 250, 0.07);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 46%);
+  --panel-inset: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 
   --text: var(--text-primary);
   --muted: var(--text-muted);
@@ -399,8 +423,26 @@ body,
   width: 68px;
   gap: 4px;
   padding: 12px 8px 14px;
+  position: relative;
   border-right: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-1) 55%, transparent);
+  background:
+    linear-gradient(180deg, var(--brass-soft), transparent 22%),
+    linear-gradient(180deg, color-mix(in srgb, var(--surface-1) 78%, transparent), color-mix(in srgb, var(--surface-2) 70%, transparent));
+}
+
+/* 轨道右缘的刻度尺：仪器面板的质感，纯装饰，不参与交互 */
+.app-rail::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 5px;
+  pointer-events: none;
+  background: repeating-linear-gradient(180deg, var(--brass-line) 0 1px, transparent 1px 10px);
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 18%, #000 82%, transparent);
+  opacity: 0.55;
 }
 
 .brand-mark {
@@ -410,10 +452,13 @@ body,
   display: grid;
   place-items: center;
   margin-bottom: 12px;
-  border-radius: 9px;
+  border-radius: 10px;
   color: var(--brand-mark-color);
-  background: var(--brand-mark-bg);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-mark-color) 18%, transparent);
+  background: radial-gradient(120% 120% at 20% 0%, color-mix(in srgb, var(--brand-mark-color) 22%, var(--brand-mark-bg)), var(--brand-mark-bg) 62%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--brand-mark-color) 24%, transparent),
+    0 0 0 3px var(--brass-soft),
+    0 8px 18px -8px color-mix(in srgb, var(--brand-mark-bg) 70%, transparent);
 }
 
 .brand-mark svg {
@@ -460,7 +505,8 @@ body,
 
 .nav-btn.active {
   border-color: var(--border);
-  background: var(--nav-active-bg);
+  background: linear-gradient(180deg, var(--surface-1), var(--nav-active-bg));
+  box-shadow: var(--panel-inset), 0 6px 14px -10px rgba(13, 15, 12, 0.35);
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -475,7 +521,8 @@ body,
   height: 20px;
   transform: translateY(-50%);
   border-radius: 0 999px 999px 0;
-  background: var(--focus);
+  background: linear-gradient(180deg, var(--focus), var(--brass));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--focus) 55%, transparent);
 }
 
 .nav-btn:focus-visible {
@@ -618,13 +665,14 @@ body,
   position: relative;
   display: flex;
   flex-direction: column;
+  background: var(--canvas-pattern), var(--app-bg);
 }
 
 .page {
   flex: 1;
   min-height: 0;
   padding: var(--space-6);
-  background: var(--app-bg);
+  background: transparent;
 }
 
 .browse-page {
@@ -758,4 +806,159 @@ body,
 body[data-skin] {
   background: var(--app-bg);
   background-attachment: fixed;
+}
+
+/* ───────── 统一视觉层：页头 / 面板 / 数据条 ─────────
+   Library、Settings、Browse 共用，页面只组合这些类，不各写一套装饰。 */
+.ui-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 var(--space-2);
+  color: var(--brass);
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.ui-kicker::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent);
+}
+
+.ui-kicker::after {
+  content: '';
+  width: 36px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--brass-line), transparent);
+}
+
+.ui-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 22px 26px 22px 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-overlay);
+  background:
+    radial-gradient(70% 140% at 0% 0%, var(--olive-glow), transparent 64%),
+    radial-gradient(50% 120% at 100% 100%, var(--brass-glow), transparent 70%),
+    radial-gradient(circle at 1px 1px, var(--dot-grid) 1px, transparent 1.4px) 0 0 / 18px 18px,
+    var(--surface-1);
+  box-shadow: var(--panel-inset), var(--shadow-card);
+}
+
+/* 左缘一条橄榄→黄铜的渐变书脊；右下角一对黄铜折角 */
+.ui-hero::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: linear-gradient(180deg, var(--focus), var(--brass));
+}
+
+.ui-hero::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  right: 12px;
+  bottom: 12px;
+  width: 18px;
+  height: 18px;
+  border-right: 1px solid var(--brass-line);
+  border-bottom: 1px solid var(--brass-line);
+  border-radius: 0 0 4px 0;
+}
+
+.ui-hero-title {
+  margin: 0;
+  color: var(--text-primary);
+  font: 700 30px/1.2 var(--font-display);
+  letter-spacing: 0.02em;
+}
+
+.ui-hero-sub {
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.ui-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ui-stat {
+  min-width: 92px;
+  padding: 2px var(--space-4);
+  border-left: 1px solid var(--border);
+}
+
+.ui-stat:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.ui-stat b {
+  display: block;
+  color: var(--text-primary);
+  font: 600 22px/1.15 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-stat span {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+}
+
+.ui-stat.is-accent b {
+  color: var(--focus);
+}
+
+.ui-panel {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--sheen), var(--surface-1);
+  box-shadow: var(--panel-inset), var(--shadow-card);
+}
+
+/* 区块小标题：橄榄方块 + 黄铜渐隐线 */
+.ui-section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.ui-section-title::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  background: linear-gradient(135deg, var(--focus), var(--brass));
+}
+
+.ui-section-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--border), transparent);
 }
