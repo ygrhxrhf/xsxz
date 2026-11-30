@@ -21,11 +21,13 @@
   （复用 dialog.openDirectory + library.export 的既有模式），标记抽屉加入口
   - 验：webAnnotations.test 新增导出断言；契约测试覆盖抽屉入口
   - 证据：5e2c6b10；npm run typecheck 0；npx vitest run src/main/webAnnotations.test.ts src/renderer/pages/Browse.readingMode.ui.test.ts → 29 passed
-- [ ] 4. M3.3 网页标注进书库备份：web-annotations.json 迁到书库根目录（旧 userData 文件一次性迁移），
+- [x] 4. M3.3 网页标注进书库备份：web-annotations.json 迁到书库根目录（旧 userData 文件一次性迁移），
   备份/恢复零改动即覆盖；disk-schema 补路径、迁移与恢复语义
   - 验：webAnnotations.test 迁移断言；disk-schema 更新
-- [ ] 5. 全量验证：typecheck 0；npm test 全绿；build 通过
+  - 证据：9b8b6d21；npx vitest run src/main/webAnnotations.test.ts src/main/backup.test.ts → 26 passed（含迁移 / 保留旧文件 / 备份恢复覆盖用例）
+- [x] 5. 全量验证：typecheck 0；npm test 全绿；build 通过
   - 验：命令输出
+  - 证据：npm run typecheck 0；npm test 238 文件 2511 条全绿（含 a0b38505 补的能力清单契约）；npm run build 成功
 - [ ] 6. PR 并按仓库长期授权合并
   - 验：PR 链接
 
@@ -41,6 +43,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：M3.2b 已提交，接下来 M3.3
-- 下一步第一条命令：npm run typecheck
-- 未验证项：4（M3.3 迁移与备份）、5、6
+- 状态：M3.1–M3.3 全部提交，全量验证通过，待开 PR
+- 下一步第一条命令：git push origin capy/m3
+- 未验证项：6（PR 与合并）
