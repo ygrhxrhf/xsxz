@@ -1756,6 +1756,8 @@ async function autoDownloadCurrent() {
       message.warning(res.message || '自动下载未开始，可点「下载本书」手动下载')
       return
     }
+    // confirmDownload 读的是 downloadPreview state：先把预览放进去，它才拿得到 token。
+    downloadPreview.value = res.preview
     await confirmDownload()
   } catch {
     message.error('自动下载失败，可点「下载本书」手动重试')
