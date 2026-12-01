@@ -9,6 +9,7 @@ import {
   approximateBookRatioFromIndex,
   catalogChapterBadge,
   catalogWindowRange,
+  charsPerMinuteFromStats,
   chapterScrollRatio,
   failAdvice,
   focusHalfWindow,
@@ -19,6 +20,8 @@ import {
   progressScrubLabel,
   progressScrubTarget,
   remainingChapterCount,
+  remainingChapterLabel,
+  remainingChapterMinutes,
   readerScrollBehavior,
   resolveFocusAnchor,
   readerContentZone,
@@ -945,5 +948,54 @@ describe('catalogWindowRange', () => {
   it('空目录与单章目录都不越界', () => {
     expect(catalogWindowRange(0, 0, viewport, row)).toEqual({ start: 0, end: 0 })
     expect(catalogWindowRange(1, 0, viewport, row)).toEqual({ start: 0, end: 1 })
+  })
+})
+
+describe('charsPerMinuteFromStats 个人阅读速度', () => {
+  it('按有效天的字数÷秒数折算每分钟', () => {
+    const cpm = charsPerMinuteFromStats([
+      { seconds: 1800, chars: 9000 },
+      { seconds: 1200, chars: 5000 },
+    ])
+    // (14000 / 3000) × 60 ≈ 280
+    expect(cpm).toBe(280)
+  })
+
+  it('只统计有效天：零时长、零字数、脏数据都跳过', () => {
+    const cpm = charsPerMinuteFromStats([
+      { seconds: 0, chars: 9000 },
+      { seconds: 600, chars: 0 },
+      { seconds: NaN, chars: 100 },
+      { seconds: 600, chars: 3000 },
+    ])
+    expect(cpm).toBe(300)
+  })
+
+  it('样本不足 5 分钟返回 null，让调用方回退默认速度', () => {
+    expect(charsPerMinuteFromStats([{ seconds: 299, chars: 9000 }])).toBeNull()
+    expect(charsPerMinuteFromStats([])).toBeNull()
+    expect(charsPerMinuteFromStats(null)).toBeNull()
+  })
+
+  it('速度夹紧到可信区间', () => {
+    expect(charsPerMinuteFromStats([{ seconds: 300, chars: 90000 }])).toBe(2000)
+    expect(charsPerMinuteFromStats([{ seconds: 3600, chars: 4000 }])).toBe(80)
+  })
+})
+
+describe('remainingChapterLabel 剩余阅读时间', () => {
+  it('速度未知回退默认 500 字/分钟', () => {
+    expect(remainingChapterMinutes(2500, null)).toBe(5)
+    expect(remainingChapterLabel(2500, null)).toBe('剩约 5 分钟')
+  })
+
+  it('不足一分钟与读完后都是不打扰的文案', () => {
+    expect(remainingChapterLabel(300, 500)).toBe('剩不到 1 分钟')
+    expect(remainingChapterLabel(0, 500)).toBe('本章已读完')
+    expect(remainingChapterLabel(-5, 500)).toBe('本章已读完')
+  })
+
+  it('四舍五入不出现 0 分钟', () => {
+    expect(remainingChapterLabel(600, 500)).toBe('剩约 1 分钟')
   })
 })

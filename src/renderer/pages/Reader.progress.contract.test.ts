@@ -17,6 +17,12 @@ describe('Reader dual progress bars', () => {
     expect(source).toContain(':title="bookProgressDetail"')
     expect(source).toContain(':aria-label="bookProgressDetail"')
     expect(source).toContain('全书约 ${bookPercent.value}% · 本章 ${chapterPercent.value}%')
+    // 进度已是字数加权，过期的「按章节估算」口径不允许再出现
+    expect(source).not.toContain('按章节估算')
+    expect(source).toContain('（按字数加权）')
+    // 本章剩余阅读时间：进度面板一行与详情尾部共用同一个 computed
+    expect(source).toContain('data-reader-remaining')
+    expect(source).toContain('chapterRemainingLabel')
     expect(source).toContain('position: absolute')
     expect(source).toContain('pointer-events: none')
     expect(source.includes('height: 4px') || source.includes('reader-progress-row')).toBe(true)
