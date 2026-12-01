@@ -80,11 +80,6 @@ interface ParagraphPagingInput {
   scrollHeight?: number
   /** 段间空隙容差（px），默认 0。 */
   tolerance?: number
-  /**
-   * 被切断的超长段内部的行矩形（与段落同一内容坐标系）。
-   * 提供时，超长段内翻页落到行首而不是整屏边界；缺省时维持整屏推进（兜底）。
-   */
-  tallLines?: readonly ReaderParagraphSpan[]
 }
 
 function isSpan(value: ReaderParagraphSpan | null | undefined): value is ReaderParagraphSpan {
@@ -126,16 +121,8 @@ export function scrollTopForParagraphPage(input: ParagraphPagingInput): number {
     const candidate = Math.max(0, current - view)
     const covering = spans.find((s) => s.top < candidate - tolerance && s.bottom > candidate + tolerance)
     if (!covering) return clampTop(candidate)
-    // 超长段：按行吸附——候选屏顶之后的第一条行首作为新屏顶（行以上内容上一屏已看过）。
-    if (covering.bottom - covering.top > view) {
-      const lines = (input.tallLines ?? []).filter(isSpan).sort((a, b) => a.top - b.top)
-      const forward = lines.find((l) => l.top >= candidate - tolerance)
-      if (forward && forward.top < current - tolerance) return clampTop(forward.top)
-      const crossing = lines.find((l) => l.top <= candidate + tolerance && l.bottom > candidate + tolerance)
-      if (crossing && crossing.top < current - tolerance) return clampTop(crossing.top)
-      // 没有可用行数据：维持整屏后退。
-      return clampTop(candidate)
-    }
+    // 超长段一次退到段首会跨过一整屏文字，只退一屏。
+    if (covering.bottom - covering.top > view) return clampTop(candidate)
     return clampTop(covering.top)
   }
 
@@ -145,17 +132,10 @@ export function scrollTopForParagraphPage(input: ParagraphPagingInput): number {
   let target: number
   if (cut) {
     if (cut.bottom - cut.top > view) {
-      // 超长段：优先落「跨过屏底的那一行」的行首——该行以上的内容上一屏已完整看过，
-      // 新屏从这一行完整开始；行数据不可用或落点无进展时才退回整屏推进。
-      const lines = (input.tallLines ?? []).filter(isSpan).sort((a, b) => a.top - b.top)
-      const crossing = lines.find((l) => l.top < edge - tolerance && l.bottom > edge + tolerance)
-      if (crossing && crossing.top > current + tolerance) {
-        target = crossing.top
-      } else {
-        target = cut.top > current + tolerance
-          ? cut.top
-          : Math.min(edge, cut.bottom - view)
-      }
+      // 超长段：只前进一屏，不越过段内剩余文字。
+      target = cut.top > current + tolerance
+        ? cut.top
+        : Math.min(edge, cut.bottom - view)
     } else {
       target = Math.max(current, cut.top)
     }
