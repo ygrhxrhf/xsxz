@@ -933,3 +933,11 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 下一步第一条命令：`npm run dev`（detached）→ Electron 截图书库页浅色+深色
 - 未验证项：Electron 实际渲染截图；提交 / PR / plan:status
 - 收尾：PR #33 已开（capy/change3 → master），gh pr merge --auto --squash 已挂；计划 5 项全勾
+
+## 加书架自动下载 + 书库去下载按钮（2026-12-01，已完成并提交）
+
+- `504c4e8`：Browse `addCurrentToShelf` 在目录识别成功（chapters>0）时自动 `download.preview → confirm`，不弹预览浮层；镜像运行中跳过并提示，目录待识别/预览失败回退手动。书架书与书库书共用 `canonicalBookId`，下载完成即与书架条目对上。
+- Library 头部「浏览下载」移除（侧边栏有浏览入口）；空态文案改为「加书架自动下载」。
+- 本地导入书无需改动：菜单「检查更新」与 `checkAllUpdates` 本就跳过 `importType !== 'download'`。
+- 计划：`.multi-agent/plan/shelf-auto-download.md`。验证：typecheck 0；Library/Browse/vueScriptDeclarations 契约测试 22/22 绿。
+- 未做：真机手测（需起 electron dev 手点加书架）。
