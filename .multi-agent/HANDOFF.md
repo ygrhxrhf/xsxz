@@ -933,3 +933,9 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 下一步第一条命令：`npm run dev`（detached）→ Electron 截图书库页浅色+深色
 - 未验证项：Electron 实际渲染截图；提交 / PR / plan:status
 - 收尾：PR #33 已开（capy/change3 → master），gh pr merge --auto --squash 已挂；计划 5 项全勾
+
+## 2026-12-01 经典模式差距实现计划（已规划，未开工）
+
+- 做了：对照成熟产品核对 8 项差距证据（进度等权/剩余时间/章内搜索/翻屏切行/排版扩展/标注导出/健康节律/听书角色），方案落盘 `.multi-agent/plan/classic-mode-gaps.md`（P1~P7 分阶段，每阶段含验证命令），已提交 d97f2c0。
+- 下一步第一条命令：按计划 P1 开工——`npx vitest run src/renderer/readerHelpers.test.ts` 基线确认后做 P1.1 加权公式设计。
+- 未验证项：全部（实现未开始）；`npm run plan:status` 当前因计划未勾而失败，属预期。
