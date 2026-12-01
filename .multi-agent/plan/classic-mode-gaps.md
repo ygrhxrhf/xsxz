@@ -21,36 +21,44 @@
 | G7 | 无定时自动夜间、无久坐/护眼提醒 | 全项目搜「定时」只命中 TTS 定时停止 | 成熟产品标配 |
 | G8 | 听书整段平读：无对白分角色、无媒体键/离开阅读页的控制 | TTS 面板只有音色/语速/定时/续听 | 起点读书/微信读书 AI 朗读分角色 |
 
+## 可行性复核（2026-12-01 开工前，逐条对过代码）
+
+复核发现计划与现状有三处不符，已修正对应阶段：
+
+1. **P1 的字数加权已经实现了**：`weightedBookProgress`（Reader.vue:2764）就是字数加权比例（已读章之和 + 当前章已读比例 × 当前章字数），统计缺失时回落 `approximateBookRatio`——分析时看到"（按章节估算）"文案是**过期标签**，不是过期算法。P1 收窄为：修正过期文案（进度面板 Reader.vue:4973、真实书籍 aria-label 4979）+ 新增剩余阅读时间。
+2. **P2 的章内命中高亮也已经存在**：搜索时正文经 `decorateTextWithNotes(text, q, …)`（Reader.vue:1323）逐段高亮命中。P2 收窄为：命中计数「第 n / N 处」、上一处/下一处导航、跨章命中串联（章级命中列表点击后章内可续翻）。
+3. **P5 零新 IPC**：`dialog.openDirectory` 已在白名单且有先例（Browse.vue:1222 网页标注导出），Markdown 导出与金句卡片保存都走目录选择，不需要保存对话框新频道。
+
+补充确认：剩余阅读时间的"个人速度"数据源是 `window.api.library.getReadingStats`（preload:203 → `reading-stats.json` 按天 seconds+chars），近 N 天 Σchars/Σseconds 即个人每分钟字数，无数据回退默认值——不需要新埋点。`collectParagraphSpans`（Reader.vue:2331）、`READER_THEMES` 白名单（settings.ts:53）等其余假设全部核实成立。
+
 ## 总体顺序与依赖
 
 P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、纯渲染层；P4/P4.5/P6 需要共享类型补丁（协调者职责）；P5 可能要新 IPC；P7 最重，放最后且标「可选」；P4.5（微信读书风格外观包）依赖 P4 的页边距/字体导入先落地。每个 P 独立成 PR、独立合并，合并后下一阶段开工前先 rebase。
 
 ## 阶段
 
-### P1 全书进度字数加权 + 本章剩余阅读时间（G1+G2，最小成本）
+### P1 进度量级收尾：过期文案修正 + 剩余阅读时间（G2；G1 已实现，见可行性复核）
 
-原料已在：`bookChapterChars`（`Reader.vue:203`，来自逐章字数统计）、`bookTotalChars` 已有合计。
-
-- [ ] 1. 设计：加权比例公式 =（已读完章字数之和 + 当前章已读比例 × 当前章字数）/ 全书字数；总字数为 0（统计缺失）时回退现有 `approximateBookRatio`。进度拖动（scrub）按同一加权映射跳章；剩余时间 = 当前章剩余字数 ÷ 估算阅读速度（速度按本会话实测滚动速度滚动平均，无数据时用默认 500 字/分钟），显示「本章还剩约 N 分钟」
-      - 验：结论与公式写入本文件 P1 开发记录
-- [ ] 2. 实现：`readerHelpers.ts` 新增纯函数 `weightedBookRatio(chapters, chars, chapterId, ratio)` 与 `remainingMinutes(...)`（带单测）；`Reader.vue` 接线进度面板、底部进度线、scrub 三处展示
+- [ ] 1. 设计：剩余时间 = 当前章剩余字数（`currentChapterChars × (1 − positionRatio)`）÷ 个人速度；速度 = `getReadingStats` 近 30 天 Σchars/Σseconds（每分钟，只统计 seconds>0 的天），无有效数据回退 500 字/分钟；结果 <1 分钟显示「本章已读完 / 不到 1 分钟」。显示位置：进度面板一行「本章还剩约 N 分钟」+ `bookProgressDetail` 尾部
+      - 验：公式与文案写入本文件 P1 开发记录
+- [ ] 2. 实现：`readerHelpers.ts` 新增 `charsPerMinuteFromStats` 与 `remainingChapterMinutes` 纯函数（带单测）；`Reader.vue` 接进度面板（getReadingStats 打开书后懒取一次），并把 Reader.vue:4973/4979 过期的「按章节估算」文案改为字数加权口径
       - 验：`npm run typecheck`
-- [ ] 3. 测试：新增 `readerHelpers` 加权函数单测（含统计缺失、零字章、末章）；更新 `Reader.progress.contract.test.ts` / `Reader.progressFlow.test.ts` 断言新百分比
-      - 验：`npx vitest run src/renderer/readerHelpers.test.ts src/renderer/pages/Reader.progress.contract.test.ts src/renderer/pages/Reader.progressFlow.test.ts`
-- [ ] 4. 提交 + PR：`feat(reader): 全书进度字数加权与剩余阅读时间` → `gh pr merge --auto --squash`
+- [ ] 3. 测试：helper 单测（空统计、全零、夹紧、回退）；`Reader.progress.contract.test.ts` 更新文案断言
+      - 验：`npx vitest run src/renderer/readerHelpers.test.ts src/renderer/pages/Reader.progress.contract.test.ts`
+- [ ] 4. 提交 + PR：`feat(reader): 个人速度的剩余阅读时间与进度文案修正` → auto-merge squash
       - 验：`git log --oneline -1`；PR 必需检查全绿
 
-### P2 章内搜索命中导航 + 正文全命中高亮（G3，零契约变更）
+### P2 章内搜索命中导航（G3 收窄：高亮已存在，见可行性复核）
 
-原料已在：`src/shared/paragraphSearch.ts`（段级范围枚举）；`Browse.vue` 已有 `{matches, activeMatch}` 计数翻查的交互范式可对照。
+原料已在：`src/shared/paragraphSearch.ts`（`segmentParagraphText`/`paragraphRanges`）；正文搜索高亮已由 `decorateTextWithNotes(text, q, …)`（Reader.vue:1323）覆盖。缺的只有导航。
 
-- [ ] 1. 设计：保持全书搜索 IPC 不变（章级 `BookSearchHit` 不加字段）。跳进命中章后，渲染端用 `paragraphSearch` 在当前章正文里枚举全部命中（段 + 段内偏移），正文渲染时对命中区间加高亮 class；命中条浮层显示「第 n / N 处」，上一个/下一个按钮 + Enter/Shift+Enter 快捷键；跳转复用现有锚点定位；大章（`paras.length > 2000`）命中段走分批挂载已有路径
+- [ ] 1. 设计：渲染端用 `segmentParagraphText` 在当前章正文里枚举全部命中（段 + 段内偏移）；命中状态机持有「命中章列表 × 章内命中序号」，上一处/下一处在章内递进、到章边界自动换章（复用全书搜索的章级命中列表定位目标章）；命中条浮层显示「第 n / N 处（本章 m 处）」，快捷键 Enter/Shift+Enter；跳转复用现有锚点定位；大章（`paras.length > 2000`）命中段走分批挂载已有路径
       - 验：设计结论写入本文件 P2 开发记录
-- [ ] 2. 实现：渲染端命中枚举纯函数（新文件或并入 `paragraphSearch`，带单测）；`Reader.vue` 接线浮层、快捷键、高亮 class；跨章移动命中焦点时联动章切换
+- [ ] 2. 实现：章内命中枚举纯函数（新文件，带单测）；`Reader.vue` 接线浮层、快捷键、跨章串联
       - 验：`npm run typecheck`
-- [ ] 3. 测试：枚举单测（重复词、跨段、标点边界）；新增 `Reader.searchHits.ui.test.ts`（命中计数、prev/next、高亮存在、跨章焦点）
-      - 验：`npx vitest run src/shared/paragraphSearch.test.ts src/renderer/pages/Reader.searchHits.ui.test.ts`
-- [ ] 4. 提交 + PR：`feat(reader): 章内搜索命中导航与全文高亮` → auto-merge squash
+- [ ] 3. 测试：枚举单测（重复词、跨段、标点边界）；新增 `Reader.searchHits.ui.test.ts`（命中计数、prev/next、跨章焦点）
+      - 验：`npx vitest run src/renderer/readerSearchHits.test.ts src/renderer/pages/Reader.searchHits.ui.test.ts`
+- [ ] 4. 提交 + PR：`feat(reader): 章内搜索命中计数与逐处导航` → auto-merge squash
       - 验：PR 必需检查全绿
 
 ### P3 翻屏对齐行/段边界（G4 第一步；多栏真分页单列评估）
