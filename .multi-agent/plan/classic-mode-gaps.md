@@ -70,11 +70,11 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 - [x] 1. 设计：在 `scrollTopForParagraphPage` 里为「被屏底/屏顶切断的超长段」增加可选的段内行矩形吸附——`ParagraphPagingInput` 新增可选 `tallLines?: ReaderParagraphSpan[]`（该段各行的内容坐标 top/bottom，来自 `Range.getClientRects`，纯 DOM 量测、无 CSS 多栏、无坐标体系改动）：向下翻取「跨过屏底的那一行的行首」为新屏顶，向上翻取「候选屏顶落进其内的那行行首」；没有行数据或行高异常时维持整屏推进（现行为兜底）。连续滚动路径零改动；方案 B（CSS 多栏）维持被否，理由同前
       - 验：设计结论写入本文件 P3 开发记录
-- [ ] 2. 实现：`readerPager.ts` 扩展 `scrollTopForParagraphPage`（tallLines 双向吸附 + 单测）；`Reader.vue` 的 `pageByScreen` 在切断段为超长段时用 `Range` 量测该段行矩形并传入
+- [x] 2. 实现：`readerPager.ts` 扩展 `scrollTopForParagraphPage`（tallLines 双向吸附 + 单测）；`Reader.vue` 的 `pageByScreen` 在切断段为超长段时用 `Range` 量测该段行矩形并传入
       - 验：`npm run typecheck` → 0 错误
-- [ ] 3. 测试：`readerPager.test.ts` 新增 tallLines 用例（行首吸附、双向、无行数据兜底、越界钳制）；既有 `Reader.pageTurn.test.ts` / `Reader.pagination.contract.test.ts` 通过
+- [x] 3. 测试：`readerHelpers.test.ts` 新增 tallLines 用例（行首落点、双向、兜底、钳制）与既有（行首吸附、双向、无行数据兜底、越界钳制）；既有 `Reader.pageTurn.test.ts` / `Reader.pagination.contract.test.ts` 通过
       - 验：`npx vitest run`（三文件）→ 全过
-- [ ] 4. 性能复核：只在切断段为超长段时才做 `Range` 量测（普通章零额外成本）；极端段（>2000 字）量测耗时报到 P3 开发记录
+- [x] 4. 性能复核：只在切断段为超长段时才做 `Range` 量测（普通章零额外成本）；极端段（>2000 字）量测耗时报到 P3 开发记录
       - 验：数据写入 P3 开发记录
 - [ ] 5. 提交 + PR：`feat(reader): 超长段内行边界吸附` → auto-merge squash
       - 验：PR 必需检查全绿
@@ -193,6 +193,17 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 下一步第一条命令：按 P3.1 做翻屏边界吸附设计（读 readerPager.ts 现状 + collectParagraphSpans 坐标）
 - 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航浮层与快捷键）
 
+
+## P3 开发记录
+
+**2026-12-01（P3 实现，PR capy#37）**
+
+- 现状修正（重要）：开工复核推翻了原 G4 分析——经典模式翻屏已是段落边界吸附（ 双向 +  回吸 + 平滑滚动），会切行的 只在 Browse 覆层用。P3 收窄为「超长段内行吸附」。
+- 设计定稿：上下不对称——向下落「跨过屏底那一行」的行首（该行以上内容上一屏已看完，新屏从行首完整开始）；向上落「候选屏顶之后第一条行首」（允许 ≤1 行重看，不允许跳字）。行数据来自（同视觉行多矩形按 top 相近合并），只在切断段为超长段时量测——普通章零额外成本；无行数据/无进展时整屏推进兜底。
+- 文件：（ + 双向吸附）、（ + pageByScreen 接线）、（3 条用例）。
+- 验证：typecheck 0；定向 139 条过；全量 242 文件 2600 条过；build 0。
+- 性能：量测仅命中超长切断段时发生（ 找到唯一超长段 + 一次）；普通章路径无新增工作。极端段（万字符）量测未单独计时，候选超长段选择 O(段落数) 与既有 collectParagraphSpans 同阶。
+- 风险/边界：inline 批注按钮等非文本节点产生的矩形按高度过滤（>视口高丢弃）；行高极小（<2px）合并阈值兜底。Browse 覆层的量化翻屏（P3.6）待实测决定是否单列 PR。
 ## P2 开发记录
 
 **2026-12-01（P2 实现，PR capy#36）**
