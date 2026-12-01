@@ -1425,7 +1425,6 @@ onUnmounted(() => {
         >
           继续读
         </n-button>
-        <n-button class="shelf-action" @click="emit('go-browse')">浏览下载</n-button>
         <n-button v-if="checkAllLoading" class="shelf-action" size="small" @click="handleCancelCheckAll">停止</n-button>
         <n-button
           v-else
@@ -1584,7 +1583,7 @@ onUnmounted(() => {
         <rect x="122" y="38" width="11" height="44" rx="2" />
       </svg>
       <h3>还没有书</h3>
-      <p>导入一本 txt 或 epub，或去浏览里下载。在内置浏览器里打开小说网页后，还能用阅读模式的「加书架」收藏网址。</p>
+      <p>导入一本 txt 或 epub 就直接进书架；网页书在浏览页点「加书架」，识别出目录后会自动把整本下载进来。</p>
       <div class="empty-actions">
         <n-button type="primary" @click="emit('go-browse')">去浏览</n-button>
       </div>
