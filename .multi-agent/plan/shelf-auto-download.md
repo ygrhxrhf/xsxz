@@ -24,6 +24,12 @@
       - 验：`npx vitest run src/renderer/pages/Library.ui.contract.test.ts src/renderer/pages/Browse.ui.contract.test.ts`
 - [x] 4. 提交 + HANDOFF
       - 验：`git log --oneline -1` → `504c4e8`；HANDOFF 已追加本节；plan:status 余下 3 项为前任计划挂的「后续（未做）」项（split-giant-files、ui-unified-style），不在本任务范围
+- [x] 5. 真机 e2e（应用户要求补测）：`scripts/shelf-auto-download-e2e.mjs`
+      - 验：`npm run build && node scripts/shelf-auto-download-e2e.mjs` → 一轮 15/15 全过：
+        shelf.add(章节URL) → download.preview → confirm → 书库 5/5 章 ready、importType=download；
+        书库页无「浏览下载」按钮且显示新书；UI 导航（阅读模式→从第一章开始读→浮层出现）全部点到。
+      - 已知边界：本机 CDP 自动化不稳定（GPU 合成会挂死调试通道，需 --disable-gpu；注入的 DOM click
+        偶发落不到 Vue 处理函数、随后调试通道间歇挂起），UI 点击这最后一厘米以手动点一次为最终确认。
 
 ## 不做（显式出范围）
 
