@@ -39,14 +39,14 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ### P1 进度量级收尾：过期文案修正 + 剩余阅读时间（G2；G1 已实现，见可行性复核）
 
-- [ ] 1. 设计：剩余时间 = 当前章剩余字数（`currentChapterChars × (1 − positionRatio)`）÷ 个人速度；速度 = `getReadingStats` 近 30 天 Σchars/Σseconds（每分钟，只统计 seconds>0 的天），无有效数据回退 500 字/分钟；结果 <1 分钟显示「本章已读完 / 不到 1 分钟」。显示位置：进度面板一行「本章还剩约 N 分钟」+ `bookProgressDetail` 尾部
+- [x] 1. 设计：剩余时间 = 当前章剩余字数（`currentChapterChars × (1 − positionRatio)`）÷ 个人速度；速度 = `getReadingStats` 近 30 天 Σchars/Σseconds（每分钟，只统计有效天），无有效数据回退 500 字/分钟；结果 <1 分钟显示「剩不到 1 分钟」，读完显示「本章已读完」。显示位置：进度面板一行 + `bookProgressDetail` 尾部（定稿见 P1 开发记录）
       - 验：公式与文案写入本文件 P1 开发记录
-- [ ] 2. 实现：`readerHelpers.ts` 新增 `charsPerMinuteFromStats` 与 `remainingChapterMinutes` 纯函数（带单测）；`Reader.vue` 接进度面板（getReadingStats 打开书后懒取一次），并把 Reader.vue:4973/4979 过期的「按章节估算」文案改为字数加权口径
-      - 验：`npm run typecheck`
-- [ ] 3. 测试：helper 单测（空统计、全零、夹紧、回退）；`Reader.progress.contract.test.ts` 更新文案断言
-      - 验：`npx vitest run src/renderer/readerHelpers.test.ts src/renderer/pages/Reader.progress.contract.test.ts`
-- [ ] 4. 提交 + PR：`feat(reader): 个人速度的剩余阅读时间与进度文案修正` → auto-merge squash
-      - 验：`git log --oneline -1`；PR 必需检查全绿
+- [x] 2. 实现：`readerHelpers.ts` 新增 `charsPerMinuteFromStats` / `remainingChapterMinutes` / `remainingChapterLabel` 纯函数（无 window.api，符合 helpers 契约）；`Reader.vue` 进度面板接入（getReadingStats 打开书后懒取一次，换书迟到结果不覆盖），过期「按章节估算」文案全部改为「（按字数加权）」
+      - 验：`npm run typecheck` → 0 错误
+- [x] 3. 测试：helper 单测 8 条（有效折算、脏数据跳过、样本不足 null、夹紧、回退、边界文案）；`Reader.progress.contract.test.ts` 新增断言（`data-reader-remaining`、`chapterRemainingLabel`、禁止「按章节估算」回潮）；`Reader.pagination.contract.test.ts` 白名单登记 `window.api.library.getReadingStats`
+      - 验：`npx vitest run`（三文件）→ 109 条全过；全量 2585 条仅 1 条 main 侧统计测试并发偶发、单独跑通过（与本次无关）；`npm run build` → 0
+- [ ] 4. 提交 + PR：`feat(reader): 个人速度的剩余阅读时间与进度文案修正` → capy/p1 → master，auto-merge squash 已挂（合并后勾此项）
+      - 验：capy#35 必需检查全绿且自动合并落地
 
 ### P2 章内搜索命中导航（G3 收窄：高亮已存在，见可行性复核）
 
@@ -186,7 +186,17 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：规划完成（含参考项目映射），未开工
-- 下一步第一条命令：`npx vitest run src/renderer/readerHelpers.test.ts`（P1 开工时的基线确认，然后按 P1.1 设计）
-- 未验证项：全部（尚未实现）
-- P1~P7（含 P4.5）开发记录：（空，按阶段开工后追加）
+- 状态：P1 已实现并开 PR（capy#35，auto-merge squash 已挂），等必需检查与 Greptile；P2 尚未开工
+- 下一步第一条命令：`gh pr checks 35`（确认 test / Greptile Review / hold-labels 全绿、自动合并落地）后勾 P1.4，再按 P2.1 开工
+- 未验证项：Electron 真机手测（进度面板剩余时间行；等 P1 合并后走查）
+
+## P1 开发记录
+
+**2026-12-01（P1 完成，PR capy#35）**
+
+- 设计定稿：`chapterRemainingChars = round(currentChapterChars × (1 − clampRatio(positionRatio)))`；速度 = 近 30 天有效天（seconds>0 且 chars>0）的 Σchars/Σseconds×60，样本 <300 秒为 null；速度夹紧 80–2000；`remainingChapterMinutes` 对 null 回退 `DEFAULT_CHARS_PER_MINUTE = 500`。文案：读完「本章已读完」、<1 分钟「剩不到 1 分钟」、否则「剩约 N 分钟」（Math.round，至少 1）。`bookProgressDetail` 尾部追加该文案，进度面板 `data-reader-remaining` 行单独显示。
+- 数据面：不新增埋点——速度直接复用 `reading-stats.json`（按天 seconds+chars）；`loadReadingSpeed` 开书取一次，带 bookId 迟到结果核对（与 `loadChapterCharStats` 同模式）。
+- 文件：`src/renderer/pages/readerHelpers.ts`、`src/renderer/pages/Reader.vue`、两个契约测试、`readerHelpers.test.ts`。
+- 验证：typecheck 0；三文件 vitest 109 条过；全量 2585 条 1 个 main 侧失败（`library.test.ts` 「首次按章正文算字数…」，并发偶发，单独跑通过，与本次无关）；build 0。
+- PR：capy#35（capy/p1 → master），auto-merge squash 已挂。
+- 风险/边界：`getReadingStats` 失败静默回退默认速度；剩余时间只算当前章，全书剩余时间未做（超出 P1 范围）。

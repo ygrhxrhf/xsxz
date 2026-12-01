@@ -939,3 +939,11 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 做了：对照成熟产品核对 8 项差距证据（进度等权/剩余时间/章内搜索/翻屏切行/排版扩展/标注导出/健康节律/听书角色），方案落盘 `.multi-agent/plan/classic-mode-gaps.md`（P1~P7 分阶段，每阶段含验证命令），已提交 d97f2c0。
 - 下一步第一条命令：按计划 P1 开工——`npx vitest run src/renderer/readerHelpers.test.ts` 基线确认后做 P1.1 加权公式设计。
 - 未验证项：全部（实现未开始）；`npm run plan:status` 当前因计划未勾而失败，属预期。
+
+## 2026-12-01 经典模式差距 P1（剩余阅读时间 + 进度文案修正）
+
+- 做了：P1 全部实现（`weightedBookRatio` 字数加权其实早已存在，本次修正过期「按章节估算」文案）；新增个人速度剩余阅读时间（readerHelpers 纯函数 + Reader 接线，速度取 getReadingStats 近 30 天，回退 500 字/分钟）；契约白名单登记 getReadingStats。
+- 验证：typecheck 0；三文件 vitest 109 条过；build 0；全量 2585 条仅 1 条 main 侧偶发（单独跑通过）。
+- PR：capy#35（capy/p1 → master），auto-merge squash 已挂；计划勾 P1.1~P1.3，P1.4 待合并后勾。
+- 下一步第一条命令：`gh pr checks 35` 确认全绿合并后，按计划 P2.1（章内搜索命中计数与逐处导航）开工。
+- 计划与记录：`.multi-agent/plan/classic-mode-gaps.md`（含 P1 开发记录）+ `.multi-agent/dev-report-cmg-P1.md`。
