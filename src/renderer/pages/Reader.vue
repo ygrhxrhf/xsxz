@@ -2529,6 +2529,45 @@ function continueToNextChapter(): boolean {
   return true
 }
 
+/**
+ * 被屏底/屏顶切断的超长段：量出段内各行的内容坐标（Range.getClientRects，纯 DOM 量测）。
+ * 只在翻屏遇到超长段时调用——普通章零额外成本；没有两行以上返回 undefined 走整屏兜底。
+ */
+function collectTallLineSpans(el: HTMLElement, direction: 1 | -1): ReaderParagraphSpan[] | undefined {
+  const view = el.clientHeight
+  if (view <= 0) return undefined
+  const edge = direction === 1 ? el.scrollTop + view : el.scrollTop - view
+  const paneTop = el.getBoundingClientRect().top
+  let target: HTMLElement | null = null
+  const nodes = el.querySelectorAll<HTMLElement>('.para[data-p]')
+  nodes.forEach((node) => {
+    if (target) return
+    const rect = node.getBoundingClientRect()
+    if (rect.height <= 0 || rect.height <= view) return
+    const top = rect.top - paneTop + el.scrollTop
+    if (top < edge && top + rect.height > edge) target = node
+  })
+  if (!target) return undefined
+  const paraRect = target.getBoundingClientRect()
+  const range = document.createRange()
+  range.selectNodeContents(target)
+  const lines: ReaderParagraphSpan[] = []
+  let last: ReaderParagraphSpan | null = null
+  for (const rect of Array.from(range.getClientRects())) {
+    if (rect.height <= 0 || rect.width <= 0 || rect.height > view) continue
+    const top = rect.top - paraRect.top + (paraRect.top - paneTop + el.scrollTop)
+    const bottom = top + rect.height
+    // 同一视觉行会被 inline 元素拆成多个矩形：top 相近的合并成一行。
+    if (last && Math.abs(last.top - top) < Math.max(2, rect.height * 0.5)) {
+      last.bottom = Math.max(last.bottom, bottom)
+      continue
+    }
+    last = { top, bottom }
+    lines.push(last)
+  }
+  return lines.length > 1 ? lines : undefined
+}
+
 function pageByScreen(direction: 1 | -1) {
   // 分页渲染层没有滚动容器：翻一页就是舞台翻一页（书页版式按整张纸翻）。
   // 舞台自己知道本章还有没有下一页：没有就发出「下一章」，由父组件换章。
@@ -2548,13 +2587,15 @@ function pageByScreen(direction: 1 | -1) {
   if (readingMode.value === 'screen') {
     const spans = collectParagraphSpans(el)
     if (spans.length) {
-      // 段落对齐：被屏底切断的段落下一屏从段首开始，超长段只前进一屏。
+      // 段落对齐：被屏底切断的段落下一屏从段首开始；超长段内再按行吸附（无行数据时整屏推进）。
+      const tallLines = collectTallLineSpans(el, direction)
       const target = scrollTopForParagraphPage({
         paragraphs: spans,
         scrollTop: el.scrollTop,
         clientHeight: el.clientHeight,
         scrollHeight: el.scrollHeight,
         direction,
+        tallLines,
       })
       // 抑制回吸：翻页本身就是在对齐，别让防抖回吸再插一脚。
       suppressSnapUntil = Date.now() + (behavior === 'auto' ? 200 : 520)
