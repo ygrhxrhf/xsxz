@@ -39,6 +39,7 @@ import type {
 import {
   approximateBookRatio,
   catalogWindowRange,
+  charsPerMinuteFromStats,
   chapterScrollRatio,
   clampRatio,
   failAdvice,
@@ -48,6 +49,7 @@ import {
   readerProgressLabel,
   readerScrollBehavior,
   remainingChapterCount,
+  remainingChapterLabel,
   isParagraphInFocus,
   paragraphIndexAtViewportCenter,
   resolveFocusAnchor,
@@ -2778,7 +2780,27 @@ const bookProgressRatio = computed(() => weightedBookProgress.value)
 const chapterPercent = computed(() => Math.round(positionRatio.value * 100))
 const bookPercent = computed(() => Math.round(bookProgressRatio.value * 100))
 const remainingChapters = computed(() => remainingChapterCount(chapters.value, currentChapter.value?.id))
-const bookProgressDetail = computed(() => `全书约 ${bookPercent.value}% · 本章 ${chapterPercent.value}% · 还剩 ${remainingChapters.value} 章`)
+/** 个人阅读速度（字/分钟）；统计缺失或样本不足为 null，文案函数里回退默认速度。 */
+const readingCpm = ref<number | null>(null)
+/** 本章是否可读：未下载 / 失败 / 空章没有「剩余」可言，不得显示读完或剩余时间。 */
+const chapterReadable = computed(() =>
+  Boolean(currentChapter.value && currentChapter.value.status === 'ready' && chapterBody.value),
+)
+/** 当前章剩余字数：按已读比例折算，章没正文或已读完为 0。 */
+const chapterRemainingChars = computed(() => {
+  const chars = currentChapterChars.value
+  if (chars <= 0) return 0
+  return Math.max(0, Math.round(chars * (1 - clampRatio(positionRatio.value))))
+})
+const chapterRemainingLabel = computed(() =>
+  chapterReadable.value ? remainingChapterLabel(chapterRemainingChars.value, readingCpm.value) : '',
+)
+/** 全书百分比的口径文案：字数统计在手时是加权值，统计缺失走章节等权回退，两种都要说真话。 */
+const bookPercentBasis = computed(() => (bookTotalChars.value > 0 ? '按字数加权' : '按章节估算'))
+const bookProgressDetail = computed(() => {
+  const tail = chapterRemainingLabel.value ? ` · ${chapterRemainingLabel.value}` : ''
+  return `全书约 ${bookPercent.value}% · 本章 ${chapterPercent.value}% · 还剩 ${remainingChapters.value} 章${tail}`
+})
 const progressSummary = computed(() =>
   readerProgressLabel(chapters.value, currentChapter.value?.id, positionRatio.value),
 )
@@ -2795,6 +2817,22 @@ async function loadChapterCharStats(bookId: string) {
   if (seq !== charStatsSeq || book.value?.id !== bookId) return
   // 读到结果时当前章已经就地填过字数，二者同源，覆盖不会跳变。
   bookChapterChars.value = Object.fromEntries((stats?.stats ?? []).map((item) => [item.chapterId, Math.max(0, item.chars)]))
+}
+
+/**
+ * 个人阅读速度只服务剩余时间估算：打开书后取一次近 30 天统计就够，不必每章刷新。
+ * 与 charStatsSeq 同理，换书后的迟到结果不能覆盖新书：结果回来先核对 bookId。
+ */
+async function loadReadingSpeed() {
+  const bookId = book.value?.id
+  try {
+    const res = await window.api.library.getReadingStats?.(30)
+    if (!res || !res.ok) return
+    if (book.value?.id !== bookId) return
+    readingCpm.value = charsPerMinuteFromStats(res.stats?.days)
+  } catch {
+    if (book.value?.id === bookId) readingCpm.value = null
+  }
 }
 
 async function loadBook(bookId: string) {
@@ -2847,6 +2885,8 @@ async function loadBook(bookId: string) {
     bookChapterChars.value = {}
     // 6928 章的书要读十几秒盘：绝不挡在开章之前，开完章再后台补。
     void loadChapterCharStats(bookId)
+    // 个人阅读速度只服务剩余时间估算：打开书后取一次就够，不必每章刷新。
+    void loadReadingSpeed()
     currentChapter.value = null
     lostHighlightIds.value = new Set()
     await reloadAnnotations()
@@ -4970,13 +5010,14 @@ onUnmounted(() => {
             <template v-if="activeBottomPanel === 'progress'">
               <strong>进度</strong>
               <div class="control-label">{{ bookProgressDetail }}</div>
-              <div class="control-label">全书约 {{ bookPercent }}%（按章节估算）</div>
+              <div class="control-label">全书约 {{ bookPercent }}%（{{ bookPercentBasis }}）</div>
               <div class="reader-progress-row panel" aria-hidden="true"><div class="reader-progress-fill book" :style="{ width: `${bookPercent}%` }"></div></div>
               <div class="control-label">本章 {{ chapterPercent }}%</div>
+              <div v-if="chapterRemainingLabel" class="control-label" data-reader-remaining>{{ chapterRemainingLabel }}</div>
               <div class="reader-progress-row panel" aria-hidden="true"><div class="reader-progress-fill chapter" :style="{ width: `${chapterPercent}%` }"></div></div>
               <template v-if="chapters.length > 1">
                 <div class="control-label">快速跳章（第 {{ Math.max(1, currentChapterIndex + 1) }} / {{ chapters.length }} 章）</div>
-                <div v-if="isRealBook" ref="rbProgressRef" class="rb-progress" role="slider" tabindex="0" aria-label="快速跳章，按章节估算" :aria-valuemin="0" :aria-valuemax="chapters.length - 1" :aria-valuenow="Math.max(0, currentChapterIndex)" :aria-valuetext="rbScrub === null ? bookProgressDetail : rbScrubLabel" @pointerdown="startRbScrub" @pointermove="moveRbScrub" @pointerup="endRbScrub" @pointercancel="endRbScrub" @lostpointercapture="rbScrub = null" @keydown="onProgressTrackKeydown">
+                <div v-if="isRealBook" ref="rbProgressRef" class="rb-progress" role="slider" tabindex="0" aria-label="快速跳章（按章节顺序）" :aria-valuemin="0" :aria-valuemax="chapters.length - 1" :aria-valuenow="Math.max(0, currentChapterIndex)" :aria-valuetext="rbScrub === null ? bookProgressDetail : rbScrubLabel" @pointerdown="startRbScrub" @pointermove="moveRbScrub" @pointerup="endRbScrub" @pointercancel="endRbScrub" @lostpointercapture="rbScrub = null" @keydown="onProgressTrackKeydown">
                   <div class="rb-progress-track" aria-hidden="true"><div class="rb-progress-fill" :style="{ width: `${rbPercent}%` }"></div><div class="rb-progress-dot" :style="{ left: `${rbPercent}%` }"></div></div>
                   <span class="rb-progress-label">{{ rbScrub === null ? '拖动预览，松开跳章；也可用方向键' : rbScrubLabel }}</span>
                 </div>

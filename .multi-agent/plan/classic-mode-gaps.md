@@ -1,0 +1,202 @@
+# 计划：经典模式对齐成熟产品（差距分析后的完整实现）
+
+> 规则：勾选必须有命令证据。没有跑过的项不许勾成 `[x]`。
+> 一步一个提交；`npm run plan:status` 通过才算收工（未勾项 + 脏工作区都会让它失败）。
+> 依据：本仓库 2026-12-01 对经典模式与成熟产品（微信读书 / 起点读书 / 掌阅 / 静读天下 / Kindle / Legado）的差距分析，证据均核对过当前代码。
+
+## 目标
+
+经典阅读模式（连续滚动 / 屏幕翻页）补齐与成熟产品的核心手感差距：进度更准、搜索能用、翻页不切行、排版更自由、标注能导出、有阅读节奏辅助、听书有角色感——全部在「正文纯文本、无 native 模块」红线内完成。
+
+## 背景与证据（差距清单，均已核对代码）
+
+| # | 差距 | 证据 | 成熟产品基准 |
+|---|------|------|------------|
+| G1 | 全书进度按章节等权估算，失真 | `Reader.vue` `bookPercent` 注释「按章节估算」；`readerHelpers.approximateBookRatio` | 微信读书/掌阅按字数加权 |
+| G2 | 无「本章剩余阅读时间」 | Reader 无相关计算 | 起点读书章节剩余时间 |
+| G3 | 全书搜索只有章级命中+首个摘录，无章内命中导航、无全文高亮 | `src/main/search.ts` 每章 `count + excerpt`；点击只跳首命中段 | 浏览器 Ctrl+F / 微信读书逐命中翻查 |
+| G4 | 翻屏是量化滚动（一屏一页吸附），页边界切行 | `readerPager.ts` `ceil(scrollHeight/clientHeight)`；历史报告 `.multi-agent/dev-report-p3-true-pagination.md` 只是「视觉吸附」 | 微信读书/Kindle 排版级分页不切行 |
+| G5 | 无页边距档位、无文字间距、无自定义背景、字体只有内置四族不可导入 | `ReaderPrefs`（`types.ts`）无这些字段；网页覆层反而有 `pageMargin` | 静读天下/Legado 任意 ttf、自定义背景 |
+| G6 | 标注不能导出、无金句卡片 | Reader.vue 无导出/分享路径（网页侧 M3.2b 已有导出先例可复用） | Kindle clippings、微信读书笔记导出 |
+| G7 | 无定时自动夜间、无久坐/护眼提醒 | 全项目搜「定时」只命中 TTS 定时停止 | 成熟产品标配 |
+| G8 | 听书整段平读：无对白分角色、无媒体键/离开阅读页的控制 | TTS 面板只有音色/语速/定时/续听 | 起点读书/微信读书 AI 朗读分角色 |
+
+## 可行性复核（2026-12-01 开工前，逐条对过代码）
+
+复核发现计划与现状有三处不符，已修正对应阶段：
+
+1. **P1 的字数加权已经实现了**：`weightedBookProgress`（Reader.vue:2764）就是字数加权比例（已读章之和 + 当前章已读比例 × 当前章字数），统计缺失时回落 `approximateBookRatio`——分析时看到"（按章节估算）"文案是**过期标签**，不是过期算法。P1 收窄为：修正过期文案（进度面板 Reader.vue:4973、真实书籍 aria-label 4979）+ 新增剩余阅读时间。
+2. **P2 的章内命中高亮也已经存在**：搜索时正文经 `decorateTextWithNotes(text, q, …)`（Reader.vue:1323）逐段高亮命中。P2 收窄为：命中计数「第 n / N 处」、上一处/下一处导航、跨章命中串联（章级命中列表点击后章内可续翻）。
+3. **P5 零新 IPC**：`dialog.openDirectory` 已在白名单且有先例（Browse.vue:1222 网页标注导出），Markdown 导出与金句卡片保存都走目录选择，不需要保存对话框新频道。
+
+补充确认：剩余阅读时间的"个人速度"数据源是 `window.api.library.getReadingStats`（preload:203 → `reading-stats.json` 按天 seconds+chars），近 N 天 Σchars/Σseconds 即个人每分钟字数，无数据回退默认值——不需要新埋点。`collectParagraphSpans`（Reader.vue:2331）、`READER_THEMES` 白名单（settings.ts:53）等其余假设全部核实成立。
+
+## 总体顺序与依赖
+
+P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、纯渲染层；P4/P4.5/P6 需要共享类型补丁（协调者职责）；P5 可能要新 IPC；P7 最重，放最后且标「可选」；P4.5（微信读书风格外观包）依赖 P4 的页边距/字体导入先落地。每个 P 独立成 PR、独立合并，合并后下一阶段开工前先 rebase。
+
+## 阶段
+
+### P1 进度量级收尾：过期文案修正 + 剩余阅读时间（G2；G1 已实现，见可行性复核）
+
+- [x] 1. 设计：剩余时间 = 当前章剩余字数（`currentChapterChars × (1 − positionRatio)`）÷ 个人速度；速度 = `getReadingStats` 近 30 天 Σchars/Σseconds（每分钟，只统计有效天），无有效数据回退 500 字/分钟；结果 <1 分钟显示「剩不到 1 分钟」，读完显示「本章已读完」。显示位置：进度面板一行 + `bookProgressDetail` 尾部（定稿见 P1 开发记录）
+      - 验：公式与文案写入本文件 P1 开发记录
+- [x] 2. 实现：`readerHelpers.ts` 新增 `charsPerMinuteFromStats` / `remainingChapterMinutes` / `remainingChapterLabel` 纯函数（无 window.api，符合 helpers 契约）；`Reader.vue` 进度面板接入（getReadingStats 打开书后懒取一次，换书迟到结果不覆盖），过期「按章节估算」文案全部改为「（按字数加权）」
+      - 验：`npm run typecheck` → 0 错误
+- [x] 3. 测试：helper 单测 8 条（有效折算、脏数据跳过、样本不足 null、夹紧、回退、边界文案）；`Reader.progress.contract.test.ts` 新增断言（`data-reader-remaining`、`chapterRemainingLabel`、禁止「按章节估算」回潮）；`Reader.pagination.contract.test.ts` 白名单登记 `window.api.library.getReadingStats`
+      - 验：`npx vitest run`（三文件）→ 109 条全过；全量 2585 条仅 1 条 main 侧统计测试并发偶发、单独跑通过（与本次无关）；`npm run build` → 0
+- [ ] 4. 提交 + PR：`feat(reader): 个人速度的剩余阅读时间与进度文案修正` → capy/p1 → master，auto-merge squash 已挂（合并后勾此项）
+      - 验：capy#35 必需检查全绿且自动合并落地
+
+### P2 章内搜索命中导航（G3 收窄：高亮已存在，见可行性复核）
+
+原料已在：`src/shared/paragraphSearch.ts`（`segmentParagraphText`/`paragraphRanges`）；正文搜索高亮已由 `decorateTextWithNotes(text, q, …)`（Reader.vue:1323）覆盖。缺的只有导航。
+
+- [ ] 1. 设计：渲染端用 `segmentParagraphText` 在当前章正文里枚举全部命中（段 + 段内偏移）；命中状态机持有「命中章列表 × 章内命中序号」，上一处/下一处在章内递进、到章边界自动换章（复用全书搜索的章级命中列表定位目标章）；命中条浮层显示「第 n / N 处（本章 m 处）」，快捷键 Enter/Shift+Enter；跳转复用现有锚点定位；大章（`paras.length > 2000`）命中段走分批挂载已有路径
+      - 验：设计结论写入本文件 P2 开发记录
+- [ ] 2. 实现：章内命中枚举纯函数（新文件，带单测）；`Reader.vue` 接线浮层、快捷键、跨章串联
+      - 验：`npm run typecheck`
+- [ ] 3. 测试：枚举单测（重复词、跨段、标点边界）；新增 `Reader.searchHits.ui.test.ts`（命中计数、prev/next、跨章焦点）
+      - 验：`npx vitest run src/renderer/readerSearchHits.test.ts src/renderer/pages/Reader.searchHits.ui.test.ts`
+- [ ] 4. 提交 + PR：`feat(reader): 章内搜索命中计数与逐处导航` → auto-merge squash
+      - 验：PR 必需检查全绿
+
+### P3 翻屏对齐行/段边界（G4 第一步；多栏真分页单列评估）
+
+现状：翻屏按视口整数倍吸附，行被切两半。目标：每次翻页落到不切行的边界；行永远完整可见。
+
+- [ ] 1. 设计：候选方案——(A) 翻页时测量当前视口底边所在行/段边界（用已有 `collectParagraphSpans` / 段落 offset 数据，吸附到「最后一行完整可见」的 scrollTop），向上翻对称；(B) CSS 多栏真分页。**选 A**：不动坐标体系、不动选区/标注/TTS/进度恢复，风险与改动范围都小一个量级；B 被否的原因：`Reader.pagination.contract.test.ts` 明确禁 `column-count`，且选区/标注/预读/进度全要重写，收益（排版级页码）在经典滚动为主的形态下不成正比。方案 A 只在翻屏（`readingMode === 'screen'`）路径生效，连续滚动零改动
+      - 验：设计结论与 A/B 取舍写入本文件 P3 开发记录
+- [ ] 2. 实现：`readerPager.ts` 新增边界吸附纯函数（入参：段落/行 offset 表 + 当前 scrollTop + clientHeight），`Reader.vue` 翻屏接线；窗口 resize 后重新对齐当前页
+      - 验：`npm run typecheck`
+- [ ] 3. 测试：吸附函数单测（段首对齐、末行截断回收、末页）；`Reader.pageTurn.test.ts` 扩展「翻页后首行完整」断言；既有 `Reader.pagination.contract.test.ts` 不动且通过
+      - 验：`npx vitest run src/renderer/pages/readerPager.test.ts src/renderer/pages/Reader.pageTurn.test.ts src/renderer/pages/Reader.pagination.contract.test.ts`
+- [ ] 4. 性能复核：大章翻屏耗时对比吸附前后（复用 `docs/reader-perf-2026-09-30.md` 口径），超过既定门槛回退实现策略
+      - 验：数据落 `.multi-agent/evidence/` 或 P3 开发记录
+- [ ] 5. 提交 + PR：`feat(reader): 翻屏对齐行边界，翻页不切行` → auto-merge squash
+      - 验：PR 必需检查全绿
+- [ ] （可选，独立评估）6. 多栏真分页：仅当 P3.5 合并后实测仍有明确不足时立项，立项时必须先解除 `column-count` 契约（协调者补丁）并覆盖窗口缩放/选区/标注/搜索/TTS/进度全链路；未立项则此项保持不勾
+      - 验：评估结论写入本文件 P3 开发记录
+
+### P4 排版扩展：页边距、文字间距、自定义背景、自定义字体导入（G5）
+
+共享类型变更 → 需协调者补丁（本 jam 中由主 Agent 以协调者身份执行并记录）。
+
+- [ ] 1. 设计与契约补丁：`ReaderPrefs` 新增可选字段——`pageMargin?: 'narrow' | 'normal' | 'wide'`（档位口径与 `WebReadingPrefs.pageMargin` 对齐）、`letterSpacing?: number`（px，0–6，缺省 0）、`customBackground?: { kind: 'color' | 'image'; color?: string; image?: string }`（image 为书库内资源路径）、`customFontPath?: string`；`normalizeReaderPrefs` 归一化与旧文件兼容；`docs/disk-schema.md` / `docs/ipc-contract.md` 同步；对外文案进排版面板
+      - 验：`npm run typecheck`；契约文档与 `types.ts` 同步 diff 已过目
+- [ ] 2. 实现（渲染层）：排版面板四组新控件；`contentStyle` 与正文容器应用四项偏好；自定义背景走主题层（低于正文对比度检查，夜间主题上叠加时自动降饱和）
+      - 验：`npm run typecheck`
+- [ ] 3. 实现（自定义字体导入）：主进程新增只读 IPC（读用户选的 ttf/otf 路径返回 buffer 或 file URL），渲染端 `FontFace` 注册并应用到正文；字体文件复制进书库目录（原路径失效仍可用）；不引入 native 模块
+      - 验：`npm run typecheck`；IPC 白名单经契约测试放行
+- [ ] 4. 测试：`normalizeReaderPrefs` 新字段单测；`Reader.visual.contract.test.ts` / `Settings.ui.test.ts` 扩展；IPC 白名单契约测试更新
+      - 验：`npx vitest run src/main/settings.test.ts src/renderer/pages/Reader.visual.contract.test.ts src/renderer/pages/Settings.ui.test.ts`
+- [ ] 5. 视觉验证：Electron 真机截图（页边距三档 / 字距 / 自定义背景浅深 / 自定义字体生效），浅色+深色各一张
+      - 验：截图文件存在并经检查，路径记入 P4 开发记录
+- [ ] 6. 提交 + PR：`feat(reader): 页边距、字距、自定义背景与字体导入` → auto-merge squash
+      - 验：PR 必需检查全绿
+
+### P4.5 微信读书风格外观包（新增：外观对齐微信读书）
+
+可行性结论：外观层面（纸面配色、排版、顶/底栏结构、选区工具条样式）都是纯渲染层改动，可以做到高度接近；**受两处限制**——微信读书的版面感来自排版级分页与翻页动画（经典模式靠 P3 的边界对齐逼近，翻页动画单列小项；书页/真实书籍模式已具备翻页观感），以及它的专有资产不能拷贝（图标重绘、思源系开源字体替代）。
+
+- [ ] 1. 设计与契约补丁：`ReaderTheme` 新增 `weread-light` / `weread-night` 两个值（types 补丁，协调者执行）；`readerTheme.ts` 色表补冷灰白纸面（对比现暖黄系）与夜间深灰配色；chrome 样式由主题驱动（不加独立 chromeStyle 字段，主题即外观包）
+      - 验：`npm run typecheck`
+- [ ] 2. 实现（chrome）：`Reader.vue` / `reader.css` 微信读书式结构——顶部极简栏（返回 + 书名 + 章节名，右侧搜索/更多）、底部图标栏（目录/进度/夜间/听书图标化、文字标签弱化）、底部细进度线、选区工具条改为深色圆角浮层浮于选区上方
+      - 验：`npm run typecheck`
+- [ ] 3. 实现（观感）：正文排版默认值按微信读书口径（居中版心、宽页边距、字号/行距/段距默认档），图标按现有 SVG 风格重绘，不加依赖
+      - 验：`npm run typecheck`
+- [ ] 4. 测试 + 视觉验证：主题色表单测；`Reader.visual.contract.test.ts` / `Browse` 侧主题联动（两界面同一主题渲同一纸色）回归；Electron 截图浅/夜两态与微信读书对照
+      - 验：`npx vitest run src/renderer/pages/Reader.visual.contract.test.ts`；截图路径记入 P4.5 开发记录
+- [ ] 5. 提交 + PR：`feat(reader): 微信读书风格外观包（主题 + chrome）` → auto-merge squash
+      - 验：PR 必需检查全绿
+
+### P5 标注导出与金句卡片（G6）
+
+先例已在：网页标注导出 Markdown（M3.2b，`dialog.openDirectory` 路径）。
+
+- [ ] 1. 设计：复用网页侧导出模式——(a) 书级标注导出 Markdown（划线+备注，按章节分组，含书名/章节/时间），走已有目录选择 IPC；(b) 金句卡片：选区工具条新增「生成卡片」，Canvas 离屏渲染高亮句 + 书名/作者 + 主题底色（跟随当前阅读主题），输出 PNG 保存对话框。零新依赖
+      - 验：设计结论写入本文件 P5 开发记录
+- [ ] 2. 实现：导出 Markdown 生成纯函数（带单测）+ Reader 标记抽屉入口；卡片渲染函数（`renderer` 内 canvas，带单测逻辑部分）+ 选区工具条入口 + 保存
+      - 验：`npm run typecheck`
+- [ ] 3. 测试：导出格式单测（空备注、无章节标题、特殊字符转义）；新增 `Reader.marksExport.ui.test.ts`
+      - 验：`npx vitest run src/renderer/pages/Reader.marksExport.ui.test.ts src/renderer/readerMarks.test.ts`
+- [ ] 4. 视觉验证：导出的 Markdown 内容 + 金句卡片样图各一份，浅色+深色
+      - 验：样图与导出文件路径记入 P5 开发记录
+- [ ] 5. 提交 + PR：`feat(reader): 标注导出 Markdown 与金句卡片` → auto-merge squash
+      - 验：PR 必需检查全绿
+
+### P6 健康节律：定时夜间 + 久坐提醒（G7）
+
+- [ ] 1. 设计与契约补丁：`ReaderPrefs` 新增 `nightSchedule?: { enabled: boolean; start: string; end: string }`（"HH:mm"，支持跨零点）与 `restReminderMinutes?: number`（0=关，缺省 0）；`normalizeReaderPrefs` 兼容；文档同步。渲染端每分钟对时：进入窗口自动切夜间、出窗自动还原手动主题；提醒用现有 message/toast 通道，不打断阅读、可一键关闭本轮
+      - 验：`npm run typecheck`
+- [ ] 2. 实现：背景面板两组控件；定时器生命周期跟随 Reader 挂载（不常驻主进程）
+      - 验：`npm run typecheck`
+- [ ] 3. 测试：跨零点窗口判断纯函数单测；`Reader.visual.contract.test.ts` 扩展
+      - 验：`npx vitest run`（相关文件）
+- [ ] 4. 提交 + PR：`feat(reader): 定时夜间与久坐提醒` → auto-merge squash
+      - 验：PR 必需检查全绿
+
+### P7 听书升级：对白分角色 + 离开阅读页的控制（G8，规模最大，标「可选」）
+
+- [ ] 1. 设计：对白分角色只在**在线 TTS** 路径启用——AI 管道（复用 `src/main/ai.ts` 现有频道模式）按已读边界内当前章正文标注说话人（引号对白 → 旁白/角色名），渲染端把段拆成角色片段、按角色映射到用户配置的多组在线音色；用户未配置多音色时整体回退现状。媒体键与离开阅读页：Electron `globalShortcut` 注册播放/暂停/上一段/下一段（Windows 可行、无 native 模块），TTS 播放时最小化到其他页面保留浮动控制条
+      - 验：设计结论（含否掉的系统级 MediaSession 方案原因：Electron webContents 支持度不稳）写入本文件 P7 开发记录
+- [ ] 2. 契约补丁：新增 AI 角色标注频道 + 设置页多音色配置字段（`types.ts` / `docs/` 同步，协调者执行）
+      - 验：`npm run typecheck`；契约测试通过
+- [ ] 3. 实现：AI 频道 + TTS 管道分段 + 浮动控制条 + 媒体键注册（生命周期绑定 TTS 启停）
+      - 验：`npm run typecheck`
+- [ ] 4. 测试：角色标注解析单测（mock AI 响应，`mock-ai-server.mjs` 模式）；`Reader.ttsFlow.test.ts` / `Reader.ttsStart.contract.test.ts` 扩展分段路径
+      - 验：`npx vitest run src/renderer/pages/useTts.playback.test.ts src/renderer/pages/Reader.ttsFlow.test.ts`
+- [ ] 5. 提交 + PR：`feat(tts): 对白分角色朗读与全局媒体键` → auto-merge squash
+      - 验：PR 必需检查全绿
+
+## 不做（显式出范围）
+
+- 账号 / 云同步、正版书城内容、漫画/图片章节（正文钉死纯文本）、MOBI/PDF 导入——项目定位边界，不是欠账
+- CSS 多栏真分页不在 P3 默认交付（见 P3.6 的立项条件）
+- 竖排排版：与「连续滚动为主」的形态冲突，且是横排排版系统的重写，单独立项
+- P1~P6、P4.5 不动 TTS 与 AI 管道；P7 之外不给听书加新入口
+
+## 已知边界
+
+- 所有类型新增走 `ReaderPrefs` 可选字段 + `normalizeReaderPrefs`，旧设置文件缺字段必须有缺省值；`types.ts` / `src/preload/index.ts` / `docs/*` 的改动按 AGENTS.md 由协调者补丁通道执行并记录
+- 正文只渲染纯文本，禁止 `v-html`；命中高亮、划线、卡片全部走 class/Canvas，不走 HTML 注入
+- 每个 P 合并后，下一 P 开工前 `git fetch origin master && git rebase origin/master`（或合并 origin/master），避免长线漂移
+- 大章（>2000 段）是 P2/P3/P4 的回归红线：搜索、翻屏、排版变更都要在大章下验证
+
+## 开发记录约定（每个阶段都按这个执行）
+
+1. 开工：读本文件对应阶段 + `HANDOFF.md` 最新一条；开工先在阶段下勾第一项前写清当日计划
+2. 一步一提交：一个可验证单元一个 commit（conventional 风格，如 `feat(reader): ...`）
+3. 每次开发结束：在本文件对应阶段的「开发记录」小节追加一条（日期、做了、验证命令与结果、PR、遗留）；同时写 `.multi-agent/dev-report-cmg-P<N>.md` 详细报告；更新 `HANDOFF.md`
+4. 收工自检：`npm run plan:status` 退出码 0；PR 合并后再勾「提交 + PR」项
+5. 全部完成后：本文件状态改「完成」，`HANDOFF.md` 写收尾总结
+
+## 参考项目（GitHub 高分同类，按阶段映射；借鉴选型不照搬实现）
+
+| 项目 | 定位 | 对应阶段 | 借什么 |
+|------|------|---------|--------|
+| [gedoor/legado](https://github.com/gedoor/legado)（阅读 3.0） | 同类标杆：自定义来源网络文学阅读器（Android） | P4、P7 | 排版偏好粒度（字距/边距/加粗/正文字体独立设置）与 TTS 分段朗读策略；其来源规则引擎不在本项目范围 |
+| [johnfactotum/foliate-js](https://github.com/johnfactotum/foliate-js) | 浏览器内渲染电子书的纯 JS 库 | P3、P7 | 其 paginator 明确采用 CSS 多栏并自述局限（慢、样式破坏多）——佐证 P3 选方案 A（边界吸附）而非多栏；`tts.js` 的句子级分段是 P7 的实现参考 |
+| [readest/readest](https://github.com/readest/readest) | 基于 foliate-js 的现代跨端阅读器 | P4 | Readium 风格的阅读偏好模型（字体/间距/边距/主题互相关联的完整体系），repo 文档已引 Readium，P4 契约设计对齐此口径 |
+| [koodo-reader/koodo-reader](https://github.com/koodo-reader/koodo-reader)（约 18k★） | **同为 Electron** 的阅读器，技术栈同构 | P5、P1 | 划线/笔记数据模型与导出实现、Canvas 卡片先例、TXT 排版与字数统计口径——代码可直接读、范式可移植 |
+| [futurepress/epub.js](https://github.com/futurepress/epub.js) | 最常用的 EPUB 分页库 | P3 | 只作反面参考：多栏分页的已知坑（选区、样式、性能），评估 P3.6 时逐条核对 |
+| [readium/css](https://readium.org/css/) | EPUB 阅读系统参考样式表 | P4 | 分页/滚动双视图的样式基准与可访问性口径 |
+
+使用纪律：每个阶段开工前只读对应行标注的项目的相关模块/文档，结论写进该阶段开发记录；**禁止引入其依赖或代码**（无 native 模块、无新运行时依赖的红线不变）。
+
+## 断点记录（每次停下前更新）
+
+- 状态：P1 已实现并开 PR（capy#35，auto-merge squash 已挂），等必需检查与 Greptile；P2 尚未开工
+- 下一步第一条命令：`gh pr checks 35`（确认 test / Greptile Review / hold-labels 全绿、自动合并落地）后勾 P1.4，再按 P2.1 开工
+- 未验证项：Electron 真机手测（进度面板剩余时间行；等 P1 合并后走查）
+
+## P1 开发记录
+
+**2026-12-01（P1 完成，PR capy#35）**
+
+- 设计定稿：`chapterRemainingChars = round(currentChapterChars × (1 − clampRatio(positionRatio)))`；速度 = 近 30 天有效天（seconds>0 且 chars>0）的 Σchars/Σseconds×60，样本 <300 秒为 null；速度夹紧 80–2000；`remainingChapterMinutes` 对 null 回退 `DEFAULT_CHARS_PER_MINUTE = 500`。文案：读完「本章已读完」、<1 分钟「剩不到 1 分钟」、否则「剩约 N 分钟」（Math.round，至少 1）。`bookProgressDetail` 尾部追加该文案，进度面板 `data-reader-remaining` 行单独显示。
+- 数据面：不新增埋点——速度直接复用 `reading-stats.json`（按天 seconds+chars）；`loadReadingSpeed` 开书取一次，带 bookId 迟到结果核对（与 `loadChapterCharStats` 同模式）。
+- 文件：`src/renderer/pages/readerHelpers.ts`、`src/renderer/pages/Reader.vue`、两个契约测试、`readerHelpers.test.ts`。
+- 验证：typecheck 0；三文件 vitest 109 条过；全量 2585 条 1 个 main 侧失败（`library.test.ts` 「首次按章正文算字数…」，并发偶发，单独跑通过，与本次无关）；build 0。
+- PR：capy#35（capy/p1 → master），auto-merge squash 已挂。
+- 风险/边界：`getReadingStats` 失败静默回退默认速度；剩余时间只算当前章，全书剩余时间未做（超出 P1 范围）。
