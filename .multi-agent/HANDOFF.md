@@ -966,3 +966,10 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
   4. 夹具目录页要 **≥5 条章节链接** 才被判成目录（extract.ts hasCatalog 门槛）；章节页要带「目录」导航链接（findCatalogLink 靠它从章节页反查目录）。
   5. `npm run build` 之后才能跑（electron 加载 out/）。
 - 未决：UI 点击路径在本机自动化下不可靠，非产品缺陷证据（直接调用的同一 IPC 链路全部即时成功）。
+
+## 2026-12-01 经典模式差距 P2（章内搜索命中导航，已开 PR）
+
+- 做了：`readerSearchHits.ts` 纯函数（章内枚举/全书序号/视口步进）；Reader 接线：搜索自动落第一处、浮层「第 n / N 处（本章第 m 处）」、Enter/Shift+Enter 与按钮步进、跨章自动换章、尽头提示、大章走分批窗口。
+- 验证：typecheck 0；定向 10 条过；全量 2596 条过；build 0。
+- PR：capy#36（capy/p2 → master），auto-merge squash 已挂；计划勾 P2.1~P2.3，P2.4 待合并后勾。
+- 下一步第一条命令：`gh pr checks 36` 确认全绿合并后，按计划 P3.1（翻屏行边界吸附设计）开工。
