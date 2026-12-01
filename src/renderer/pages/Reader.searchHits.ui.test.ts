@@ -164,4 +164,28 @@ describe('Reader 命中导航（模板 ↔ readerSearchHits 接线）', () => {
     expect(navLabel()).toContain('第 2 / 3 处')
     app.unmount()
   })
+
+  it('关掉抽屉导航仍在：浮层接管计数，Esc 再按一次才收掉', async () => {
+    installReaderApi()
+    const app = await mountReader()
+    await runQuery('甲')
+    // 关闭抽屉（Esc 第一层）；naive-ui 有离场动画，jsdom 里等它走完
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    for (let i = 0; i < 20; i++) {
+      await nextTick(); await new Promise((resolve) => setTimeout(resolve, 20))
+      if (!document.querySelector('.n-drawer')) break
+    }
+    expect(document.querySelector('.n-drawer'), '搜索抽屉应已关闭').toBeNull()
+    expect(document.querySelector('.search-nav-bar'), '浮层应仍在').toBeTruthy()
+    expect(navLabel()).toContain('第 1 / 3 处')
+    // 浮层上的下一处按钮可用
+    document.querySelector<HTMLButtonElement>('[aria-label="下一处命中"]')!.click()
+    await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(navLabel()).toContain('第 2 / 3 处')
+    // Esc 第二层：收掉导航
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(document.querySelector('.search-nav-bar')).toBeNull()
+    app.unmount()
+  })
 })

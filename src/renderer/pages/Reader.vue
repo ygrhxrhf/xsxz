@@ -1314,7 +1314,7 @@ const renderedParas = computed(() => {
   const count = Math.min(renderedCount.value, paras.value.length)
   const start = renderWindowStart.value
   const q = searchQuery.value.trim()
-  const searchingNow = showSearch.value && !!q
+  const searchingNow = !!q && (showSearch.value || hitNav.value != null)
   const highlights = currentHighlightRanges.value
   const noteMarks = inlineNoteMarks.value
   const indexes = visibleParaIndexes.value.filter((index) => index >= start && index < count)
@@ -1816,22 +1816,32 @@ function openSearch() {
   showSearch.value = true
 }
 
+let searchRunSeq = 0
+
 async function runSearch() {
   if (!book.value || !searchQuery.value.trim()) return
   searching.value = true
+  const seq = ++searchRunSeq
   try {
     const res = await window.api.library.searchInBook(book.value.id, searchQuery.value)
-    if (res.ok) {
-      searchHits.value = res.hits
-      if (!res.hits.length) {
-        message.info('本书内没有找到这段文字')
-      } else if (!isRealBook.value) {
-        // 浏览器 Ctrl+F 同款：搜到就落进第一处，后续 Enter/Shift+Enter 逐处步进
-        await jumpToHit(res.hits[0]!)
-      }
-    } else {
+    if (!res.ok) {
       message.error(res.message || '搜索失败')
+      return
     }
+    searchHits.value = res.hits
+    // 迟到的结果只更新列表：查询词已变或读者已移走时，不能再把阅读位置拽去别章。
+    if (seq !== searchRunSeq) return
+    if (!res.hits.length) {
+      message.info('本书内没有找到这段文字')
+      return
+    }
+    if (!searchNavEnabled.value) return
+    if (!showSearch.value && !hitNav.value) {
+      // 搜索还没回来读者就走了：只更新列表，不把位置拽去命中章。
+      return
+    }
+    // 浏览器 Ctrl+F 同款：搜到就落进第一处，后续 Enter/Shift+Enter 逐处步进
+    await jumpToHit(res.hits[0]!)
   } finally {
     searching.value = false
   }
@@ -1854,16 +1864,23 @@ async function jumpToHit(hit: BookSearchHit) {
   const hitIndex = searchHits.value.findIndex((h) => h.chapterId === hit.chapterId)
   pendingScrollPara = hit.paraIndex
   searchHighlightCenter.value = hit.paraIndex
+  if (pagedView.value) {
+    // 翻页渲染层没有滚动容器：走锚点落位（与划线跳转同一条路）。
+    // BookSearchHit 只带段落不带段内偏移，落到该段所在页；精确步进只在滚动视图提供。
+    pendingRealBookAnchor.value = { paragraph: hit.paraIndex, offset: 0 }
+  }
   await openChapter(ch, 0)
-  if (isRealBook.value) return
+  if (pagedView.value) return
   const q = searchQuery.value.trim()
   chapterMatchList.value = chapterMatches(paras.value, q)
   const local = nextMatchFrom(chapterMatchList.value, hit.paraIndex, 1) ?? chapterMatchList.value[0] ?? null
   hitNav.value = { hitIndex: Math.max(0, hitIndex), matchIndex: local ? chapterMatchList.value.indexOf(local) : 0 }
 }
 
+/** 命中导航只在滚动视图可用：翻页（书页/真实书籍/翻屏）没有 contentRef，浮层与快捷键不启用。 */
+const searchNavEnabled = computed(() => !pagedView.value)
 const searchNavVisible = computed(() =>
-  Boolean(!isRealBook.value && showSearch.value && searchQuery.value.trim() && searchHits.value.length),
+  Boolean(searchNavEnabled.value && searchQuery.value.trim() && searchHits.value.length),
 )
 const searchNavLabel = computed(() => {
   if (!searchNavVisible.value) return ''
@@ -1876,14 +1893,28 @@ const searchNavLabel = computed(() => {
   return `第 ${ordinal} / ${total} 处（本章第 ${m} 处）`
 })
 
-/** 把一处命中滚到视口中央：复用分批挂载的段落等待，保证大章下段已在渲染窗口内。 */
+/**
+ * 把一处命中滚到视口：先整段居中；段落比视口高时再按「段内第几处」精确定位到
+ * 对应的 .search-hit 元素，否则同段多处命中共用同一个落点。
+ */
 async function revealSearchMatch(m: SearchMatch) {
   const generation = renderGeneration
   searchHighlightCenter.value = m.paraIndex
   const ready = await waitForParagraph(m.paraIndex, generation)
   if (!ready) return
   await nextTick()
-  contentRef.value?.querySelector(`[data-p="${m.paraIndex}"]`)?.scrollIntoView({ block: 'center' })
+  const container = contentRef.value
+  if (!container) return
+  const paraEl = container.querySelector<HTMLElement>(`[data-p="${m.paraIndex}"]`)
+  paraEl?.scrollIntoView({ block: 'center' })
+  if (!paraEl || paraEl.offsetHeight <= container.clientHeight) return
+  const navIndex = hitNav.value ? chapterMatchList.value.indexOf(m) : -1
+  if (navIndex < 0) return
+  const localOrdinal =
+    chapterMatchList.value.slice(0, navIndex + 1).filter((x) => x.paraIndex === m.paraIndex).length - 1
+  const marks = paraEl.querySelectorAll<HTMLElement>('.search-hit')
+  const target = marks[Math.min(localOrdinal, marks.length - 1)]
+  target?.scrollIntoView({ block: 'center' })
 }
 
 async function jumpToNavHit(hitIndex: number, dir: 1 | -1) {
@@ -1905,7 +1936,7 @@ async function jumpToNavHit(hitIndex: number, dir: 1 | -1) {
 
 /** 命中导航的下一步/上一步：章内步进，到章边界换命中章；全书到头给提示。 */
 async function stepSearchMatch(dir: 1 | -1) {
-  if (!book.value || isRealBook.value) return
+  if (!book.value || !searchNavEnabled.value) return
   const q = searchQuery.value.trim()
   if (!q) return
   if (!hitNav.value) {
@@ -1935,12 +1966,8 @@ async function stepSearchMatch(dir: 1 | -1) {
   await jumpToNavHit(nextHit, dir)
 }
 
-watch(showSearch, (open) => {
-  if (!open) {
-    hitNav.value = null
-    chapterMatchList.value = []
-  }
-})
+// 关抽屉不清导航：浮层接管计数与步进（浏览器 Ctrl+F 同款）。
+// 真正清掉的是改查询词，和 Esc 在抽屉已关时的再按一次。
 watch(searchQuery, () => {
   hitNav.value = null
   chapterMatchList.value = []
@@ -2333,6 +2360,11 @@ function closeTopReaderOverlay() {
   else if (showMap.value) showMap.value = false
   else if (showAiAssistant.value) showAiAssistant.value = false
   else if (showSearch.value) showSearch.value = false
+  else if (hitNav.value) {
+    // 抽屉已关、导航还活着：Esc 再按一次收掉命中浮层与高亮。
+    hitNav.value = null
+    chapterMatchList.value = []
+  }
   else if (showMarks.value) showMarks.value = false
   else if (showDrawer.value) showDrawer.value = false
   else if (activeBottomPanel.value) activeBottomPanel.value = null
@@ -2350,7 +2382,15 @@ function onOverlayEscapeCapture(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
   // 导图全屏时 Esc 归导图自己处理（退出全屏），抽屉不能跟着一起关
   if (mindmapFullscreen.value) return
-  if (!anyDrawerOpen()) return
+  if (!anyDrawerOpen()) {
+    // 抽屉全关但命中导航还活着：Esc 收掉浮层与高亮。
+    if (hitNav.value) {
+      e.preventDefault()
+      hitNav.value = null
+      chapterMatchList.value = []
+    }
+    return
+  }
   e.preventDefault()
   e.stopPropagation()
   closeTopReaderOverlay()
