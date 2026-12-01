@@ -211,3 +211,11 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 验证：typecheck 0；三文件 vitest 109 条过；全量 2585 条 1 个 main 侧失败（`library.test.ts` 「首次按章正文算字数…」，并发偶发，单独跑通过，与本次无关）；build 0。
 - PR：capy#35（capy/p1 → master），auto-merge squash 已挂。
 - 风险/边界：`getReadingStats` 失败静默回退默认速度；剩余时间只算当前章，全书剩余时间未做（超出 P1 范围）。
+
+**2026-12-01（P2 评审修复，Greptile 4 条 P1 全修）**
+
+1. 翻页视图没有 `contentRef`（书页/真实书籍/翻屏都走 RealBookStage）→ 命中跳转在翻页视图改走 `pendingRealBookAnchor` 锚点路径（与划线跳转同路，落到本章首命中段），浮层与快捷键仅在滚动视图启用（`searchNavEnabled = !pagedView`）。
+2. 长段内多处命中共用整段居中落点 → `revealSearchMatch` 在段落高于视口时按「段内第几处」精确定位到对应 `.search-hit` 元素。
+3. 浮层被右侧抽屉盖住、且关抽屉即失效 → 抽屉关闭后导航与高亮保留（`searchingNow = q && (showSearch || hitNav)`），浮层接管计数与步进；Esc 第一层关抽屉、第二层收浮层（`onOverlayEscapeCapture` 无弹层分支处理）。
+4. 迟到的搜索结果把读者拽去命中章 → `searchRunSeq` 序号守卫：查询词已变只更新列表；关抽屉且无导航态时也不自动跳。
+- 验证：typecheck 0；ui 测试 4 条（新增「关抽屉导航仍在、Esc 两层」）；全量 vitest 过；build 0。4 条线程全部 resolved。
