@@ -135,6 +135,14 @@ type RealBookStageHandle = {
   readEnd: () => { paragraphIndex: number; characterOffset: number } | null
 }
 import { useReaderMarks } from './readerMarks'
+import {
+  chapterMatches,
+  globalMatchOrdinal,
+  nextMatchFrom,
+  stepInChapter,
+  totalMatchCount,
+  type SearchMatch,
+} from './readerSearchHits'
 import { SEL_ACTION_ICON, useReaderSelection } from './readerSelection'
 import { useReaderAssistant, fetchCachedChapterMindmap, requestChapterAiMindmap } from './readerAssistant'
 import { selectionRangeOffsets } from './selectionOffsets'
@@ -810,6 +818,13 @@ const searchHighlightCenter = ref(0)
 const searching = ref(false)
 const searchHits = ref<BookSearchHit[]>([])
 let pendingScrollPara = -1
+/**
+ * 命中导航：当前停在第几个命中章（`searchHits` 下标）+ 本章内第几处（`chapterMatchList` 下标）。
+ * 关闭搜索或改查询词即失效；真实书籍模式不用（跳转走锚点，无本模块浮层）。
+ */
+const hitNav = ref<{ hitIndex: number; matchIndex: number } | null>(null)
+/** 当前章内全部命中（进入导航或换章时按查询就地枚举）。 */
+const chapterMatchList = ref<SearchMatch[]>([])
 
 // 书签 / 划线笔记：整块逻辑搬到了 readerMarks.ts，这里只接线（名字保持原样，模板与调用点都不用改）
 const marks = useReaderMarks({
@@ -1299,7 +1314,7 @@ const renderedParas = computed(() => {
   const count = Math.min(renderedCount.value, paras.value.length)
   const start = renderWindowStart.value
   const q = searchQuery.value.trim()
-  const searchingNow = showSearch.value && !!q
+  const searchingNow = !!q && (showSearch.value || hitNav.value != null)
   const highlights = currentHighlightRanges.value
   const noteMarks = inlineNoteMarks.value
   const indexes = visibleParaIndexes.value.filter((index) => index >= start && index < count)
@@ -1801,30 +1816,177 @@ function openSearch() {
   showSearch.value = true
 }
 
+let searchRunSeq = 0
+
 async function runSearch() {
   if (!book.value || !searchQuery.value.trim()) return
   searching.value = true
+  const seq = ++searchRunSeq
   try {
     const res = await window.api.library.searchInBook(book.value.id, searchQuery.value)
-    if (res.ok) {
-      searchHits.value = res.hits
-      if (!res.hits.length) message.info('本书内没有找到这段文字')
-    } else {
+    if (!res.ok) {
       message.error(res.message || '搜索失败')
+      return
     }
+    searchHits.value = res.hits
+    // 迟到的结果只更新列表：查询词已变或读者已移走时，不能再把阅读位置拽去别章。
+    if (seq !== searchRunSeq) return
+    if (!res.hits.length) {
+      message.info('本书内没有找到这段文字')
+      return
+    }
+    if (!searchNavEnabled.value) return
+    if (!showSearch.value && !hitNav.value) {
+      // 搜索还没回来读者就走了：只更新列表，不把位置拽去命中章。
+      return
+    }
+    // 浏览器 Ctrl+F 同款：搜到就落进第一处，后续 Enter/Shift+Enter 逐处步进
+    await jumpToHit(res.hits[0]!)
   } finally {
     searching.value = false
   }
+}
+
+/** 搜索框里的 Enter：有导航态就步进到下一处，否则执行搜索。 */
+async function onSearchEnter() {
+  if (!book.value || !searchQuery.value.trim()) return
+  if (hitNav.value) {
+    await stepSearchMatch(1)
+    return
+  }
+  await runSearch()
 }
 
 async function jumpToHit(hit: BookSearchHit) {
   if (!book.value) return
   const ch = chapters.value.find((c) => c.id === hit.chapterId)
   if (!ch) return
+  const hitIndex = searchHits.value.findIndex((h) => h.chapterId === hit.chapterId)
+  pendingScrollPara = hit.paraIndex
+  searchHighlightCenter.value = hit.paraIndex
+  if (pagedView.value) {
+    // 翻页渲染层没有滚动容器：走锚点落位（与划线跳转同一条路）。
+    // BookSearchHit 只带段落不带段内偏移，落到该段所在页；精确步进只在滚动视图提供。
+    pendingRealBookAnchor.value = { paragraph: hit.paraIndex, offset: 0 }
+  }
+  await openChapter(ch, 0)
+  if (pagedView.value) return
+  const q = searchQuery.value.trim()
+  chapterMatchList.value = chapterMatches(paras.value, q)
+  const local = nextMatchFrom(chapterMatchList.value, hit.paraIndex, 1) ?? chapterMatchList.value[0] ?? null
+  hitNav.value = { hitIndex: Math.max(0, hitIndex), matchIndex: local ? chapterMatchList.value.indexOf(local) : 0 }
+}
+
+/** 命中导航只在滚动视图可用：翻页（书页/真实书籍/翻屏）没有 contentRef，浮层与快捷键不启用。 */
+const searchNavEnabled = computed(() => !pagedView.value)
+const searchNavVisible = computed(() =>
+  Boolean(searchNavEnabled.value && searchQuery.value.trim() && searchHits.value.length),
+)
+const searchNavLabel = computed(() => {
+  if (!searchNavVisible.value) return ''
+  const ordinal = globalMatchOrdinal(searchHits.value, hitNav.value)
+  if (ordinal == null) return ''
+  const total = totalMatchCount(searchHits.value)
+  const chapterCount = chapterMatchList.value.length
+  if (!hitNav.value || chapterCount <= 0) return `第 ${ordinal} / ${total} 处`
+  const m = Math.min(chapterCount, hitNav.value.matchIndex + 1)
+  return `第 ${ordinal} / ${total} 处（本章第 ${m} 处）`
+})
+
+/**
+ * 把一处命中滚到视口：先整段居中；段落比视口高时再按「段内第几处」精确定位到
+ * 对应的 .search-hit 元素，否则同段多处命中共用同一个落点。
+ */
+async function revealSearchMatch(m: SearchMatch) {
+  const generation = renderGeneration
+  searchHighlightCenter.value = m.paraIndex
+  const ready = await waitForParagraph(m.paraIndex, generation)
+  if (!ready) return
+  await nextTick()
+  const container = contentRef.value
+  if (!container) return
+  const paraEl = container.querySelector<HTMLElement>(`[data-p="${m.paraIndex}"]`)
+  paraEl?.scrollIntoView({ block: 'center' })
+  if (!paraEl || paraEl.offsetHeight <= container.clientHeight) return
+  const navIndex = hitNav.value ? chapterMatchList.value.indexOf(m) : -1
+  if (navIndex < 0) return
+  const localOrdinal =
+    chapterMatchList.value.slice(0, navIndex + 1).filter((x) => x.paraIndex === m.paraIndex).length - 1
+  const marks = paraEl.querySelectorAll<HTMLElement>('.search-hit')
+  const target = marks[Math.min(localOrdinal, marks.length - 1)]
+  target?.scrollIntoView({ block: 'center' })
+}
+
+async function jumpToNavHit(hitIndex: number, dir: 1 | -1) {
+  const hit = searchHits.value[hitIndex]
+  if (!hit || !book.value) return
+  const ch = chapters.value.find((c) => c.id === hit.chapterId)
+  if (!ch) return
   pendingScrollPara = hit.paraIndex
   searchHighlightCenter.value = hit.paraIndex
   await openChapter(ch, 0)
+  chapterMatchList.value = chapterMatches(paras.value, searchQuery.value.trim())
+  const local =
+    dir === 1
+      ? nextMatchFrom(chapterMatchList.value, hit.paraIndex, 1) ?? chapterMatchList.value[0] ?? null
+      : chapterMatchList.value[chapterMatchList.value.length - 1] ?? null
+  hitNav.value = { hitIndex, matchIndex: local ? chapterMatchList.value.indexOf(local) : 0 }
+  if (local) await revealSearchMatch(local)
 }
+
+/** 命中导航的下一步/上一步：章内步进，到章边界换命中章；全书到头给提示。 */
+async function stepSearchMatch(dir: 1 | -1) {
+  if (!book.value || !searchNavEnabled.value) return
+  const q = searchQuery.value.trim()
+  if (!q) return
+  if (!hitNav.value) {
+    chapterMatchList.value = chapterMatches(paras.value, q)
+    const hitIndex = searchHits.value.findIndex((h) => h.chapterId === currentChapter.value?.id)
+    const local = hitIndex >= 0 ? nextMatchFrom(chapterMatchList.value, viewportCenterPara.value, dir) : null
+    if (hitIndex >= 0 && local) {
+      hitNav.value = { hitIndex, matchIndex: chapterMatchList.value.indexOf(local) }
+      await revealSearchMatch(local)
+      return
+    }
+    if (!searchHits.value.length) return
+    await jumpToNavHit(dir === 1 ? 0 : searchHits.value.length - 1, dir)
+    return
+  }
+  const inChapter = stepInChapter(chapterMatchList.value.length, hitNav.value.matchIndex, dir)
+  if (inChapter != null) {
+    hitNav.value = { ...hitNav.value, matchIndex: inChapter }
+    await revealSearchMatch(chapterMatchList.value[inChapter]!)
+    return
+  }
+  const nextHit = hitNav.value.hitIndex + dir
+  if (nextHit < 0 || nextHit >= searchHits.value.length) {
+    message.info(dir === 1 ? '已经是最后一处' : '已经是第一处')
+    return
+  }
+  await jumpToNavHit(nextHit, dir)
+}
+
+// 关抽屉不清导航：浮层接管计数与步进（浏览器 Ctrl+F 同款）。
+// 真正清掉的是改查询词，和 Esc 在抽屉已关时的再按一次。
+watch(searchQuery, () => {
+  hitNav.value = null
+  chapterMatchList.value = []
+})
+// 换章后导航态必须跟着重建：章内命中列表按新章正文就地枚举，
+// 落点对齐视口中心；本章不在命中列表里就收掉导航，避免用上一章的列表步进。
+watch(() => currentChapter.value?.id, () => {
+  if (!hitNav.value || pagedView.value) return
+  const q = searchQuery.value.trim()
+  chapterMatchList.value = chapterMatches(paras.value, q)
+  const hitIndex = searchHits.value.findIndex((h) => h.chapterId === currentChapter.value?.id)
+  if (hitIndex < 0 || !chapterMatchList.value.length) {
+    hitNav.value = null
+    chapterMatchList.value = []
+    return
+  }
+  const local = nextMatchFrom(chapterMatchList.value, viewportCenterPara.value, 1) ?? chapterMatchList.value[0]!
+  hitNav.value = { hitIndex, matchIndex: chapterMatchList.value.indexOf(local) }
+})
 
 function scrollToPendingPara() {
   if (pendingScrollPara < 0 || !contentRef.value) return
@@ -2217,6 +2379,11 @@ function closeTopReaderOverlay() {
   else if (showDrawer.value) showDrawer.value = false
   else if (activeBottomPanel.value) activeBottomPanel.value = null
   else if (activeToolPanel.value) activeToolPanel.value = null
+  else if (hitNav.value) {
+    // 只有命中导航还活着：收掉浮层与高亮。
+    hitNav.value = null
+    chapterMatchList.value = []
+  }
   restoreRealBookToolFocus()
 }
 
@@ -2230,7 +2397,15 @@ function onOverlayEscapeCapture(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
   // 导图全屏时 Esc 归导图自己处理（退出全屏），抽屉不能跟着一起关
   if (mindmapFullscreen.value) return
-  if (!anyDrawerOpen()) return
+  if (!anyDrawerOpen()) {
+    // 抽屉全关但命中导航还活着：Esc 收掉浮层与高亮。
+    if (hitNav.value) {
+      e.preventDefault()
+      hitNav.value = null
+      chapterMatchList.value = []
+    }
+    return
+  }
   e.preventDefault()
   e.stopPropagation()
   closeTopReaderOverlay()
@@ -2498,6 +2673,12 @@ function onReaderKeydown(e: KeyboardEvent) {
     e.preventDefault()
     openSearch()
     revealTools(immersiveMode.value === 'locked')
+    return
+  }
+  // 命中导航：焦点不在输入框内时，Enter / Shift+Enter 在全书命中间步进（浏览器 Ctrl+F 同款）。
+  if (e.key === 'Enter' && !isTextEntry && searchNavVisible.value) {
+    e.preventDefault()
+    void stepSearchMatch(e.shiftKey ? -1 : 1)
     return
   }
   if (e.key === 'Escape' && selectionOpen()) {
@@ -4806,6 +4987,7 @@ onUnmounted(() => {
               <div><dt>I / N</dt><dd>AI 助手 / 本章笔记</dd></div>
               <div><dt>M / Alt / Esc</dt><dd>沉浸模式 / 临时唤回 / 关闭面板</dd></div>
               <div><dt>Ctrl+F，+ / -</dt><dd>本书搜索 / 调整字号</dd></div>
+              <div v-if="!isRealBook"><dt>Enter / Shift+Enter</dt><dd>搜索命中：下一处 / 上一处（输入框内为重新搜索）</dd></div>
               <div><dt>?</dt><dd>本清单</dd></div>
             </dl>
           </template>
@@ -4964,6 +5146,18 @@ onUnmounted(() => {
         </div>
         <div v-if="dim > 0" class="reader-dim" :style="{ opacity: dim / 100 }" aria-hidden="true" />
         </div>
+      </div>
+
+      <!-- 命中导航浮层：全书命中的「第 n / N 处」计数与逐处步进，浏览器 Ctrl+F 同款 -->
+      <div
+        v-if="searchNavVisible && searchNavLabel"
+        class="search-nav-bar"
+        role="status"
+        :aria-label="searchNavLabel"
+      >
+        <span class="search-nav-label">{{ searchNavLabel }}</span>
+        <button type="button" class="search-nav-btn" aria-label="上一处命中" title="上一处（Shift+Enter）" @click="stepSearchMatch(-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+        <button type="button" class="search-nav-btn" aria-label="下一处命中" title="下一处（Enter）" @click="stepSearchMatch(1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       </div>
 
       <div
@@ -6537,7 +6731,7 @@ onUnmounted(() => {
               v-model:value="searchQuery"
               placeholder="输入要找的文字…"
               clearable
-              @keyup.enter="runSearch"
+              @keyup.enter="onSearchEnter"
             />
             <n-button type="primary" :loading="searching" :disabled="!searchQuery.trim()" @click="runSearch">
               搜索

@@ -52,14 +52,14 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 原料已在：`src/shared/paragraphSearch.ts`（`segmentParagraphText`/`paragraphRanges`）；正文搜索高亮已由 `decorateTextWithNotes(text, q, …)`（Reader.vue:1323）覆盖。缺的只有导航。
 
-- [ ] 1. 设计：渲染端用 `segmentParagraphText` 在当前章正文里枚举全部命中（段 + 段内偏移）；命中状态机持有「命中章列表 × 章内命中序号」，上一处/下一处在章内递进、到章边界自动换章（复用全书搜索的章级命中列表定位目标章）；命中条浮层显示「第 n / N 处（本章 m 处）」，快捷键 Enter/Shift+Enter；跳转复用现有锚点定位；大章（`paras.length > 2000`）命中段走分批挂载已有路径
+- [x] 1. 设计：渲染端用 `chapterMatches` 在当前章正文里枚举全部命中（段 + 段内偏移）；命中状态机 `{ hitIndex, matchIndex }` 挂在 `searchHits`（章级命中列表）上，上一处/下一处在章内递进、到章边界自动换章（下一处落章首段之后，上一处落章尾）；全书到头提示。搜索完成自动落到第一处（浏览器 Ctrl+F 同款）；浮层显示「第 n / N 处（本章第 m 处）」；快捷键 Enter/Shift+Enter（焦点不在输入框时）；跳转复用 `waitForParagraph` 分批挂载窗口等待；改查询词或关抽屉失效；真实书籍模式不启用（走锚点，无浮层）。设计结论见 P2 开发记录
       - 验：设计结论写入本文件 P2 开发记录
-- [ ] 2. 实现：章内命中枚举纯函数（新文件，带单测）；`Reader.vue` 接线浮层、快捷键、跨章串联
-      - 验：`npm run typecheck`
-- [ ] 3. 测试：枚举单测（重复词、跨段、标点边界）；新增 `Reader.searchHits.ui.test.ts`（命中计数、prev/next、跨章焦点）
-      - 验：`npx vitest run src/renderer/readerSearchHits.test.ts src/renderer/pages/Reader.searchHits.ui.test.ts`
-- [ ] 4. 提交 + PR：`feat(reader): 章内搜索命中计数与逐处导航` → auto-merge squash
-      - 验：PR 必需检查全绿
+- [x] 2. 实现：新文件 `readerSearchHits.ts`（枚举/序号/步进纯函数，零 IPC）；`Reader.vue` 接线浮层、快捷键、跨章串联；`reader.css` 浮层样式（对齐 `.reader-float-back` 语言）
+      - 验：`npm run typecheck` → 0 错误
+- [x] 3. 测试：`readerSearchHits.test.ts` 7 条（重复词、跨段、大小写、序号越界、视口起点）；新增 `Reader.searchHits.ui.test.ts` 3 条（真挂载：自动落第一处、章内步进、跨章换章、反向步进）
+      - 验：`npx vitest run src/renderer/pages/readerSearchHits.test.ts src/renderer/pages/Reader.searchHits.ui.test.ts` → 10 条过；全量 2596 条过；`npm run build` → 0
+- [ ] 4. 提交 + PR：`feat(reader): 章内搜索命中计数与逐处导航` → capy/p2 → master，auto-merge squash 已挂（合并后勾此项）
+      - 验：capy#36 必需检查全绿且自动合并落地
 
 ### P3 翻屏对齐行/段边界（G4 第一步；多栏真分页单列评估）
 
@@ -186,9 +186,20 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：P1 已实现并开 PR（capy#35，auto-merge squash 已挂），等必需检查与 Greptile；P2 尚未开工
-- 下一步第一条命令：`gh pr checks 35`（确认 test / Greptile Review / hold-labels 全绿、自动合并落地）后勾 P1.4，再按 P2.1 开工
-- 未验证项：Electron 真机手测（进度面板剩余时间行；等 P1 合并后走查）
+- 状态：P2 已实现并开 PR（capy#36，auto-merge squash 已挂，CI 运行中）；P1 已合并 dd45f0db
+- 下一步第一条命令：`gh pr checks 36`（test / Greptile / hold-labels 全绿、自动合并落地）后勾 P2.4，再按 P3.1（翻屏行边界吸附设计）开工
+- 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航浮层与快捷键）
+
+## P2 开发记录
+
+**2026-12-01（P2 实现，PR capy#36）**
+
+- 设计定稿：坐标复用正文渲染的段落系（`paras[i]` 内字符偏移，与高亮 `decorateTextWithNotes` 同口径）；状态机 `{ hitIndex, matchIndex }`；`chapterMatchList` 就地枚举（进导航/换章时刷新）；跳章方向感知（下一处→章首段起找，上一处→章尾）。搜索完成自动落第一处；输入框内 Enter = 搜索/下一处（`onSearchEnter`），页面焦点 Enter/Shift+Enter = 步进；改查询词/关抽屉/切真实书籍均退出导航态。
+- 边界处理：`globalMatchOrdinal` 对越界/零命中返回 null（浮层隐藏）；步进到全书尽头给 message 提示不回绕；大章命中段经 `waitForParagraph` 拉进渲染窗口（`searchHighlightCenter` 同步，复用既有 ±80 段装饰窗口）。
+- 文件：`src/renderer/pages/readerSearchHits.ts`（新）、`readerSearchHits.test.ts`（新，7 条）、`Reader.searchHits.ui.test.ts`（新，真挂载 3 条）、`Reader.vue`、`reader.css`。
+- 验证：typecheck 0；定向 10 条过；全量 2596 条过；build 0。
+- PR：capy#36（capy/p2 → master），auto-merge squash 已挂。
+- 风险/边界：真实书籍模式的命中导航未做（跳转走锚点，后续按需）；替换式查找未做。
 
 ## P1 开发记录
 
@@ -200,3 +211,17 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 验证：typecheck 0；三文件 vitest 109 条过；全量 2585 条 1 个 main 侧失败（`library.test.ts` 「首次按章正文算字数…」，并发偶发，单独跑通过，与本次无关）；build 0。
 - PR：capy#35（capy/p1 → master），auto-merge squash 已挂。
 - 风险/边界：`getReadingStats` 失败静默回退默认速度；剩余时间只算当前章，全书剩余时间未做（超出 P1 范围）。
+
+**2026-12-01（P2 评审修复，Greptile 4 条 P1 全修）**
+
+1. 翻页视图没有 `contentRef`（书页/真实书籍/翻屏都走 RealBookStage）→ 命中跳转在翻页视图改走 `pendingRealBookAnchor` 锚点路径（与划线跳转同路，落到本章首命中段），浮层与快捷键仅在滚动视图启用（`searchNavEnabled = !pagedView`）。
+2. 长段内多处命中共用整段居中落点 → `revealSearchMatch` 在段落高于视口时按「段内第几处」精确定位到对应 `.search-hit` 元素。
+3. 浮层被右侧抽屉盖住、且关抽屉即失效 → 抽屉关闭后导航与高亮保留（`searchingNow = q && (showSearch || hitNav)`），浮层接管计数与步进；Esc 第一层关抽屉、第二层收浮层（`onOverlayEscapeCapture` 无弹层分支处理）。
+4. 迟到的搜索结果把读者拽去命中章 → `searchRunSeq` 序号守卫：查询词已变只更新列表；关抽屉且无导航态时也不自动跳。
+- 验证：typecheck 0；ui 测试 4 条（新增「关抽屉导航仍在、Esc 两层」）；全量 vitest 过；build 0。4 条线程全部 resolved。
+
+**2026-12-01（P2 评审修复第二轮）**
+
+5. 换章后导航态不重建（关抽屉保留导航引入的回归）→ `currentChapter.id` watcher：当前章在命中列表则同步 hitIndex/matchIndex（对齐视口中心），不在则收掉导航。
+6. Esc 收导航抢在 marks/目录/工具面板之前 → hitNav 分支移到 closeTopReaderOverlay 弹层链末位，无弹层时的 Esc 收浮层走 onOverlayEscapeCapture。
+- 验证：typecheck 0；定向 14 条过；2 条线程 resolved。
