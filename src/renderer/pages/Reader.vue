@@ -1972,6 +1972,21 @@ watch(searchQuery, () => {
   hitNav.value = null
   chapterMatchList.value = []
 })
+// 换章后导航态必须跟着重建：章内命中列表按新章正文就地枚举，
+// 落点对齐视口中心；本章不在命中列表里就收掉导航，避免用上一章的列表步进。
+watch(() => currentChapter.value?.id, () => {
+  if (!hitNav.value || pagedView.value) return
+  const q = searchQuery.value.trim()
+  chapterMatchList.value = chapterMatches(paras.value, q)
+  const hitIndex = searchHits.value.findIndex((h) => h.chapterId === currentChapter.value?.id)
+  if (hitIndex < 0 || !chapterMatchList.value.length) {
+    hitNav.value = null
+    chapterMatchList.value = []
+    return
+  }
+  const local = nextMatchFrom(chapterMatchList.value, viewportCenterPara.value, 1) ?? chapterMatchList.value[0]!
+  hitNav.value = { hitIndex, matchIndex: chapterMatchList.value.indexOf(local) }
+})
 
 function scrollToPendingPara() {
   if (pendingScrollPara < 0 || !contentRef.value) return
@@ -2360,15 +2375,15 @@ function closeTopReaderOverlay() {
   else if (showMap.value) showMap.value = false
   else if (showAiAssistant.value) showAiAssistant.value = false
   else if (showSearch.value) showSearch.value = false
-  else if (hitNav.value) {
-    // 抽屉已关、导航还活着：Esc 再按一次收掉命中浮层与高亮。
-    hitNav.value = null
-    chapterMatchList.value = []
-  }
   else if (showMarks.value) showMarks.value = false
   else if (showDrawer.value) showDrawer.value = false
   else if (activeBottomPanel.value) activeBottomPanel.value = null
   else if (activeToolPanel.value) activeToolPanel.value = null
+  else if (hitNav.value) {
+    // 只有命中导航还活着：收掉浮层与高亮。
+    hitNav.value = null
+    chapterMatchList.value = []
+  }
   restoreRealBookToolFocus()
 }
 
