@@ -22,8 +22,8 @@
       - 验：`npm run typecheck`
 - [x] 3. 测试：相关契约 / UI 测试
       - 验：`npx vitest run src/renderer/pages/Library.ui.contract.test.ts src/renderer/pages/Browse.ui.contract.test.ts`
-- [ ] 4. 提交 + HANDOFF
-      - 验：`git log --oneline -1` && `npm run plan:status`
+- [x] 4. 提交 + HANDOFF
+      - 验：`git log --oneline -1` → `504c4e8`；HANDOFF 已追加本节；plan:status 余下 3 项为前任计划挂的「后续（未做）」项（split-giant-files、ui-unified-style），不在本任务范围
 
 ## 不做（显式出范围）
 
@@ -39,6 +39,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：待提交
+- 状态：完成（本任务范围内）
 - 下一步第一条命令：`npm run typecheck`
-- 未验证项：typecheck、相关测试、plan:status
+- 未验证项：真机手测加书架自动下载（需起 electron dev）
