@@ -986,3 +986,9 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - PR：capy#37（capy/p3 → master），auto-merge squash 已挂；计划勾 P3.1~P3.4。
 - 验证：typecheck 0；定向 139 条过；全量 2600 条过；build 0。
 - 下一步第一条命令：`gh pr checks 37` 全绿合并后，按计划 P4（页边距/字距/自定义背景/字体导入，含 types 补丁）开工。
+
+## 2026-12-01 经典模式差距 P3（复核后撤销）
+
+- 结论：G4 不成立——经典「屏幕翻页」渲染书页 stage（RealBookStage variant sheet，realBookPager 真分页不切行），滚动容器翻屏分支只对遗留 bookView='sheet' 可达。已实现过一版超长段行吸附，Greptile 指出不可达后复核属实，撤回 capy#37 并 revert（8e93cc6b）。计划 G4 标记为已覆盖。
+- 验证：revert 后 typecheck 0；定向 108 条过。
+- 下一步第一条命令：按计划 P4.1（页边距/字距/自定义背景/字体导入，ReaderPrefs 契约补丁）开工。

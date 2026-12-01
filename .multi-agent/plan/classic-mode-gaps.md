@@ -15,7 +15,7 @@
 | G1 | 全书进度按章节等权估算，失真 | `Reader.vue` `bookPercent` 注释「按章节估算」；`readerHelpers.approximateBookRatio` | 微信读书/掌阅按字数加权 |
 | G2 | 无「本章剩余阅读时间」 | Reader 无相关计算 | 起点读书章节剩余时间 |
 | G3 | 全书搜索只有章级命中+首个摘录，无章内命中导航、无全文高亮 | `src/main/search.ts` 每章 `count + excerpt`；点击只跳首命中段 | 浏览器 Ctrl+F / 微信读书逐命中翻查 |
-| G4 | 翻屏是量化滚动（一屏一页吸附），页边界切行 | `readerPager.ts` `ceil(scrollHeight/clientHeight)`；历史报告 `.multi-agent/dev-report-p3-true-pagination.md` 只是「视觉吸附」 | 微信读书/Kindle 排版级分页不切行 |
+| G4 | ~~翻屏切行~~ **已由现有书页模式覆盖（2026-12-01 复核撤销）** | P3 开工复核：经典「屏幕翻页」实际渲染书页 stage（`pagedView` = classic+screen → `RealBookStage` variant sheet，`realBookPager` 真分页不切行）；滚动容器翻屏分支只对遗留持久化 `bookView='sheet'` 可达。原分析把 Browse 覆层的量化翻屏误记成本地阅读器 | （无需实现） |
 | G5 | 无页边距档位、无文字间距、无自定义背景、字体只有内置四族不可导入 | `ReaderPrefs`（`types.ts`）无这些字段；网页覆层反而有 `pageMargin` | 静读天下/Legado 任意 ttf、自定义背景 |
 | G6 | 标注不能导出、无金句卡片 | Reader.vue 无导出/分享路径（网页侧 M3.2b 已有导出先例可复用） | Kindle clippings、微信读书笔记导出 |
 | G7 | 无定时自动夜间、无久坐/护眼提醒 | 全项目搜「定时」只命中 TTS 定时停止 | 成熟产品标配 |
@@ -61,25 +61,16 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - [x] 4. 提交 + PR：`feat(reader): 章内搜索命中计数与逐处导航` → capy/p2 → master，auto-merge squash 已挂（合并后勾此项）
       - 验：capy#36 已合并 f40186f2（test / Greptile Review / hold-labels 全绿，Greptile 两轮共 6 条 finding 全部修复并 resolved）
 
-### P3 翻屏边界吸附补完（G4 修正后收窄；多栏真分页单列评估）
+### P3 翻屏边界吸附（2026-12-01 复核后撤销，无需实现）
 
-**现状修正（2026-12-01 开工前复核，推翻原分析）**：经典模式的翻屏**已经是段落边界吸附**——`scrollTopForParagraphPage`（翻页双向：被屏底切断的段下一屏从段首开始，超长段一次只走一屏）与 `snapScrollTopToParagraph`（滚动回吸）都已接在 `pageByScreen` 上，翻页走平滑滚动（`readerScrollBehavior`）。原差距分析把 `visualPage*`（视口整倍数、会切行）误记成本地阅读器实现——那套函数实际只用在 **Browse 网页阅读覆层**。真正剩的缺口只有两个：
+**结论**：G4 不成立。开工复核（并经 Greptile 独立指出）确认——经典模式的「屏幕翻页」实际渲染的是书页 stage：`pagedView = isRealBook || (isClassic && readingMode==='screen')`，翻页走 `RealBookStage`（variant sheet）的 `realBookPager` 排版级分页，行不会被切；连续滚动不翻页；`pageByScreen` 里的滚动翻屏吸附分支（含本阶段一度实现的 tallLines 行吸附）只对遗留持久化 `bookView='sheet'` 可达。原差距分析把 Browse 网页覆层的 `visualPage*` 量化翻屏误记成本地阅读器。
 
-1. **超长段内部的行边界**：段落高于视口时，段内按整屏推进，行会被切两半（微信读书在段内按行吸附）。这是本 P3 的主交付。
-2. **Browse 网页阅读覆层的切行翻屏**（P3.6，可选）：同款 `visualPage*` 量化翻屏，可复用段落吸附修正；属浏览侧文件，按阶段单列。
+已做的事：实现过一版超长段行吸附（capy#37），Greptile 指出路径不可达后复核属实，**撤回 PR 并 revert 代码**（8e93cc6b），不为不可达路径合入功能。多栏真分页评估项随之作废（书页 stage 已是排版级分页）。
 
-- [x] 1. 设计：在 `scrollTopForParagraphPage` 里为「被屏底/屏顶切断的超长段」增加可选的段内行矩形吸附——`ParagraphPagingInput` 新增可选 `tallLines?: ReaderParagraphSpan[]`（该段各行的内容坐标 top/bottom，来自 `Range.getClientRects`，纯 DOM 量测、无 CSS 多栏、无坐标体系改动）：向下翻取「跨过屏底的那一行的行首」为新屏顶，向上翻取「候选屏顶落进其内的那行行首」；没有行数据或行高异常时维持整屏推进（现行为兜底）。连续滚动路径零改动；方案 B（CSS 多栏）维持被否，理由同前
-      - 验：设计结论写入本文件 P3 开发记录
-- [x] 2. 实现：`readerPager.ts` 扩展 `scrollTopForParagraphPage`（tallLines 双向吸附 + 单测）；`Reader.vue` 的 `pageByScreen` 在切断段为超长段时用 `Range` 量测该段行矩形并传入
-      - 验：`npm run typecheck` → 0 错误
-- [x] 3. 测试：`readerHelpers.test.ts` 新增 tallLines 用例（行首落点、双向、兜底、钳制）与既有（行首吸附、双向、无行数据兜底、越界钳制）；既有 `Reader.pageTurn.test.ts` / `Reader.pagination.contract.test.ts` 通过
-      - 验：`npx vitest run`（三文件）→ 全过
-- [x] 4. 性能复核：只在切断段为超长段时才做 `Range` 量测（普通章零额外成本）；极端段（>2000 字）量测耗时报到 P3 开发记录
-      - 验：数据写入 P3 开发记录
-- [ ] 5. 提交 + PR：`feat(reader): 超长段内行边界吸附` → auto-merge squash
-      - 验：PR 必需检查全绿
-- [ ] 6. （可选，单列）Browse 网页阅读覆层翻屏改段落吸附：复用 `scrollTopForParagraphPage`，涉及 `Browse.vue`（浏览侧文件）；是否并入由 P3.5 合并后实测决定
-      - 验：结论写入 P3 开发记录
+- [x] 1. 复核与撤回：证据（pagedView 接线 / RealBookStage variant sheet / realBookPager / 存量 sheet 仅遗留态）写入本节；capy#37 已关闭，代码已 revert
+      - 验：revert 提交 8e93cc6b；`gh pr view 37` state=closed
+- [x] 2. 计划与差距表更新：G4 标记为已覆盖；后续阶段不再含翻屏项
+      - 验：本文件 G4 行
 
 ### P4 排版扩展：页边距、文字间距、自定义背景、自定义字体导入（G5）
 
@@ -189,8 +180,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：P2 已合并（f40186f2）；P1 已合并（dd45f0db）；P3 开工中
-- 下一步第一条命令：按 P3.1 做翻屏边界吸附设计（读 readerPager.ts 现状 + collectParagraphSpans 坐标）
+- 状态：P1/P2 已合并；P3 复核后撤销（G4 已被书页 stage 覆盖，capy#37 关闭、代码已 revert）；P4 开工中
+- 下一步第一条命令：按 P4.1 做页边距/字距/自定义背景/字体导入的契约补丁设计（ReaderPrefs 可选字段）
 - 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航浮层与快捷键）
 
 
