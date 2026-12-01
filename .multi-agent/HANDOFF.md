@@ -973,3 +973,9 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：typecheck 0；定向 10 条过；全量 2596 条过；build 0。
 - PR：capy#36（capy/p2 → master），auto-merge squash 已挂；计划勾 P2.1~P2.3，P2.4 待合并后勾。
 - 下一步第一条命令：`gh pr checks 36` 确认全绿合并后，按计划 P3.1（翻屏行边界吸附设计）开工。
+
+## 2026-12-01 经典模式差距 P2（合并收尾）
+
+- 合并：capy#36 squash 为 f40186f2 上 master（test / Greptile Review / hold-labels 全绿；Greptile 两轮共 6 条 finding 全部修复——翻页视图走锚点、长段内精确落点、关抽屉导航保留、过期搜索不拽位置、换章重建导航态、Esc 次序——线程全 resolved）。
+- 未验证：真机手测（命中导航浮层、Enter/Shift+Enter、跨章步进）。
+- 下一步：P3 翻屏对齐行/段边界（`.multi-agent/plan/classic-mode-gaps.md` P3.1 设计先行）。

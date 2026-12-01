@@ -58,8 +58,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npm run typecheck` → 0 错误
 - [x] 3. 测试：`readerSearchHits.test.ts` 7 条（重复词、跨段、大小写、序号越界、视口起点）；新增 `Reader.searchHits.ui.test.ts` 3 条（真挂载：自动落第一处、章内步进、跨章换章、反向步进）
       - 验：`npx vitest run src/renderer/pages/readerSearchHits.test.ts src/renderer/pages/Reader.searchHits.ui.test.ts` → 10 条过；全量 2596 条过；`npm run build` → 0
-- [ ] 4. 提交 + PR：`feat(reader): 章内搜索命中计数与逐处导航` → capy/p2 → master，auto-merge squash 已挂（合并后勾此项）
-      - 验：capy#36 必需检查全绿且自动合并落地
+- [x] 4. 提交 + PR：`feat(reader): 章内搜索命中计数与逐处导航` → capy/p2 → master，auto-merge squash 已挂（合并后勾此项）
+      - 验：capy#36 已合并 f40186f2（test / Greptile Review / hold-labels 全绿，Greptile 两轮共 6 条 finding 全部修复并 resolved）
 
 ### P3 翻屏对齐行/段边界（G4 第一步；多栏真分页单列评估）
 
@@ -186,8 +186,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：P2 已实现并开 PR（capy#36，auto-merge squash 已挂，CI 运行中）；P1 已合并 dd45f0db
-- 下一步第一条命令：`gh pr checks 36`（test / Greptile / hold-labels 全绿、自动合并落地）后勾 P2.4，再按 P3.1（翻屏行边界吸附设计）开工
+- 状态：P2 已合并（f40186f2）；P1 已合并（dd45f0db）；P3 开工中
+- 下一步第一条命令：按 P3.1 做翻屏边界吸附设计（读 readerPager.ts 现状 + collectParagraphSpans 坐标）
 - 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航浮层与快捷键）
 
 ## P2 开发记录
