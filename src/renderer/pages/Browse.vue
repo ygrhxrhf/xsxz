@@ -1728,9 +1728,40 @@ async function addCurrentToShelf() {
     const res = await window.api.shelf.add(url)
     if (!res.ok) { message.warning(res.message || '加入书架失败'); return }
     const count = res.book.chapters.length
-    message.success(`已加入网页书架：${res.book.title}${count ? `（${count} 章）` : '（目录待识别）'}`)
+    if (count > 0) {
+      message.success(`已加入书架：${res.book.title}（${count} 章），正在自动下载…`)
+      void autoDownloadCurrent()
+    } else {
+      message.success(`已加入书架：${res.book.title}（目录待识别），可点「下载本书」手动下载`)
+    }
   } catch { message.error('加入书架失败') }
   finally { shelfSaving.value = false }
+}
+
+/**
+ * 加书架即下载：目录已经识别出来，预览通过就直接确认，不再弹预览浮层。
+ * 镜像与下载共用同一个隐藏视图，镜像跑着时不抢；预览失败提示手动重试。
+ */
+async function autoDownloadCurrent() {
+  if (previewing.value || downloading.value) return
+  if (mirrorRunning.value) {
+    message.info('整站镜像进行中，等它结束再下载这本')
+    return
+  }
+  previewing.value = true
+  previewFailure.value = null
+  try {
+    const res = await window.api.download.preview()
+    if (!res.ok) {
+      message.warning(res.message || '自动下载未开始，可点「下载本书」手动下载')
+      return
+    }
+    // confirmDownload 读的是 downloadPreview state：先把预览放进去，它才拿得到 token。
+    downloadPreview.value = res.preview
+    await confirmDownload()
+  } catch {
+    message.error('自动下载失败，可点「下载本书」手动重试')
+  } finally { previewing.value = false }
 }
 
 function setReaderPref<K extends keyof ReaderPrefs>(key: K, value: ReaderPrefs[K]) {
@@ -2248,7 +2279,7 @@ onUnmounted(() => {
             </li>
           </ul>
           <div v-else class="recent-empty">
-            <p><strong>书架还是空的</strong>打开一个小说站，点「加书架」或下载本书。</p>
+            <p><strong>书架还是空的</strong>打开一个小说站，点「加书架」收藏并自动下载，或用「下载本书」手动下。</p>
           </div>
         </section>
 

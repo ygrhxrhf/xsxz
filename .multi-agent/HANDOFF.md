@@ -933,3 +933,22 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 下一步第一条命令：`npm run dev`（detached）→ Electron 截图书库页浅色+深色
 - 未验证项：Electron 实际渲染截图；提交 / PR / plan:status
 - 收尾：PR #33 已开（capy/change3 → master），gh pr merge --auto --squash 已挂；计划 5 项全勾
+
+## 加书架自动下载 + 书库去下载按钮（2026-12-01，已完成并提交）
+
+- `504c4e8`：Browse `addCurrentToShelf` 在目录识别成功（chapters>0）时自动 `download.preview → confirm`，不弹预览浮层；镜像运行中跳过并提示，目录待识别/预览失败回退手动。书架书与书库书共用 `canonicalBookId`，下载完成即与书架条目对上。
+- Library 头部「浏览下载」移除（侧边栏有浏览入口）；空态文案改为「加书架自动下载」。
+- 本地导入书无需改动：菜单「检查更新」与 `checkAllUpdates` 本就跳过 `importType !== 'download'`。
+- 计划：`.multi-agent/plan/shelf-auto-download.md`。验证：typecheck 0；Library/Browse/vueScriptDeclarations 契约测试 22/22 绿。
+- 未做：真机手测（需起 electron dev 手点加书架）。
+
+## 加书架自动下载真机 e2e（2026-12-01，已提交）
+
+- `scripts/shelf-auto-download-e2e.mjs`（新）：真起 Electron + 本地夹具站，验证「加书架自动下载」整条链路。一轮 15/15 全过（详见 `.multi-agent/plan/shelf-auto-download.md` 第 5 项）。
+- 本机 e2e 基建坑（记下来省下一次一小时）：
+  1. **必须 `--disable-gpu`**：真机 GPU 合成会把 CDP 通道整个挂死（evaluate 永久超时、/json/list 无响应）。
+  2. CDP 往返可能一次好几秒：主流程要合并进页面内异步 IIFE，减少跨通道往返。
+  3. 注入的 `el.click()` 偶发落不到 Vue 处理函数（无 toast、无 IPC），随后通道间歇挂起——UI 最后一厘米以手测为准。
+  4. 夹具目录页要 **≥5 条章节链接** 才被判成目录（extract.ts hasCatalog 门槛）；章节页要带「目录」导航链接（findCatalogLink 靠它从章节页反查目录）。
+  5. `npm run build` 之后才能跑（electron 加载 out/）。
+- 未决：UI 点击路径在本机自动化下不可靠，非产品缺陷证据（直接调用的同一 IPC 链路全部即时成功）。
