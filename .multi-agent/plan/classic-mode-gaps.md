@@ -148,9 +148,22 @@ P1 → P2 → P3 → P4 → P5 → P6 → P7。P1/P2/P3 互不依赖、纯渲染
 4. 收工自检：`npm run plan:status` 退出码 0；PR 合并后再勾「提交 + PR」项
 5. 全部完成后：本文件状态改「完成」，`HANDOFF.md` 写收尾总结
 
+## 参考项目（GitHub 高分同类，按阶段映射；借鉴选型不照搬实现）
+
+| 项目 | 定位 | 对应阶段 | 借什么 |
+|------|------|---------|--------|
+| [gedoor/legado](https://github.com/gedoor/legado)（阅读 3.0） | 同类标杆：自定义来源网络文学阅读器（Android） | P4、P7 | 排版偏好粒度（字距/边距/加粗/正文字体独立设置）与 TTS 分段朗读策略；其来源规则引擎不在本项目范围 |
+| [johnfactotum/foliate-js](https://github.com/johnfactotum/foliate-js) | 浏览器内渲染电子书的纯 JS 库 | P3、P7 | 其 paginator 明确采用 CSS 多栏并自述局限（慢、样式破坏多）——佐证 P3 选方案 A（边界吸附）而非多栏；`tts.js` 的句子级分段是 P7 的实现参考 |
+| [readest/readest](https://github.com/readest/readest) | 基于 foliate-js 的现代跨端阅读器 | P4 | Readium 风格的阅读偏好模型（字体/间距/边距/主题互相关联的完整体系），repo 文档已引 Readium，P4 契约设计对齐此口径 |
+| [koodo-reader/koodo-reader](https://github.com/koodo-reader/koodo-reader)（约 18k★） | **同为 Electron** 的阅读器，技术栈同构 | P5、P1 | 划线/笔记数据模型与导出实现、Canvas 卡片先例、TXT 排版与字数统计口径——代码可直接读、范式可移植 |
+| [futurepress/epub.js](https://github.com/futurepress/epub.js) | 最常用的 EPUB 分页库 | P3 | 只作反面参考：多栏分页的已知坑（选区、样式、性能），评估 P3.6 时逐条核对 |
+| [readium/css](https://readium.org/css/) | EPUB 阅读系统参考样式表 | P4 | 分页/滚动双视图的样式基准与可访问性口径 |
+
+使用纪律：每个阶段开工前只读对应行标注的项目的相关模块/文档，结论写进该阶段开发记录；**禁止引入其依赖或代码**（无 native 模块、无新运行时依赖的红线不变）。
+
 ## 断点记录（每次停下前更新）
 
-- 状态：规划完成，未开工
+- 状态：规划完成（含参考项目映射），未开工
 - 下一步第一条命令：`npx vitest run src/renderer/readerHelpers.test.ts`（P1 开工时的基线确认，然后按 P1.1 设计）
 - 未验证项：全部（尚未实现）
 - P1~P7 开发记录：（空，按阶段开工后追加）
