@@ -981,6 +981,20 @@ describe('charsPerMinuteFromStats 个人阅读速度', () => {
     expect(charsPerMinuteFromStats([{ seconds: 300, chars: 90000 }])).toBe(2000)
     expect(charsPerMinuteFromStats([{ seconds: 3600, chars: 4000 }])).toBe(80)
   })
+
+  it('太旧的样本天被丢弃：getReadingStats(30) 给的是最近 30 条记录，不是最近 30 天', () => {
+    const nowMs = new Date('2026-12-01T12:00:00').getTime()
+    const cpm = charsPerMinuteFromStats(
+      [
+        { seconds: 600, chars: 9000, date: '2026-11-01' },
+        { seconds: 600, chars: 3000, date: '2026-11-30' },
+      ],
+      { nowMs },
+    )
+    expect(cpm).toBe(300)
+    // 全部样本都超期时回到 null，走默认速度
+    expect(charsPerMinuteFromStats([{ seconds: 600, chars: 9000, date: '2026-10-01' }], { nowMs })).toBeNull()
+  })
 })
 
 describe('remainingChapterLabel 剩余阅读时间', () => {

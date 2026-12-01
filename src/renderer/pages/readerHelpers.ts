@@ -144,10 +144,12 @@ export function remainingChapterCount(
   return Math.max(0, chapters.length - i - 1)
 }
 
-/** 阅读统计一天的样本：算个人速度只需要秒数与字数。 */
+/** 阅读统计一天的样本：算个人速度需要秒数与字数；带日期的样本会按新鲜度过滤。 */
 export interface ReadingSpeedDay {
   seconds: number
   chars: number
+  /** `YYYY-MM-DD`；缺省的样本保留（统计视图的天都带日期）。 */
+  date?: string
 }
 
 /** 个人速度样本不足的门槛：累计有效阅读不足 5 分钟就不可信，返回 null 让调用方回退默认值。 */
@@ -158,17 +160,31 @@ const SPEED_MAX_CPM = 2000
 /** 无个人统计时的回退速度（字/分钟）。 */
 export const DEFAULT_CHARS_PER_MINUTE = 500
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
 /**
  * 个人阅读速度（字/分钟）：样本天内有效阅读的字数 ÷ 时长。
  * 只统计 seconds>0 且 chars>0 的天；样本不足 5 分钟返回 null。
+ * 带日期的样本丢弃超过 maxAgeDays 的旧天——`getReadingStats(N)` 给的是「最近 N 条记录」，
+ * 久别重逢的读者会拿到一个月前的旧习惯，不做过滤就会用旧速度估剩余时间。
  */
-export function charsPerMinuteFromStats(days: ReadingSpeedDay[] | null | undefined): number | null {
+export function charsPerMinuteFromStats(
+  days: ReadingSpeedDay[] | null | undefined,
+  context: { nowMs?: number; maxAgeDays?: number } = {},
+): number | null {
+  const nowMs = context.nowMs ?? Date.now()
+  const maxAgeMs = (context.maxAgeDays ?? 30) * DAY_MS
   let chars = 0
   let seconds = 0
   for (const day of days ?? []) {
     const s = Number(day?.seconds)
     const c = Number(day?.chars)
     if (!Number.isFinite(s) || s <= 0 || !Number.isFinite(c) || c <= 0) continue
+    const date = day?.date
+    if (typeof date === 'string') {
+      const at = new Date(`${date}T00:00:00`).getTime()
+      if (Number.isFinite(at) && nowMs - at > maxAgeMs) continue
+    }
     seconds += s
     chars += c
   }
