@@ -1980,7 +1980,10 @@ watch(searchQuery, () => {
   chapterMatchList.value = []
 })
 // 自定义字体经 spbf-font://u/ 提供的主进程协议加载：换名或清空就撤下旧字体再注册新的。
+// 序号守卫：慢加载的旧字体回来时名字已换，不得再注册（否则残留多个 spbf-custom 字面）。
+let customFontLoadSeq = 0
 watch(customFontName, async (name) => {
+  const seq = ++customFontLoadSeq
   if (loadedCustomFont) {
     document.fonts.delete(loadedCustomFont)
     loadedCustomFont = null
@@ -1989,10 +1992,11 @@ watch(customFontName, async (name) => {
   try {
     const face = new FontFace('spbf-custom', `url(spbf-font://u/${encodeURIComponent(name)})`)
     await face.load()
+    if (seq !== customFontLoadSeq) return
     document.fonts.add(face)
     loadedCustomFont = face
   } catch {
-    message.warning('自定义字体加载失败，已回退默认字体')
+    if (seq === customFontLoadSeq) message.warning('自定义字体加载失败，已回退默认字体')
   }
 })
 // 换章后导航态必须跟着重建：章内命中列表按新章正文就地枚举，

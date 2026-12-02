@@ -22,26 +22,28 @@ async function withTempLibrary(): Promise<string> {
 }
 
 describe('importReaderAsset 阅读器自定义资产', () => {
-  it('字体按扩展名与文件名白名单复制进书库 fonts/', async () => {
+  it('字体按扩展名与文件名白名单复制进书库 fonts/，文件名带内容哈希', async () => {
     const dir = await withTempLibrary()
     const source = join(dir, 'My-Font_1.ttf')
     await writeFile(source, 'FAKE')
     const res = await importReaderAsset('font', source)
-    expect(res.fileName).toBe('My-Font_1.ttf')
+    // 内容哈希后缀：同名换文件后 URL 与偏好值都变化，渲染端才能刷新
+    expect(res.fileName).toMatch(/^My-Font_1\.[0-9a-f]{8}\.ttf$/)
     expect(res.bytes).toBe(4)
-    const copied = await stat(join(dir, 'fonts', 'My-Font_1.ttf'))
+    const copied = await stat(join(dir, 'fonts', res.fileName))
     expect(copied.isFile()).toBe(true)
   })
 
-  it('背景图落 backgrounds/，重名覆盖不翻倍', async () => {
+  it('背景图落 backgrounds/；同名换内容后文件名跟着变', async () => {
     const dir = await withTempLibrary()
     const source = join(dir, 'paper.png')
     await writeFile(source, 'A')
-    await importReaderAsset('background', source)
+    const first = await importReaderAsset('background', source)
     await writeFile(source, 'BB')
     const again = await importReaderAsset('background', source)
     expect(again.bytes).toBe(2)
-    const copied = await stat(join(dir, 'backgrounds', 'paper.png'))
+    expect(again.fileName).not.toBe(first.fileName)
+    const copied = await stat(join(dir, 'backgrounds', again.fileName))
     expect(copied.isFile()).toBe(true)
   })
 

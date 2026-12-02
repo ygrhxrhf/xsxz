@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, readdir, rm, rename, stat, cp } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, rename, stat, cp, writeFile } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -510,12 +510,15 @@ async function removeIndexItem(bookId: string): Promise<void> {
   await writeIndex({ version: INDEX_VERSION, books, writtenAt: new Date().toISOString(), mtimes })
 }
 
+/** 书库根的非书籍资产目录：阅读器自定义字体与背景图，不按书籍扫描、不计入备份一致性校验。 */
+export const ASSET_DIRECTORIES: ReadonlySet<string> = new Set(['fonts', 'backgrounds'])
+
 export async function rebuildIndex(): Promise<BookListItem[]> {
   const lib = getLibraryPath()
   let entries: string[]
   try {
     entries = (await readdir(lib, { withFileTypes: true }))
-      .filter((d) => d.isDirectory() && !d.name.startsWith('__'))
+      .filter((d) => d.isDirectory() && !d.name.startsWith('__') && !ASSET_DIRECTORIES.has(d.name))
       .map((d) => d.name)
   } catch {
     return []
@@ -2200,7 +2203,10 @@ export interface ReaderAssetImport {
 
 /**
  * 把用户选的字体 / 背景图复制进书库目录，返回安全文件名。
- * 只认纯 ASCII 文件名（与协议白名单同口径），重名覆盖——同一份字体重复导入不翻倍。
+ * 只认纯 ASCII 文件名（与协议白名单同口径）；重名内容覆盖。
+ * 文件名带内容哈希后缀：同名换文件后 URL 与偏好值都会变化，
+ * 渲染端才能感知「这张图/这个字体换了」而不是吃到旧缓存。
+ * 写入走 withLibraryWrite：备份/恢复/迁移期间不落新文件。
  */
 export async function importReaderAsset(kind: ReaderAssetKind, sourcePath: string): Promise<ReaderAssetImport> {
   if (!READER_ASSET_EXT[kind].test(sourcePath)) throw new Error('不支持的文件类型')
@@ -2212,7 +2218,13 @@ export async function importReaderAsset(kind: ReaderAssetKind, sourcePath: strin
   if (!info.isFile()) throw new Error('不是文件')
   if (info.size > READER_ASSET_MAX_BYTES[kind]) throw new Error('文件过大')
   const dir = join(getLibraryPath(), READER_ASSET_DIR[kind])
-  await mkdir(dir, { recursive: true })
-  await copyFile(sourcePath, join(dir, base))
-  return { fileName: base, bytes: info.size }
+  const body = await readFile(sourcePath)
+  const hash = createHash('sha256').update(body).digest('hex').slice(0, 8)
+  const dot = base.lastIndexOf('.')
+  const stored = `${base.slice(0, dot)}.${hash}${base.slice(dot)}`
+  await withLibraryWrite(async () => {
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, stored), body)
+  })
+  return { fileName: stored, bytes: info.size }
 }
