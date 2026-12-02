@@ -624,6 +624,23 @@ export interface ReaderPrefs {
   highlightColor?: string
   /** 高亮色带透明度 0–100；缺省 35。 */
   highlightOpacity?: number
+  /**
+   * 经典模式页边距档位：窄 / 标准 / 宽。只改正文的水平留白；
+   * 缺省 `normal`，旧设置文件缺字段按标准。
+   */
+  pageMargin?: 'narrow' | 'normal' | 'wide'
+  /** 文字间距（px，0–6，0.5 步进）；缺省 0（不加字距）。 */
+  letterSpacing?: number
+  /**
+   * 经典模式自定义背景：纯色或书库 `backgrounds/` 目录里的图片（安全文件名）。
+   * 缺省无（跟随主题纸色）。设置后覆盖主题纸色，夜间主题下仍按主题混合压暗。
+   */
+  customBackground?: { kind: 'color'; color: string } | { kind: 'image'; image: string }
+  /**
+   * 自定义正文字体：书库 `fonts/` 目录里的字体文件安全文件名（经 `spbf-font://u/` 提供）。
+   * 存在时覆盖 `fontFamily` 的取值；删除/清空后回退四族。
+   */
+  customFontName?: string
 }
 
 /** 网页阅读模式的页边距档位。 */
@@ -1791,6 +1808,8 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   hideReaderChrome: true,
   highlightColor: '#ffe45c',
   highlightOpacity: 35,
+  pageMargin: 'normal',
+  letterSpacing: 0,
 }
 
 export const DEFAULT_WEB_READING_PREFS: WebReadingPrefs = {

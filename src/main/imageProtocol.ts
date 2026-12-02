@@ -39,6 +39,26 @@ export function installImageProtocol(): void {
       return notFound()
     }
     // standard scheme 里 `spbf-image://i/<bookId>/<file>` 的 i 是 host，不是路径段。
+    // host `b`：阅读器的自定义背景图，`spbf-image://b/<file>` 直接从书库根的 backgrounds/ 读。
+    if (url.hostname === 'b') {
+      const bgFile = decodeURIComponent(url.pathname.replace(/^\//, ''))
+      if (!SAFE_TOKEN.test(bgFile) || bgFile.startsWith('.')) return notFound()
+      const bgType = MIME[extname(bgFile).toLowerCase()]
+      if (!bgType) return notFound()
+      try {
+        const body = await readFile(join(getLibraryPath(), 'backgrounds', bgFile))
+        return new Response(body as unknown as BodyInit, {
+          headers: {
+            'content-type': bgType,
+            // 背景图按文件名寻址、内容不变，可长缓存；换图即换名。
+            'cache-control': 'public, max-age=31536000, immutable',
+            'access-control-allow-origin': '*',
+          },
+        })
+      } catch {
+        return notFound()
+      }
+    }
     if (url.hostname !== 'i') return notFound()
     const parts = url.pathname.split('/')
     if (parts.length !== 3) return notFound()

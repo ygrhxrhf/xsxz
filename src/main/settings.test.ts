@@ -844,3 +844,36 @@ describe('cover generation prefs', () => {
     expect((await getSettings()).coverGenKeyConfigured).toBe(false)
   })
 })
+
+describe('normalizeReaderPrefs 排版扩展字段（P4）', () => {
+  it('页边距只认三档，缺省 standard', () => {
+    expect(normalizeReaderPrefs(undefined).pageMargin).toBe('normal')
+    expect(normalizeReaderPrefs({ pageMargin: 'wide' }).pageMargin).toBe('wide')
+    expect(normalizeReaderPrefs({ pageMargin: 'huge' }).pageMargin).toBe('normal')
+  })
+
+  it('文字间距夹紧 0–6 并归到 0.5 步进', () => {
+    expect(normalizeReaderPrefs({ letterSpacing: 2.5 }).letterSpacing).toBe(2.5)
+    expect(normalizeReaderPrefs({ letterSpacing: 2.3 }).letterSpacing).toBe(2.5)
+    expect(normalizeReaderPrefs({ letterSpacing: -3 }).letterSpacing).toBe(0)
+    expect(normalizeReaderPrefs({ letterSpacing: 99 }).letterSpacing).toBe(6)
+  })
+
+  it('自定义背景只收合法的纯色或图片文件名，其余丢弃', () => {
+    expect(normalizeReaderPrefs({ customBackground: { kind: 'color', color: '#aabbcc' } }).customBackground).toEqual({
+      kind: 'color', color: '#aabbcc',
+    })
+    expect(normalizeReaderPrefs({ customBackground: { kind: 'image', image: 'paper.webp' } }).customBackground).toEqual({
+      kind: 'image', image: 'paper.webp',
+    })
+    expect(normalizeReaderPrefs({ customBackground: { kind: 'color', color: 'red' } }).customBackground).toBeUndefined()
+    expect(normalizeReaderPrefs({ customBackground: { kind: 'image', image: '../etc/passwd' } }).customBackground).toBeUndefined()
+    expect(normalizeReaderPrefs({ customBackground: 'broken' }).customBackground).toBeUndefined()
+  })
+
+  it('自定义字体文件名走安全名单', () => {
+    expect(normalizeReaderPrefs({ customFontName: 'My-Font_1.otf' }).customFontName).toBe('My-Font_1.otf')
+    expect(normalizeReaderPrefs({ customFontName: '../evil.ttf' }).customFontName).toBeUndefined()
+    expect(normalizeReaderPrefs({ customFontName: 42 }).customFontName).toBeUndefined()
+  })
+})

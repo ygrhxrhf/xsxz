@@ -8,7 +8,7 @@ import { resolveAiTaskInstruction } from '../shared/aiPrompts'
 import { canonicalizeUrl } from '../shared/urlHash'
 import { installAtlasProtocol, registerAtlasScheme } from './atlasProtocol'
 import { installCoverProtocol, registerCoverScheme } from './coverProtocol'
-import { installFontProtocol, registerFontScheme } from './fontProtocol'
+import { installFontProtocol, registerFontScheme, USER_FONT_DIR } from './fontProtocol'
 import { installImageProtocol, registerImageScheme } from './imageProtocol'
 import { installMapProtocol, registerMapScheme } from './mapProtocol'
 import {
@@ -54,6 +54,7 @@ import {
   isBookComplete,
   findExistingBookId,
   normalizeBookHost,
+  getLibraryPath,
   type AiMemoryCollection,
 } from './library'
 import { importTxt } from './importTxt'
@@ -3097,7 +3098,7 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   installCoverProtocol()
   installImageProtocol()
-  installFontProtocol()
+  installFontProtocol(() => join(getLibraryPath(), USER_FONT_DIR))
   installAtlasProtocol()
   installMapProtocol()
   // 订阅自动更新：建运行时再注册频道，因为 registerIpc 要用到它。

@@ -699,6 +699,18 @@ const SPECS: readonly CapabilitySpec[] = [
     exposed: false,
   },
   {
+    channel: 'library.pickReaderAsset',
+    title: '选择阅读器自定义资产',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['disk'],
+    params: obj({ kind: str('font 或 background') }),
+    result: '{ ok: true; fileName: string; bytes: number } 或 { ok: false; message }',
+    description: '不暴露：模态选字体/背景图并复制进书库。替代：无（界面偏好操作）。',
+    coreToolset: false,
+    exposed: false,
+  },
+  {
     channel: 'library.updateChapterBody',
     title: '改写章节正文',
     tier: 'destructive',

@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm, rename, stat, cp } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, rm, rename, stat, cp } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -2180,4 +2180,39 @@ export async function recoverInterruptedStatus(
     fixed += 1
   }
   return fixed
+}
+
+/** 阅读器自定义资产：字体与背景图。文件名白名单与各协议（spbf-font://u、spbf-image://b）一致。 */
+export type ReaderAssetKind = 'font' | 'background'
+
+const READER_ASSET_DIR: Record<ReaderAssetKind, string> = { font: 'fonts', background: 'backgrounds' }
+const READER_ASSET_EXT: Record<ReaderAssetKind, RegExp> = {
+  font: /\.(ttf|otf|woff2)$/i,
+  background: /\.(png|jpe?g|webp|gif|avif)$/i,
+}
+/** 字体可能到 20MB 级（中文全量），背景图一般几 MB；超出即拒绝，防止把书库目录当垃圾场。 */
+const READER_ASSET_MAX_BYTES: Record<ReaderAssetKind, number> = { font: 40 * 1024 * 1024, background: 20 * 1024 * 1024 }
+
+export interface ReaderAssetImport {
+  fileName: string
+  bytes: number
+}
+
+/**
+ * 把用户选的字体 / 背景图复制进书库目录，返回安全文件名。
+ * 只认纯 ASCII 文件名（与协议白名单同口径），重名覆盖——同一份字体重复导入不翻倍。
+ */
+export async function importReaderAsset(kind: ReaderAssetKind, sourcePath: string): Promise<ReaderAssetImport> {
+  if (!READER_ASSET_EXT[kind].test(sourcePath)) throw new Error('不支持的文件类型')
+  const base = sourcePath.split(/[\\/]/).pop() ?? ''
+  if (!/^[A-Za-z0-9._-]+$/.test(base) || base.startsWith('.')) {
+    throw new Error('文件名含特殊字符，请先改成英文数字后重试')
+  }
+  const info = await stat(sourcePath)
+  if (!info.isFile()) throw new Error('不是文件')
+  if (info.size > READER_ASSET_MAX_BYTES[kind]) throw new Error('文件过大')
+  const dir = join(getLibraryPath(), READER_ASSET_DIR[kind])
+  await mkdir(dir, { recursive: true })
+  await copyFile(sourcePath, join(dir, base))
+  return { fileName: base, bytes: info.size }
 }

@@ -204,6 +204,10 @@ const api = {
       ipcRenderer.invoke('library.getReadingStats', { limitDays }) as Promise<
         { ok: true; stats: import('../shared/types').ReadingStatsView } | { ok: false; message: string }
       >,
+    pickReaderAsset: (kind: 'font' | 'background') =>
+      ipcRenderer.invoke('library.pickReaderAsset', { kind }) as Promise<
+        { ok: true; fileName: string; bytes: number } | { ok: false; message: string }
+      >,
     listTrash: () =>
       ipcRenderer.invoke('library.listTrash') as Promise<
         { ok: true; items: import('../shared/types').TrashItem[] } | { ok: false; message: string }

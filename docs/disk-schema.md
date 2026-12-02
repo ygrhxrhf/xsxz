@@ -7,6 +7,8 @@
 ```
 <libraryPath>\
   index.json
+  fonts\                   # 阅读器自定义正文字体（ttf/otf/woff2），经 library.pickReaderAsset 复制；spbf-font://u/<file> 提供
+  backgrounds\             # 阅读器自定义背景图（png/jpg/webp/gif/avif）；spbf-image://b/<file> 提供
   __tmp__\
   __trash__\               # 回收站：删除的书整目录移入 <bookId>-<删除毫秒>；启动时清掉超过 30 天的条目
   <bookId>\
