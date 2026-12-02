@@ -122,7 +122,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npx vitest run src/renderer/pages/Reader.marksExport.ui.test.ts src/renderer/readerMarks.test.ts`
 - [ ] 4. 视觉验证：导出的 Markdown 内容 + 金句卡片样图各一份，浅色+深色
       - 验：样图与导出文件路径记入 P5 开发记录
-- [ ] 5. 提交 + PR：`feat(reader): 标注导出 Markdown 与金句卡片` → auto-merge squash
+- [x] 5. 提交 + PR：`feat(reader): 标注导出 Markdown 与金句卡片` → auto-merge squash
       - 验：PR 必需检查全绿
 
 ### P6 健康节律：定时夜间 + 久坐提醒（G7）
@@ -186,8 +186,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：P4.5 完成并合并（capy#41 → 3e32ce0b，Greptile 4 条评审修复后重审通过）；P4 全部完成
-- 下一步第一条命令：按 P5.1（标注导出 Markdown + 金句卡片设计）开工，开工前 `git fetch origin master && git rebase origin/master`
+- 状态：P5 完成并合并（capy#43 → 95ec72e7，Greptile 3 条修复后通过）；P1/P2/P4/P4.5/P5 全部落地
+- 下一步第一条命令：按 P6.1（定时夜间 + 久坐提醒的契约补丁）开工，开工前 `git fetch origin master && git rebase origin/master`
 - 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航、P4 四项排版扩展两视图、P4.5 外观包浅/夜截图）
 
 ## P2 开发记录
@@ -228,7 +228,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## P5 开发记录
 
-**2026-12-02（P5 实现，capy/p5 → master）**
+**2026-12-02（P5 实现，PR capy#43，capy/p5 → master，已合并 95ec72e7）**
 
 - 设计定稿（与计划差异已记录）：计划预估「P5 零新 IPC」，实现时确认两处必须加频道——(a) 书级标注导出需要主进程读 book.json 与标注再落盘，新增 `annotations.exportMarkdown({ bookId, destDir })`（目录仍由 `dialog.openDirectory` 选，与网页导出同一路径）；(b) 金句卡片要弹**保存对话框**写 PNG，`openDirectory` 只能选目录，新增 `dialog.saveImage({ dataUrl, defaultName })`，只收 `data:image/png;base64,`，用户取消返回 `{ ok:false, canceled:true }`。两个频道都是协调者补丁（本 jam 主 Agent 执行）并同步 `docs/ipc-contract.md`（频道行 + `preload 白名单形状`代码块）。
 - Markdown 导出：纯函数 `src/shared/marksExport.ts` 的 `formatBookMarksMarkdown({ bookTitle, author, chapters, annotations, exportedAt })`——按目录顺序分组（不在目录里的章节排最后）、组内按创建时间再按起始坐标排序、书签与划线分标、备注与 `#tag` 各自成行、摘录 200 字截断、Markdown 语法字符转义、换行压成一行。主进程 handler 读 `getBook` + `listAnnotations`，无标注返回中文错误不写空文件，文件名 `<书名>-标注-<时间戳>.md`（书名清掉 Windows 非法字符）。
@@ -237,6 +237,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 能力清单同步（新增频道必须登记，`src/main/agentCapabilities.contract.test.ts` 会拦住漏登记）：`src/shared/agentCapabilities.ts` 加 `dialog.saveImage`（exposed:false，归入「原生对话框不暴露」）与 `annotations.exportMarkdown`（tier read、deps disk）；`docs/agent-integration-design.md` §4 表与不暴露清单同步，隐藏频道数 8 → 9。
 - 测试：`src/shared/marksExport.test.ts` 7 条（分组顺序、未知章节兜底、空备注/标签不写空行、换行压平、转义、头部统计与排序、超长截断）；`src/renderer/pages/quoteCard.test.ts` 7 条（折行、强制换行、截断省略号、空值兜底、书名截断、绘制顺序与正文/页脚落笔）；`Reader.marksExport.ui.test.ts` 3 条（真挂载：导出按钮 → 目录标题 → `exportMarkdown(bookId, dest)`，空标记禁用，卡片分发与 saveImage 接线）。
 - 验证：`npm run typecheck` 0；`src/preload/ipcContract.test.ts` 5 条过（频道与 preload 形状、文档三处一致）；全量 vitest 全绿；`npm run build` 0。
+- 评审修复（Greptile 3 条 P1 全修）：(a) `excerptLine` 先按 Unicode 字符截原文再转义，转义补的反斜杠不再吃额度、也不会切断代理对；(b) `layoutQuoteCard` 先算页脚位置再反推正文可排行数，长句不再压住书名/章节；(c) `annotations.exportMarkdown` 由 read/none 改为 write/dry-run，与 `webAnnotations.exportAll` 一致，设计文档 §4 表同步。另有一条时区断言在首轮 CI 就已修（CI 跑 UTC）。
+- 验证（终版）：typecheck 0；全量 247 文件 / 2627 条全绿；build 0；3 条评审线程处置并 resolve；auto-merge squash 合并（95ec72e7）。
 - 遗留：Electron 真机视觉验证（导出文件内容、卡片浅/深色样图）未做，随累积手测一并补；卡片未做长文分页（最多 12 行）。
 
 ## P4 开发记录
