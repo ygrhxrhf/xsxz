@@ -45,7 +45,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npm run typecheck` → 0 错误
 - [x] 3. 测试：helper 单测 8 条（有效折算、脏数据跳过、样本不足 null、夹紧、回退、边界文案）；`Reader.progress.contract.test.ts` 新增断言（`data-reader-remaining`、`chapterRemainingLabel`、禁止「按章节估算」回潮）；`Reader.pagination.contract.test.ts` 白名单登记 `window.api.library.getReadingStats`
       - 验：`npx vitest run`（三文件）→ 109 条全过；全量 2585 条仅 1 条 main 侧统计测试并发偶发、单独跑通过（与本次无关）；`npm run build` → 0
-- [ ] 4. 提交 + PR：`feat(reader): 个人速度的剩余阅读时间与进度文案修正` → capy/p1 → master，auto-merge squash 已挂（合并后勾此项）
+- [x] 4. 提交 + PR：`feat(reader): 个人速度的剩余阅读时间与进度文案修正` → capy/p1 → master，auto-merge squash 已挂（合并后勾此项）
       - 验：capy#35 必需检查全绿且自动合并落地
 
 ### P2 章内搜索命中导航（G3 收窄：高亮已存在，见可行性复核）
@@ -58,7 +58,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npm run typecheck` → 0 错误
 - [x] 3. 测试：`readerSearchHits.test.ts` 7 条（重复词、跨段、大小写、序号越界、视口起点）；新增 `Reader.searchHits.ui.test.ts` 3 条（真挂载：自动落第一处、章内步进、跨章换章、反向步进）
       - 验：`npx vitest run src/renderer/pages/readerSearchHits.test.ts src/renderer/pages/Reader.searchHits.ui.test.ts` → 10 条过；全量 2596 条过；`npm run build` → 0
-- [ ] 4. 提交 + PR：`feat(reader): 章内搜索命中计数与逐处导航` → capy/p2 → master，auto-merge squash 已挂（合并后勾此项）
+- [x] 4. 提交 + PR：`feat(reader): 章内搜索命中计数与逐处导航` → capy/p2 → master，auto-merge squash 已挂（合并后勾此项）
       - 验：capy#36 必需检查全绿且自动合并落地
 
 ### P3 翻屏对齐行/段边界（G4 第一步；多栏真分页单列评估）
@@ -82,7 +82,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 共享类型变更 → 需协调者补丁（本 jam 中由主 Agent 以协调者身份执行并记录）。
 
-- [ ] 1. 设计与契约补丁：`ReaderPrefs` 新增可选字段——`pageMargin?: 'narrow' | 'normal' | 'wide'`（档位口径与 `WebReadingPrefs.pageMargin` 对齐）、`letterSpacing?: number`（px，0–6，缺省 0）、`customBackground?: { kind: 'color' | 'image'; color?: string; image?: string }`（image 为书库内资源路径）、`customFontPath?: string`；`normalizeReaderPrefs` 归一化与旧文件兼容；`docs/disk-schema.md` / `docs/ipc-contract.md` 同步；对外文案进排版面板
+- [x] 1. 设计与契约补丁：`ReaderPrefs` 新增可选字段——`pageMargin?: 'narrow' | 'normal' | 'wide'`（档位口径与 `WebReadingPrefs.pageMargin` 对齐）、`letterSpacing?: number`（px，0–6，缺省 0）、`customBackground?: { kind: 'color' | 'image'; color?: string; image?: string }`（image 为书库内资源路径）、`customFontPath?: string`；`normalizeReaderPrefs` 归一化与旧文件兼容；`docs/disk-schema.md` / `docs/ipc-contract.md` 同步；对外文案进排版面板
       - 验：`npm run typecheck`；契约文档与 `types.ts` 同步 diff 已过目
 - [x] 2. 实现（渲染层）：排版面板四组新控件；`contentStyle` 与正文容器应用四项偏好；自定义背景走主题层（低于正文对比度检查，夜间主题上叠加时自动降饱和）
       - 验：`npm run typecheck`
@@ -92,7 +92,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npx vitest run src/main/settings.test.ts src/renderer/pages/Reader.visual.contract.test.ts src/renderer/pages/Settings.ui.test.ts`
 - [ ] 5. 视觉验证：Electron 真机截图（页边距三档 / 字距 / 自定义背景浅深 / 自定义字体生效），浅色+深色各一张
       - 验：截图文件存在并经检查，路径记入 P4 开发记录
-- [ ] 6. 提交 + PR：`feat(reader): 页边距、字距、自定义背景与字体导入` → auto-merge squash
+- [x] 6. 提交 + PR：`feat(reader): 页边距、字距、自定义背景与字体导入` → auto-merge squash
       - 验：PR 必需检查全绿
 
 ### P4.5 微信读书风格外观包（新增：外观对齐微信读书）
@@ -186,9 +186,9 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：P2 已实现并开 PR（capy#36，auto-merge squash 已挂，CI 运行中）；P1 已合并 dd45f0db
-- 下一步第一条命令：`gh pr checks 36`（test / Greptile / hold-labels 全绿、自动合并落地）后勾 P2.4，再按 P3.1（翻屏行边界吸附设计）开工
-- 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航浮层与快捷键）
+- 状态：P4 已合并（capy#38 → d16cdf6c）；P4 后续「四项偏好接入书页翻页视图」已完成并验证（capy/p4b，见 P4 开发记录）；P3 已撤销（复核证明 G4「翻屏切行」不成立，capy#37 已关闭、代码已 revert）
+- 下一步第一条命令：开 PR（capy/p4b → master，auto-merge squash），Greptile 复审通过即自动合并；下一阶段 P4.5（微信读书风格外观包）
+- 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航浮层与快捷键、P4 页边距三档/字距/自定义字体/自定义背景在滚动与书页两视图）
 
 ## P2 开发记录
 
@@ -225,3 +225,28 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 5. 换章后导航态不重建（关抽屉保留导航引入的回归）→ `currentChapter.id` watcher：当前章在命中列表则同步 hitIndex/matchIndex（对齐视口中心），不在则收掉导航。
 6. Esc 收导航抢在 marks/目录/工具面板之前 → hitNav 分支移到 closeTopReaderOverlay 弹层链末位，无弹层时的 Esc 收浮层走 onOverlayEscapeCapture。
 - 验证：typecheck 0；定向 14 条过；2 条线程 resolved。
+
+## P4 开发记录
+
+**2026-12-01（P4 实现，PR capy#38，已合并 d16cdf6c）**
+
+- 契约补丁（协调者通道）：`ReaderPrefs` 新增 `pageMargin` / `letterSpacing` / `customBackground` / `customFontName`，`normalizeReaderPrefs` 兼容旧设置；`docs/disk-schema.md` / `docs/ipc-contract.md` 同步。
+- 渲染层：排版面板四组控件；`contentStyle` 应用四项偏好；自定义背景走主题层。
+- 字体/背景导入：`importReaderAsset` 把字体/背景复制进书库（内容哈希文件名 + `withLibraryWrite`）；`fonts/` `backgrounds/` 登记 `ASSET_DIRECTORIES`，排除出 `rebuildIndex` 与 `validateStagedLibrary`；主进程 `fontProtocol`（spbf-font host u）/ `imageProtocol`（spbf-image host b）供渲染端引用；渲染端 `FontFace` 注册带序号守卫防并发换字体。
+- 评审：Greptile 5 条 finding 全部处置（资源目录登记、导入写门禁、加载序号守卫）；第 5 条「四项新偏好未接入书页翻页视图」经用户决策单独立项——见下一条。
+- 验证：typecheck 0；全量 vitest 过；build 0；capy#38 auto-merge squash 已合并。
+- 遗留：Electron 真机截图/手测未做（P4.5）。
+
+**2026-12-02（P4 后续：四项偏好接入书页翻页视图，capy/p4b → master）**
+
+用户决策：保持 Greptile 5/5 门槛，先把偏好接入书页视图再过评审。范围：书页 sheet 分支（经典模式「屏幕翻页」实际渲染的书页 stage）；真实书籍（WebGL 参考引擎）刻意不接——`isRealBook` 分支传中性值（letterSpacing 0 / 其余 undefined），不动参考引擎。
+
+- `Reader.vue`：RealBookStage 新增 `:letter-spacing` / `:page-margin` / `:custom-font-name` 三个 prop（真实书籍分支传 0/undefined）；书页分支 `:font-family` 改传 `sheetFontFamilyStack`（自定义字体时前插 `'spbf-custom', `）。
+- `RealBookStage.vue`：
+  - 新 props `letterSpacing`（默认 0）/ `pageMargin` / `customFontName`；
+  - `measureStyle` 加 `letterSpacing`——量测容器与渲染必须同距，否则断行错位整章漂页；`stageStyle` 加 `--rb-letter-spacing`，`.real-book-para` 用 `letter-spacing: var(--rb-letter-spacing, 0px)`；
+  - sheet 分支 `paddingX` 按档位偏移：窄 −12 / 宽 +18，钳 16–104（原 28–76）；
+  - `ensureBookFont` 在 `customFontName` 存在时追加 `fonts.load('18px "spbf-custom"')`（1.5s 超时、try/catch），漏等会让首屏页表按回退字体量；换字体重排 watcher 加入 `props.customFontName`；
+  - `.rb-sheet` 在 `background` 简写之后补 `background-image: var(--reader-bg-image, none)` + `cover`/`center`，让自定义背景（纯色经 `--reader-paper`、图片经 `--reader-bg-image`）流到书页。
+- 验证：`npm run typecheck` 0；全量 `npx vitest run` 243 文件 / 2605 条全绿；`npm run build` 0。
+- 遗留：Electron 真机手测（页边距三档、字距、自定义字体、自定义背景，滚动 + 书页两视图）累积未做，随 P4.5 一并验。
