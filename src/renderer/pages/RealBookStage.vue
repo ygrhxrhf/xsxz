@@ -99,6 +99,8 @@ const props = withDefaults(defineProps<{
   pageMargin?: 'narrow' | 'normal' | 'wide'
   /** 自定义正文字体的书库文件名：ensureBookFont 会等它就位再重排 */
   customFontName?: string
+  /** 父级自定义字体注册完成的版本号：注册/撤下/失败各自增一次，触发重排版 */
+  customFontReady?: number
   /** 段间距（em） */
   paragraphGap?: number
   /** 页眉（章节眉题）；单行省略，长度不影响排版 */
@@ -177,6 +179,7 @@ const props = withDefaults(defineProps<{
   lineHeight: 1.8,
   fontFamily: 'serif',
   letterSpacing: 0,
+  customFontReady: 0,
   paragraphGap: 0.45,
   chapterTitle: '',
   headHeight: 0,
@@ -2050,6 +2053,8 @@ watch(
     layoutFontSize.value,
     props.lineHeight,
     props.fontFamily,
+    props.letterSpacing,
+    props.pageMargin,
     props.paragraphGap,
     props.notes,
     props.showNotes,
@@ -2069,8 +2074,10 @@ watch(
 )
 
 // 换书页字体/字号时要重新等分片：先按回退字体量出来的页表会在字体就位后整体跳。
+// customFontReady 是父级注册完成的版本号：stage 自己的 fonts.load 等不到还没注册的字面，
+// 注册完成（或注册失败回退）后必须由这个信号触发重新等分与重排。
 watch(
-  () => [props.fontFamily, props.customFontName, layoutFontSize.value],
+  () => [props.fontFamily, props.customFontName, props.customFontReady, layoutFontSize.value],
   () => {
     if (typeof document === 'undefined' || !document.fonts?.load) return
     fontsPrimed.value = false

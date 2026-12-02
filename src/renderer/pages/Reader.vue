@@ -1981,22 +1981,32 @@ watch(searchQuery, () => {
 })
 // 自定义字体经 spbf-font://u/ 提供的主进程协议加载：换名或清空就撤下旧字体再注册新的。
 // 序号守卫：慢加载的旧字体回来时名字已换，不得再注册（否则残留多个 spbf-custom 字面）。
+// customFontReady 是注册完成信号（含撤下/失败），书页 stage 等不到未注册字面的 fonts.load，
+// 靠它触发重排版。
 let customFontLoadSeq = 0
+const customFontReady = ref(0)
 watch(customFontName, async (name) => {
   const seq = ++customFontLoadSeq
   if (loadedCustomFont) {
     document.fonts.delete(loadedCustomFont)
     loadedCustomFont = null
   }
-  if (!name) return
+  if (!name) {
+    customFontReady.value++
+    return
+  }
   try {
     const face = new FontFace('spbf-custom', `url(spbf-font://u/${encodeURIComponent(name)})`)
     await face.load()
     if (seq !== customFontLoadSeq) return
     document.fonts.add(face)
     loadedCustomFont = face
+    customFontReady.value++
   } catch {
-    if (seq === customFontLoadSeq) message.warning('自定义字体加载失败，已回退默认字体')
+    if (seq === customFontLoadSeq) {
+      message.warning('自定义字体加载失败，已回退默认字体')
+      customFontReady.value++
+    }
   }
 })
 // 换章后导航态必须跟着重建：章内命中列表按新章正文就地枚举，
@@ -5201,6 +5211,7 @@ onUnmounted(() => {
             :letter-spacing="isRealBook ? 0 : letterSpacing"
             :page-margin="isRealBook ? undefined : pageMargin"
             :custom-font-name="isRealBook ? undefined : customFontName"
+            :custom-font-ready="isRealBook ? 0 : customFontReady"
             :paragraph-gap="spacingEmValues[paragraphSpacing]"
             :notes="realBookInlineNotes"
             :show-notes="showInlineNotes"
