@@ -144,6 +144,7 @@ import {
   type SearchMatch,
 } from './readerSearchHits'
 import { SEL_ACTION_ICON, useReaderSelection } from './readerSelection'
+import { renderQuoteCardPng } from './quoteCard'
 import { useReaderAssistant, fetchCachedChapterMindmap, requestChapterAiMindmap } from './readerAssistant'
 import { selectionRangeOffsets } from './selectionOffsets'
 import type { Annotation, BookSearchHit } from '@shared/types'
@@ -1243,8 +1244,52 @@ function runSelectionAction(id: import('./readerSelection').SelectionActionId) {
     case 'who': void askSelectedText('person'); return
     case 'backstory': void askSelectedText('backstory'); return
     case 'relations': openMemoryGraphAt(selectedExcerpt.value); return
+    case 'card': void exportQuoteCard(); return
     case 'chat': void askSelectionInAgent(); return
   }
+}
+
+/**
+ * 金句卡片：把选中句画成 PNG 再弹保存框。配色跟随当前阅读主题，
+ * 所以夜间主题导出的也是深色卡片；画布拿不到 2d 上下文时提示而不是静默失败。
+ */
+async function exportQuoteCard() {
+  const quote = (selectedExcerpt.value || getSelectedText()).trim()
+  if (!quote) {
+    message.warning('先选中要成卡的句子')
+    return
+  }
+  const colors = READER_THEME_COLORS[theme.value]
+  const dataUrl = renderQuoteCardPng({
+    quote,
+    bookTitle: book.value?.title ?? '',
+    author: book.value?.author,
+    chapterTitle: currentChapter.value?.title,
+    colors: { paper: colors.paper, text: colors.text },
+  })
+  if (!dataUrl) {
+    message.error('当前环境无法生成卡片')
+    return
+  }
+  const res = await window.api.dialog.saveImage(dataUrl, `${book.value?.title || '金句'}卡片`)
+  if (res.ok) {
+    showSelPopup.value = false
+    message.success('金句卡片已保存')
+  } else if (!('canceled' in res) || !res.canceled) {
+    message.error(('message' in res && res.message) || '卡片保存失败')
+  }
+}
+
+/** 标记抽屉的「导出标注」：选目录后由主进程按章节分组落成 Markdown。 */
+async function exportMarksMarkdown() {
+  const bookId = book.value?.id
+  if (!bookId) return
+  const { filePaths } = await window.api.dialog.openDirectory('选择标注导出目录')
+  const dest = filePaths?.[0]
+  if (!dest) return
+  const res = await window.api.annotations.exportMarkdown(bookId, dest)
+  if (res.ok) message.success(`已导出 ${res.count} 条标注到 ${res.path}`)
+  else message.error(res.message || '导出失败')
 }
 
 /**
@@ -6769,6 +6814,7 @@ onUnmounted(() => {
         <n-config-provider abstract :theme="realBookDrawerTheme" :theme-overrides="realBookDrawerThemeOverrides">
         <n-drawer-content :class="{ 'reader-drawer-realbook': isRealBook }" title="标记" closable>
           <n-button block secondary style="margin-bottom:12px" @click="showMap = true">书中地图</n-button>
+          <n-button block secondary style="margin-bottom:12px" :disabled="!sortedMarks.length" @click="exportMarksMarkdown">导出标注（Markdown）</n-button>
           <n-popconfirm v-if="chapterBookmark" positive-text="删除" negative-text="取消" @positive-click="toggleBookmark">
             删除这条书签？删除后无法恢复。
             <template #trigger><n-button block type="warning" style="margin-bottom:12px">移除本章书签</n-button></template>

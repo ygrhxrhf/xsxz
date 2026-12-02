@@ -26,8 +26,9 @@
 | `dialog.openFile` | invoke | 无 | `{ filePaths: string[] }` |
 | `dialog.openDirectory` | invoke | `{ title?: string }` | `{ filePaths: string[] }` |
 | `dialog.openZip` | invoke | 无 | `{ filePaths: string[] }` |
+| `dialog.saveImage` | invoke | `{ dataUrl: string; defaultName?: string }` | `{ ok: true; path: string } \| { ok: false; message?: string; canceled?: boolean }` |
 
-`openFile` 用于导入 txt / epub。`openDirectory` 用于选择书库根目录，也用于本机导出 txt / epub 与书库备份的目标目录；调用方通过 `title` 说明用途（如「选择导出目录」「选择备份目录」「选择书库目录」），主进程校验为非空字符串后回退默认标题。`openZip` 用于选择书库备份文件（zip 过滤）。主进程打开原生对话框。
+`openFile` 用于导入 txt / epub。`openDirectory` 用于选择书库根目录，也用于本机导出 txt / epub 与书库备份的目标目录；调用方通过 `title` 说明用途（如「选择导出目录」「选择备份目录」「选择书库目录」），主进程校验为非空字符串后回退默认标题。`openZip` 用于选择书库备份文件（zip 过滤）。`saveImage` 用于保存金句卡片：渲染端把画好的 PNG 以 `data:image/png;base64,` 形式传入（其他格式一律拒收），主进程弹保存对话框写入用户选的路径，用户取消时返回 `{ ok: false, canceled: true }`。主进程打开原生对话框。
 
 ---
 
@@ -531,6 +532,7 @@
 | `annotations.add` | invoke | `Annotation` 草稿（无 id/createdAt） | `{ ok: true; item: Annotation } \| { ok: false; message: string }` |
 | `annotations.update` | invoke | `{ bookId: string; annotationId: string; patch: { note?; noteSource?; start?; end?; tags?; color? } }` | `{ ok: true; item: Annotation } \| { ok: false; message: string }` |
 | `annotations.remove` | invoke | `{ bookId: string; annotationId: string }` | `{ ok: true } \| { ok: false; message: string }` |
+| `annotations.exportMarkdown` | invoke | `{ bookId: string; destDir: string }` | `{ ok: true; path: string; count: number } \| { ok: false; message: string }` |
 
 落盘每书 `<bookDir>/annotations.json`，写操作走 per-book 锁。坐标以「规范化正文」（按空行切段、丢空段后以 `\n\n` 连接）为准；划线必带原文摘录用于漂移校正（AI 清正文后由渲染层重定位并回写新坐标）。章节不存在、坐标非法、划线无摘录都会返回中文错误。
 
@@ -674,7 +676,7 @@ A1.1 只冻结以上类型、频道与白名单形状；handler 与 preload 方�
 ```ts
 window.api = {
   agentAudit: { list },
-  dialog: { openFile, openDirectory, openZip },
+  dialog: { openFile, openDirectory, openZip, saveImage },
   tts: { getPosition, setPosition, synthesize, cancel },
   browse: { load, back, forward, reload, stop, setBounds, setVisible, resume, zoom, readingPage, setReadingMode, chapter, prefetchChapter, chapterCatalog, saveReadingPos, getReadingPos, find, stopFind, hide, onFindResult, onShortcut, onUrl, onState, onReadingChapter },
   shelf: { list, add, remove, refresh, refreshAll, setProgress, chapters, onChanged },
@@ -692,7 +694,7 @@ window.api = {
   ima: { testConnection, listKnowledgeBases },
   backup: { create, restore, runAuto },
   ocr: { status },
-  annotations: { list, add, update, remove },
+  annotations: { list, add, update, remove, exportMarkdown },
   webAnnotations: { list, add, update, remove, exportAll },
   siteRules: { list, preview, upsert, remove },
   ai: { clean, getChat, listThreads, createThread, deleteThread, clearChat, replaceChat, test, listModels, summarizeChapter, chapterNote, chapterNotes, saveChapterNote, storySoFar, getSummaries, chatStream, agentChat, generalChat, translateStream, explainText, getMemory, updateMemory, rebuildMemory, rebuildMemoryFrom, markMemoryInaccurate, correctCharacterAliases, correctMemorySummary, getMaterialCoverage, chapterFinished, followSet, followRetry, getUsage, semanticIndexStatus, semanticIndexSet, findScenes, resumeCard, timeline, extractPlaces, getMindmap, generateMindmap, generateResumeCard, retrySave, cancel, onChunk, onStage, onBudget, onExternalSources, onDone },

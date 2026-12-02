@@ -10,7 +10,11 @@
  */
 
 import type { Annotation, AnnotationUpdate, WebAnnotation, WebAnnotationUpdate } from '../../shared/types'
+import { formatBookMarksMarkdown } from '../../shared/marksExport'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { addAnnotation, listAnnotations, removeAnnotation, updateAnnotation } from '../annotations'
+import { atomicWriteText, getBook } from '../library'
 import { addWebAnnotation, exportAllWebAnnotations, listWebAnnotations, removeWebAnnotation, updateWebAnnotation } from '../webAnnotations'
 import type { IpcRegistrar } from './libraryIpc'
 
@@ -52,6 +56,32 @@ export function registerAnnotationsIpc(register: IpcRegistrar): void {
     try {
       await removeAnnotation(args.bookId, args.annotationId)
       return { ok: true }
+    } catch (e: unknown) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+  })
+
+  register('annotations.exportMarkdown', async (_e, args: { bookId?: string; destDir?: string }) => {
+    try {
+      const bookId = args?.bookId
+      const destDir = args?.destDir
+      if (typeof bookId !== 'string' || !bookId.trim()) return { ok: false, message: '没有打开的书' }
+      if (typeof destDir !== 'string' || !destDir.trim()) return { ok: false, message: '未选择导出目录' }
+      const items = await listAnnotations(bookId)
+      if (!items.length) return { ok: false, message: '这本书还没有可导出的标注' }
+      const book = await getBook(bookId)
+      const text = formatBookMarksMarkdown({
+        bookTitle: book.title,
+        author: book.author,
+        chapters: book.chapters,
+        annotations: items,
+      })
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
+      const safeTitle = (book.title || 'book').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)
+      const path = join(destDir, `${safeTitle}-标注-${stamp}.md`)
+      await mkdir(destDir, { recursive: true })
+      await atomicWriteText(path, text)
+      return { ok: true, path, count: items.length }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }

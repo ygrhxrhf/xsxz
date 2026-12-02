@@ -102,6 +102,10 @@ const api = {
     openFile: () => ipcRenderer.invoke('dialog.openFile') as Promise<{ filePaths: string[] }>,
     openDirectory: (title?: string) => ipcRenderer.invoke('dialog.openDirectory', { title }) as Promise<{ filePaths: string[] }>,
     openZip: () => ipcRenderer.invoke('dialog.openZip') as Promise<{ filePaths: string[] }>,
+    saveImage: (dataUrl: string, defaultName?: string) =>
+      ipcRenderer.invoke('dialog.saveImage', { dataUrl, defaultName }) as Promise<
+        { ok: true; path: string } | { ok: false; message?: string; canceled?: boolean }
+      >,
   },
   tts: {
     getPosition: (bookId: string) => ipcRenderer.invoke('tts.getPosition', { bookId }) as Promise<TtsPosition | null>,
@@ -424,6 +428,10 @@ const api = {
       >,
     remove: (bookId: string, annotationId: string) =>
       ipcRenderer.invoke('annotations.remove', { bookId, annotationId }) as Promise<{ ok: true } | { ok: false; message: string }>,
+    exportMarkdown: (bookId: string, destDir: string) =>
+      ipcRenderer.invoke('annotations.exportMarkdown', { bookId, destDir }) as Promise<
+        { ok: true; path: string; count: number } | { ok: false; message: string }
+      >,
   },
   /** 网页阅读模式的标注：归属键是规范化章节地址，不是书库 bookId。 */
   webAnnotations: {

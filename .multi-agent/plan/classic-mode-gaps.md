@@ -114,11 +114,11 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 先例已在：网页标注导出 Markdown（M3.2b，`dialog.openDirectory` 路径）。
 
-- [ ] 1. 设计：复用网页侧导出模式——(a) 书级标注导出 Markdown（划线+备注，按章节分组，含书名/章节/时间），走已有目录选择 IPC；(b) 金句卡片：选区工具条新增「生成卡片」，Canvas 离屏渲染高亮句 + 书名/作者 + 主题底色（跟随当前阅读主题），输出 PNG 保存对话框。零新依赖
+- [x] 1. 设计：复用网页侧导出模式——(a) 书级标注导出 Markdown（划线+备注，按章节分组，含书名/章节/时间），走已有目录选择 IPC；(b) 金句卡片：选区工具条新增「生成卡片」，Canvas 离屏渲染高亮句 + 书名/作者 + 主题底色（跟随当前阅读主题），输出 PNG 保存对话框。零新依赖
       - 验：设计结论写入本文件 P5 开发记录
-- [ ] 2. 实现：导出 Markdown 生成纯函数（带单测）+ Reader 标记抽屉入口；卡片渲染函数（`renderer` 内 canvas，带单测逻辑部分）+ 选区工具条入口 + 保存
+- [x] 2. 实现：导出 Markdown 生成纯函数（带单测）+ Reader 标记抽屉入口；卡片渲染函数（`renderer` 内 canvas，带单测逻辑部分）+ 选区工具条入口 + 保存
       - 验：`npm run typecheck`
-- [ ] 3. 测试：导出格式单测（空备注、无章节标题、特殊字符转义）；新增 `Reader.marksExport.ui.test.ts`
+- [x] 3. 测试：导出格式单测（空备注、无章节标题、特殊字符转义）；新增 `Reader.marksExport.ui.test.ts`
       - 验：`npx vitest run src/renderer/pages/Reader.marksExport.ui.test.ts src/renderer/readerMarks.test.ts`
 - [ ] 4. 视觉验证：导出的 Markdown 内容 + 金句卡片样图各一份，浅色+深色
       - 验：样图与导出文件路径记入 P5 开发记录
@@ -225,6 +225,19 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 5. 换章后导航态不重建（关抽屉保留导航引入的回归）→ `currentChapter.id` watcher：当前章在命中列表则同步 hitIndex/matchIndex（对齐视口中心），不在则收掉导航。
 6. Esc 收导航抢在 marks/目录/工具面板之前 → hitNav 分支移到 closeTopReaderOverlay 弹层链末位，无弹层时的 Esc 收浮层走 onOverlayEscapeCapture。
 - 验证：typecheck 0；定向 14 条过；2 条线程 resolved。
+
+## P5 开发记录
+
+**2026-12-02（P5 实现，capy/p5 → master）**
+
+- 设计定稿（与计划差异已记录）：计划预估「P5 零新 IPC」，实现时确认两处必须加频道——(a) 书级标注导出需要主进程读 book.json 与标注再落盘，新增 `annotations.exportMarkdown({ bookId, destDir })`（目录仍由 `dialog.openDirectory` 选，与网页导出同一路径）；(b) 金句卡片要弹**保存对话框**写 PNG，`openDirectory` 只能选目录，新增 `dialog.saveImage({ dataUrl, defaultName })`，只收 `data:image/png;base64,`，用户取消返回 `{ ok:false, canceled:true }`。两个频道都是协调者补丁（本 jam 主 Agent 执行）并同步 `docs/ipc-contract.md`（频道行 + `preload 白名单形状`代码块）。
+- Markdown 导出：纯函数 `src/shared/marksExport.ts` 的 `formatBookMarksMarkdown({ bookTitle, author, chapters, annotations, exportedAt })`——按目录顺序分组（不在目录里的章节排最后）、组内按创建时间再按起始坐标排序、书签与划线分标、备注与 `#tag` 各自成行、摘录 200 字截断、Markdown 语法字符转义、换行压成一行。主进程 handler 读 `getBook` + `listAnnotations`，无标注返回中文错误不写空文件，文件名 `<书名>-标注-<时间戳>.md`（书名清掉 Windows 非法字符）。
+- 金句卡片：`src/renderer/pages/quoteCard.ts` 拆「排版」与「绘制」——`wrapQuoteLines` / `layoutQuoteCard` 是纯函数（CJK 全宽、西文半宽估算宽度，正文最多 12 行、超出末行加省略号，书名/作者/章节行超宽同样截断），`drawQuoteCard(ctx, layout)` 只吃排版结果，`renderQuoteCardPng` 在渲染端 canvas 上出 data URL、拿不到 2d 上下文返回 null。配色跟随当前阅读主题（`READER_THEME_COLORS[theme]`），所以夜间主题导出的是深色卡片。
+- 入口：划词动作新增 `card`「生成金句卡片」（`readerSelection.ts` 的动作表与图标，`runSelectionAction` 分发到 `exportQuoteCard`，保存成功自动收起浮层）；标记抽屉新增「导出标注（Markdown）」按钮（无标记时禁用）。
+- 能力清单同步（新增频道必须登记，`src/main/agentCapabilities.contract.test.ts` 会拦住漏登记）：`src/shared/agentCapabilities.ts` 加 `dialog.saveImage`（exposed:false，归入「原生对话框不暴露」）与 `annotations.exportMarkdown`（tier read、deps disk）；`docs/agent-integration-design.md` §4 表与不暴露清单同步，隐藏频道数 8 → 9。
+- 测试：`src/shared/marksExport.test.ts` 7 条（分组顺序、未知章节兜底、空备注/标签不写空行、换行压平、转义、头部统计与排序、超长截断）；`src/renderer/pages/quoteCard.test.ts` 7 条（折行、强制换行、截断省略号、空值兜底、书名截断、绘制顺序与正文/页脚落笔）；`Reader.marksExport.ui.test.ts` 3 条（真挂载：导出按钮 → 目录标题 → `exportMarkdown(bookId, dest)`，空标记禁用，卡片分发与 saveImage 接线）。
+- 验证：`npm run typecheck` 0；`src/preload/ipcContract.test.ts` 5 条过（频道与 preload 形状、文档三处一致）；全量 vitest 全绿；`npm run build` 0。
+- 遗留：Electron 真机视觉验证（导出文件内容、卡片浅/深色样图）未做，随累积手测一并补；卡片未做长文分页（最多 12 行）。
 
 ## P4 开发记录
 

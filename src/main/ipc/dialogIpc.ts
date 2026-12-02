@@ -6,6 +6,7 @@
  * 绝不退化成无父窗的对话框（那会跑到任务栏后面去）。
  */
 
+import { writeFile } from 'node:fs/promises'
 import { dialog } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type { IpcRegistrar } from './libraryIpc'
@@ -52,5 +53,31 @@ export function registerDialogIpc(register: IpcRegistrar, deps: DialogIpcDeps): 
       properties: ['openDirectory', 'createDirectory'],
     })
     return { filePaths: result.filePaths }
+  })
+  // 金句卡片导出：渲染端画好 PNG（data URL），这里弹保存框并落盘。
+  // 只接受 PNG data URL，避免把任意二进制经 IPC 写到用户选的位置。
+  register('dialog.saveImage', async (_e, unsafePayload?: unknown) => {
+    const parent = getParentWindow()
+    if (!parent) return { ok: false, message: '窗口不可用' }
+    const payload = unsafePayload && typeof unsafePayload === 'object'
+      ? (unsafePayload as { dataUrl?: unknown; defaultName?: unknown })
+      : {}
+    const dataUrl = typeof payload.dataUrl === 'string' ? payload.dataUrl : ''
+    const matched = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl)
+    if (!matched) return { ok: false, message: '卡片数据无效' }
+    const rawName = typeof payload.defaultName === 'string' ? payload.defaultName.trim() : ''
+    const name = (rawName || '金句卡片').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)
+    const result = await dialog.showSaveDialog(parent, {
+      title: '保存金句卡片',
+      defaultPath: `${name}.png`,
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+    })
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+    try {
+      await writeFile(result.filePath, Buffer.from(matched[1]!, 'base64'))
+      return { ok: true, path: result.filePath }
+    } catch (e: unknown) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
   })
 }

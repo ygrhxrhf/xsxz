@@ -475,6 +475,18 @@ const SPECS: readonly CapabilitySpec[] = [
     coreToolset: false,
     exposed: false,
   },
+  {
+    channel: 'dialog.saveImage',
+    title: '保存图片对话框',
+    tier: 'read',
+    confirm: 'none',
+    deps: [],
+    params: obj({ dataUrl: str('PNG data URL'), defaultName: strOpt('默认文件名') }),
+    result: '{ ok: true; path } 或 { ok: false, canceled?, message? }',
+    description: '不暴露：模态对话框。只收 data:image/png;base64,，用于保存金句卡片。',
+    coreToolset: false,
+    exposed: false,
+  },
 
   // ── 书库 ────────────────────────────────────────────────────────────────
   {
@@ -868,6 +880,17 @@ const SPECS: readonly CapabilitySpec[] = [
     params: obj({ bookId: str('书籍 ID'), annotationId: str('标记 ID') }),
     result: '{ ok: true } 或 { ok: false, message }',
     description: '删除一条书签或划线。',
+    coreToolset: false,
+  },
+  {
+    channel: 'annotations.exportMarkdown',
+    title: '导出书内标注',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['disk'],
+    params: obj({ bookId: str('书籍 ID'), destDir: str('目标目录') }),
+    result: '{ ok: true; path; count } 或 { ok: false, message }',
+    description: '把一本书的划线、书签与批注按章节分组导出成 Markdown 文件；无标注时返回错误不写空文件。',
     coreToolset: false,
   },
   {
