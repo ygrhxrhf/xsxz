@@ -276,6 +276,12 @@ describe('normalizeReaderPrefs', () => {
     expect(normalizeReaderPrefs({ theme: 'gray', nightMode: false }).theme).toBe('gray')
   })
 
+  it('accepts the weread appearance pack themes', () => {
+    expect(normalizeReaderPrefs({ theme: 'weread-light' }).theme).toBe('weread-light')
+    expect(normalizeReaderPrefs({ theme: 'weread-night' }).theme).toBe('weread-night')
+    expect(normalizeReaderPrefs({ theme: 'weread' }).theme).toBe('paper')
+  })
+
   it('migrates legacy nightMode only when the new theme is absent or invalid', () => {
     expect(normalizeReaderPrefs({ nightMode: true }).theme).toBe('night')
     expect(normalizeReaderPrefs({ nightMode: false }).theme).toBe('paper')

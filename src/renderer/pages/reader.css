@@ -3292,6 +3292,8 @@
 .theme-swatches .swatch-paper::before { background: #f7f3e8; }
 .theme-swatches .swatch-sepia::before { background: #efe1c3; }
 .theme-swatches .swatch-gray::before { background: #dfdfd9; }
+.theme-swatches .swatch-weread-light::before { background: #fafbfc; }
+.theme-swatches .swatch-weread-night::before { background: #16181a; }
 .theme-swatches .swatch-night::before { background: #1b1f22; }
 
 /* 微信读书风格经典阅读模式：浅灰画布 + 干净顶栏 + 居中纸面 + 右侧 48×48 圆形悬浮工具栏 */
@@ -3313,6 +3315,51 @@
   --classic-rail-fg: #c9cdd4;
   --classic-rail-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
   --classic-rail-hover-shadow: 0 6px 22px rgba(0, 0, 0, 0.42);
+}
+
+/* ===== P4.5 微信读书风格外观包：主题即外观包（weread-light / weread-night） =====
+   chrome 由主题驱动，不加独立 chromeStyle 字段；weread-night 同时挂 is-night
+   复用整套夜间 chrome（顶栏文字、底栏面板、选区工具条深色胶囊）。
+   本段只补差异：顶栏收窄去线、底栏文字标签弱化成纯图标、正文去卡片化宽边距。 */
+.reader-wrap.is-weread {
+  --classic-accent: #3b74f0;
+  --classic-border: rgba(13, 20, 30, 0.05);
+  --classic-muted: rgba(58, 63, 68, 0.45);
+  --classic-bar-bg: rgba(250, 251, 252, 0.92);
+  --classic-rail-bg: #ffffff;
+  --classic-rail-fg: #3d4348;
+  --classic-rail-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+  --classic-rail-hover-shadow: 0 4px 16px rgba(0, 0, 0, 0.09);
+}
+.reader-wrap.is-weread.is-night {
+  --classic-accent: #5c8bf5;
+  --classic-border: rgba(255, 255, 255, 0.07);
+  --classic-muted: rgba(214, 218, 222, 0.5);
+  --classic-bar-bg: rgba(22, 24, 26, 0.92);
+  --classic-rail-bg: #232528;
+  --classic-rail-fg: #b9bec4;
+  --classic-rail-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  --classic-rail-hover-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+/* 顶栏极简化：收窄、去边线与毛玻璃，章节名弱化。 */
+.reader-wrap.is-weread .reader-toolbar.is-classic {
+  min-height: 48px;
+  padding: 4px 20px;
+  border-bottom: 0;
+  backdrop-filter: none;
+}
+.reader-wrap.is-weread .reader-toolbar.is-classic .reader-book-title { font-size: 14px; }
+/* 底部图标栏：文字标签弱化，只留图标。 */
+.reader-wrap.is-weread .reader-bottombar.is-classic .bottom-button { border-radius: 10px; }
+.reader-wrap.is-weread .reader-bottombar.is-classic .bottom-button-text { display: none; }
+/* 正文版面：去卡片化（无边框无圆角）；水平边距由 contentStyle 按外观包加宽
+   （内联 paddingInline 会盖掉 CSS，水平边距只在 JS 一处解析），这里只管纵向。 */
+.reader-wrap.is-weread.is-classic .reader-content {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding-top: 48px;
+  padding-bottom: 120px;
 }
 
 .reader-toolbar.is-classic {

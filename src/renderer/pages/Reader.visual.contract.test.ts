@@ -57,6 +57,25 @@ describe('Reader visual surface contract', () => {
     expect(source).toContain('.reader-bottombar.is-realbook .bottom-panel .option-grid button.active {')
   })
 
+  it('renders the weread appearance pack through the shared theme source and themed chrome', async () => {
+    const source = await readerSurface()
+    // 主题即外观包：weread 挂 is-weread，weread-night 并入 is-night 复用夜间 chrome。
+    expect(source).toContain("'is-weread': isWeread")
+    expect(source).toContain("'is-night': isDarkReadingTheme")
+    expect(source).toContain("const isWeread = computed(() => theme.value === 'weread-light' || theme.value === 'weread-night')")
+    expect(source).toContain("theme.value === 'weread-light' ? 'weread-night' : 'night'")
+    // 两个新档位都出现在主题色板里。
+    expect(source).toContain("{v:'weread-light',l:'微信白'},{v:'weread-night',l:'微信夜'}")
+    expect(source).toContain('.theme-swatches .swatch-weread-light::before')
+    expect(source).toContain('.theme-swatches .swatch-weread-night::before')
+    // chrome 差异：顶栏收窄去线、底栏文字标签弱化成纯图标、正文去卡片化。
+    expect(source).toContain('.reader-wrap.is-weread .reader-toolbar.is-classic {')
+    expect(source).toContain('.reader-wrap.is-weread .reader-bottombar.is-classic .bottom-button-text { display: none; }')
+    expect(source).toContain('.reader-wrap.is-weread.is-classic .reader-content {')
+    // 底部细进度线复用既有 reader-progress-track，不为外观包另加元素。
+    expect(source).not.toContain('weread-progress-line')
+  })
+
   it('preserves the reader interaction structure and motion safety rails', async () => {
     const source = await readerSurface()
     expect(source).toContain('class="reader-toolbar"')

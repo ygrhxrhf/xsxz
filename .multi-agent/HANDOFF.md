@@ -1,5 +1,15 @@
 # HANDOFF
 
+## 经典模式差距 P4.5：微信读书风格外观包（2026-12-02，已实现并验证）
+
+- 分支 `capy/p45`（基于 master）。现状修正：经典 chrome 已带深色选区工具条、底部细进度条（reader-progress-track）与微信蓝 accent，本阶段只做主题驱动的差异化外观，不重复建设。
+- 契约补丁（协调者）：`ReaderTheme` 扩 6 值（weread-light/weread-night）；settings 白名单 + disk-schema 同步；READER_THEME_COLORS 补两行（浅 #FAFBFC/#3D4348 冷灰白、夜 #16181A/#A9AEB4，全主题对比度 ≥4.5:1 有单测锁）。
+- 接线：isWeread / isDarkReadingTheme；weread-night 并入 is-night 复用夜间 chrome；系统深色联动与日/夜切换按外观包成对切换。
+- chrome 差异（reader.css is-weread 段，DOM 不变）：顶栏 48px 去边线、底栏文字标签弱化成图标、正文去卡片化宽边距；两处主题色板加「微信白 / 微信夜」。
+- 已验证证据：typecheck 0；全量 vitest 244 文件 / 2610 条全绿（+5 新测试）；build 0。
+- 下一步第一条命令：开 PR（capy/p45 → master，auto-merge squash）；合并后进入 P5（标注导出 + 金句卡片）。
+- 未验证项：Electron 真机截图（外观包浅/夜）与 P1/P2/P4 累积手测未做。
+
 ## 经典模式差距 P4 后续：四项偏好接入书页翻页视图（2026-12-02，已完成并提交）
 
 - 背景：capy#38 已合并（d16cdf6c），但页边距/字距/自定义字体/自定义背景只接了滚动视图；书页翻页视图（经典「屏幕翻页」实际渲染的 RealBookStage sheet 分支）未接。用户决策：保持 Greptile 5/5 门槛，接入后再过评审。

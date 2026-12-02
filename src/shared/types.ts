@@ -557,7 +557,11 @@ export interface WebShelfBook {
   updatedAt: string
 }
 
-export type ReaderTheme = 'paper' | 'sepia' | 'gray' | 'night'
+/**
+ * 阅读纸面主题。`weread-light` / `weread-night` 是微信读书风格外观包（P4.5）：
+ * 冷灰白纸面 + 微信读书式 chrome（主题驱动，见 reader.css 的 is-weread 段）。
+ */
+export type ReaderTheme = 'paper' | 'sepia' | 'gray' | 'night' | 'weread-light' | 'weread-night'
 export type ReaderFontFamily = 'serif' | 'system' | 'mono' | 'wenkai'
 export type ReaderContentWidth = 'narrow' | 'medium' | 'wide'
 export type ReaderParagraphSpacing = 'compact' | 'normal' | 'relaxed'
