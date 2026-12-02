@@ -20,4 +20,7 @@ export const READER_THEME_COLORS: Record<ReaderTheme, ReaderThemeColors> = {
   sepia: { paper: '#F3E2B8', text: '#3A2F22', outer: '#E6D2A4' },
   gray: { paper: '#E5E7E6', text: '#252A2D', outer: '#D6D9D8' },
   night: { paper: '#1B1D20', text: '#D8D2C7', outer: '#111316' },
+  // 微信读书风格外观包：浅色是冷灰白纸面（对比既有暖黄系），夜间是深灰底 + 弱化正文灰。
+  'weread-light': { paper: '#FAFBFC', text: '#3D4348', outer: '#ECEEF0' },
+  'weread-night': { paper: '#16181A', text: '#A9AEB4', outer: '#0F1112' },
 }

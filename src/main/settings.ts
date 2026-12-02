@@ -50,7 +50,7 @@ import { normalizeProxyPrefs } from './proxy'
 
 const SKINS: readonly Skin[] = ['light', 'dark']
 const DOWNLOAD_PACES: readonly DownloadPace[] = ['slow', 'standard', 'fast']
-const READER_THEMES: readonly ReaderTheme[] = ['paper', 'sepia', 'gray', 'night']
+const READER_THEMES: readonly ReaderTheme[] = ['paper', 'sepia', 'gray', 'night', 'weread-light', 'weread-night']
 const READER_FONT_FAMILIES: readonly ReaderFontFamily[] = ['serif', 'system', 'mono', 'wenkai']
 const READER_CONTENT_WIDTHS: readonly ReaderContentWidth[] = ['narrow', 'medium', 'wide']
 const READER_PARAGRAPH_SPACINGS: readonly ReaderParagraphSpacing[] = ['compact', 'normal', 'relaxed']

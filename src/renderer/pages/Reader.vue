@@ -275,6 +275,7 @@ const theme = ref<ReaderTheme>(DEFAULT_READER_PREFS.theme)
 // 只有用户自己在「外观」里改主题才覆盖。App 那边同时把持久化落到 settings。
 watch(() => props.appSkin, (s) => {
   if (s === 'dark' && theme.value === 'paper') theme.value = 'night'
+  if (s === 'dark' && theme.value === 'weread-light') theme.value = 'weread-night'
 })
 const fontFamily = ref<ReaderFontFamily>(DEFAULT_READER_PREFS.fontFamily)
 /** 真实书籍的书页字体；参考站默认霞鹜文楷，与经典模式的正文字体分开存。 */
@@ -294,12 +295,17 @@ const bookView = ref<ReaderBookView>('classic')
 const isClassic = computed(() => bookView.value === 'classic')
 /** 记录上次浅色主题，供右侧悬浮栏一键日/夜切换时恢复。 */
 const lastLightTheme = ref<ReaderTheme>('paper')
+/** 微信读书风格外观包（weread-light / weread-night）：chrome 与排版观感由主题驱动。 */
+const isWeread = computed(() => theme.value === 'weread-light' || theme.value === 'weread-night')
+/** 深色阅读主题：夜间与微信读书夜都算，日/夜切换按钮与系统联动都认这个口径。 */
+const isDarkReadingTheme = computed(() => theme.value === 'night' || theme.value === 'weread-night')
 function toggleClassicNightTheme() {
-  if (theme.value === 'night') {
+  if (isDarkReadingTheme.value) {
     theme.value = lastLightTheme.value
   } else {
     lastLightTheme.value = theme.value
-    theme.value = 'night'
+    // 微信读书浅色切夜保持同一外观包，普通浅色切标准夜间。
+    theme.value = theme.value === 'weread-light' ? 'weread-night' : 'night'
   }
 }
 function toggleClassicReadingMode() {
@@ -4983,7 +4989,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="readerRootRef" :class="['reader-wrap', { 'immersive-locked': immersiveMode === 'locked', 'drawer-open': showDrawer, 'is-classic': isClassic, 'is-classic-paged': isClassic && pagedView, 'is-night': theme === 'night' }]" :style="readerThemeStyle" @focusin="onReaderFocusIn">
+  <div ref="readerRootRef" :class="['reader-wrap', { 'immersive-locked': immersiveMode === 'locked', 'drawer-open': showDrawer, 'is-classic': isClassic, 'is-classic-paged': isClassic && pagedView, 'is-night': isDarkReadingTheme, 'is-weread': isWeread }]" :style="readerThemeStyle" @focusin="onReaderFocusIn">
     <!-- No book selected -->
     <div v-if="!book" class="page placeholder">
       <h2>阅读</h2>
@@ -5253,6 +5259,8 @@ onUnmounted(() => {
         <button type="button" class="search-nav-btn" aria-label="下一处命中" title="下一处（Enter）" @click="stepSearchMatch(1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       </div>
 
+      <!-- 底部细进度线复用既有 reader-progress-track（全书/章双行，微信读书式拖动跳章），不另加元素 -->
+
       <div
         class="reader-bottombar"
         :class="{ 'reader-tools-hidden': !toolsVisible, 'is-realbook': isRealBook, 'is-classic': isClassic, 'is-classic-double': isClassic && classicDoubleColumn }"
@@ -5278,7 +5286,7 @@ onUnmounted(() => {
           <button class="bottom-button" type="button" aria-label="更多" title="更多" data-tip="更多" :class="{ active: activeBottomPanel === 'more' }" @click="toggleBottomPanel('more')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg><span class="bottom-button-text">更多</span></button>
           <template v-if="isClassic">
             <span class="bottom-sep" aria-hidden="true"></span>
-            <button class="bottom-button classic-rail-theme" type="button" :aria-label="theme === 'night' ? '切换为浅色模式' : '切换为夜间模式'" :title="theme === 'night' ? '切换为浅色模式' : '切换为夜间模式'" :data-tip="theme === 'night' ? '浅色' : '夜间'" :aria-pressed="theme === 'night'" :class="{ active: theme === 'night' }" @click="toggleClassicNightTheme"><svg v-if="theme !== 'night'" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg v-else viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="bottom-button-text">{{ theme === 'night' ? '浅色' : '夜间' }}</span></button>
+            <button class="bottom-button classic-rail-theme" type="button" :aria-label="isDarkReadingTheme ? '切换为浅色模式' : '切换为夜间模式'" :title="isDarkReadingTheme ? '切换为浅色模式' : '切换为夜间模式'" :data-tip="isDarkReadingTheme ? '浅色' : '夜间'" :aria-pressed="isDarkReadingTheme" :class="{ active: isDarkReadingTheme }" @click="toggleClassicNightTheme"><svg v-if="!isDarkReadingTheme" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg v-else viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span class="bottom-button-text">{{ isDarkReadingTheme ? '浅色' : '夜间' }}</span></button>
           </template>
         </template>
         <RealBookToolbar
@@ -5349,7 +5357,7 @@ onUnmounted(() => {
             </template>
             <template v-else-if="activeBottomPanel === 'background'">
               <strong>背景</strong>
-              <div class="option-grid four theme-swatches"><button v-for="item in [{v:'paper',l:'纸白'},{v:'sepia',l:'暖黄'},{v:'gray',l:'柔灰'},{v:'night',l:'夜间'}]" :key="item.v" :class="[{ active: theme === item.v }, `swatch-${item.v}`]" @click="theme = item.v as ReaderTheme">{{ item.l }}</button></div>
+              <div class="option-grid four theme-swatches"><button v-for="item in [{v:'paper',l:'纸白'},{v:'sepia',l:'暖黄'},{v:'gray',l:'柔灰'},{v:'night',l:'夜间'},{v:'weread-light',l:'微信白'},{v:'weread-night',l:'微信夜'}]" :key="item.v" :class="[{ active: theme === item.v }, `swatch-${item.v}`]" @click="theme = item.v as ReaderTheme">{{ item.l }}</button></div>
               <div class="control-label">屏幕压暗 {{ dim > 0 ? `${dim}%` : '关' }}</div>
               <n-slider v-model:value="dim" :min="0" :max="70" :step="5" :format-tooltip="(v: number) => (v > 0 ? `压暗 ${v}%` : '不压暗')" />
               <div class="control-label">夜间想更暗时拉高；只压暗正文区，导航箭头与页码不受影响</div>
@@ -5432,7 +5440,7 @@ onUnmounted(() => {
                 </template>
                 <template v-else-if="realBookAppearanceTab === 'paper'">
                   <div class="control-label">纸面主题</div>
-                  <div class="option-grid four theme-swatches" role="group" aria-label="纸面主题"><button v-for="item in [{v:'paper',l:'纸白'},{v:'sepia',l:'暖黄'},{v:'gray',l:'柔灰'},{v:'night',l:'夜间'}]" :key="item.v" type="button" :class="[{ active: theme === item.v }, `swatch-${item.v}`]" :aria-pressed="theme === item.v" @click="theme = item.v as ReaderTheme">{{ item.l }}</button></div>
+                  <div class="option-grid four theme-swatches" role="group" aria-label="纸面主题"><button v-for="item in [{v:'paper',l:'纸白'},{v:'sepia',l:'暖黄'},{v:'gray',l:'柔灰'},{v:'night',l:'夜间'},{v:'weread-light',l:'微信白'},{v:'weread-night',l:'微信夜'}]" :key="item.v" type="button" :class="[{ active: theme === item.v }, `swatch-${item.v}`]" :aria-pressed="theme === item.v" @click="theme = item.v as ReaderTheme">{{ item.l }}</button></div>
                   <div class="control-label">屏幕压暗 {{ dim > 0 ? `${dim}%` : '关' }}</div><n-slider v-model:value="dim" :min="0" :max="70" :step="5" aria-label="屏幕压暗" />
                   <template v-if="realBookRenderer === 'webgl'">
                     <div class="control-label">书桌</div>
