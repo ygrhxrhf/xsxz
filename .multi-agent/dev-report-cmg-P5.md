@@ -1,6 +1,6 @@
 # 开发报告：经典模式差距 P5——标注导出 Markdown 与金句卡片
 
-日期：2026-12-02　分支：`capy/p5` → master　状态：已实现待 PR
+日期：2026-12-02　分支：`capy/p5` → PR capy#43（master，已合并 95ec72e7）　状态：已完成
 
 ## 设计定稿（与计划的差异）
 
@@ -54,6 +54,15 @@
 - `src/preload/ipcContract.test.ts`、`src/main/agentCapabilities.contract.test.ts` 全过（频道三处一致）
 - 全量 `npx vitest run` 全绿
 - `npm run build` 0
+
+## 评审修复（f2d85033 + 8f4c0c4，重审通过后合并 95ec72e7）
+
+1. **CI test 失败（自身断言）**：截断用例把导出时间写死成北京时间，CI 跑 UTC 不匹配 → 改为只校验 `…」（YYYY-MM-DD HH:mm）` 形状。
+2. **截断额度被转义吞掉**：`excerptLine` 先转义再按字符截，150 个 `*` 变成 300 字符会被误裁，`slice` 还可能切断代理对 → 改为先 `[...flat]` 按 Unicode 截原文，再整体转义。
+3. **卡片正文压页脚**：正文写死 12 行，长句最后一行与书名/章节重叠 → 改为先算 `footerTop`，反推可排行数（上限仍 12）。
+4. **导出频道漏写确认**：`annotations.exportMarkdown` 登记为 read/none，但它写盘 → 改为 write/dry-run，与 `webAnnotations.exportAll` 一致。
+
+验证（终版）：typecheck 0；全量 247 文件 / 2627 条全绿；build 0；3 条线程处置并 resolve。
 
 ## 未验证项 / 风险
 

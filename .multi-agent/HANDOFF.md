@@ -1,5 +1,15 @@
 # HANDOFF
 
+## 经典模式差距 P5：标注导出 Markdown 与金句卡片（2026-12-02，已合并 95ec72e7）
+
+- 新增两个 IPC（协调者补丁）：`annotations.exportMarkdown({ bookId, destDir })`（write/dry-run）与 `dialog.saveImage({ dataUrl, defaultName })`（不暴露，只收 PNG data URL）。preload、`docs/ipc-contract.md`、`agentCapabilities`、`docs/agent-integration-design.md` §4 四处已同步。
+- 导出：`src/shared/marksExport.ts` 纯函数（分章节、划线/书签、备注/标签、先按 Unicode 截断再转义）；入口在标记抽屉，无标记时禁用。
+- 卡片：`src/renderer/pages/quoteCard.ts`（折行/页脚反推行数/绘制/PNG data URL），像素配色跟随阅读主题；入口是划词菜单「生成金句卡片」。
+- 评审修复：截断额度、卡片行数与页脚重叠、导出频道写确认；另有首轮 CI 的时区断言。
+- 已验证证据：typecheck 0；全量 247 文件 / 2627 条全绿；build 0。
+- 下一步第一条命令：按 P6.1（定时夜间 + 久坐提醒契约补丁）开工。
+- 未验证项：Electron 真机视觉验证（导出文件内容、卡片浅/深样图）与 P1/P2/P4/P4.5 累积手测未做。
+
 ## 经典模式差距 P4.5：微信读书风格外观包（2026-12-02，已实现并验证）
 
 - 分支 `capy/p45`（基于 master）。现状修正：经典 chrome 已带深色选区工具条、底部细进度条（reader-progress-track）与微信蓝 accent，本阶段只做主题驱动的差异化外观，不重复建设。
