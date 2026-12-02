@@ -2853,6 +2853,10 @@ const fontStacks: Record<ReaderFontFamily, string> = {
  * 与经典模式的 fontSize / lineHeight 各自持有、切换模式不互相覆盖。
  */
 const realBookFontFamilyStack = computed(() => fontStacks[bookFontFamily.value])
+/** 书页（经典翻屏）的正文字体栈：自定义字体注册为 spbf-custom，插在栈最前。 */
+const sheetFontFamilyStack = computed(() =>
+  customFontName.value ? `'spbf-custom', ${fontStacks[fontFamily.value]}` : fontStacks[fontFamily.value],
+)
 const widthValues: Record<ReaderContentWidth, string> = { narrow: '32em', medium: '38em', wide: '46em' }
 const spacingValues: Record<ReaderParagraphSpacing, string> = { compact: '0.2em', normal: '0.45em', relaxed: '0.8em' }
 /** 段间距的数值形式（em）：真实书籍分页要按像素算段间距，不能用 CSS 字符串。 */
@@ -5193,7 +5197,10 @@ onUnmounted(() => {
             :search-query="showSearch ? searchQuery : ''"
             :font-size="isRealBook ? realBookFontSize : fontSize"
             :line-height="isRealBook ? realBookLineHeight : lineHeight"
-            :font-family="isRealBook ? realBookFontFamilyStack : fontStacks[fontFamily]"
+            :font-family="isRealBook ? realBookFontFamilyStack : sheetFontFamilyStack"
+            :letter-spacing="isRealBook ? 0 : letterSpacing"
+            :page-margin="isRealBook ? undefined : pageMargin"
+            :custom-font-name="isRealBook ? undefined : customFontName"
             :paragraph-gap="spacingEmValues[paragraphSpacing]"
             :notes="realBookInlineNotes"
             :show-notes="showInlineNotes"

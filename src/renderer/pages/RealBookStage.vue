@@ -93,6 +93,12 @@ const props = withDefaults(defineProps<{
   lineHeight?: number
   /** 字体栈（CSS font-family 值） */
   fontFamily?: string
+  /** 文字间距（px）；书页模式量断行与渲染都用它，真实书籍（WebGL 参考引擎）不传 */
+  letterSpacing?: number
+  /** 页边距档位：调书页版心的水平留白；真实书籍不传 */
+  pageMargin?: 'narrow' | 'normal' | 'wide'
+  /** 自定义正文字体的书库文件名：ensureBookFont 会等它就位再重排 */
+  customFontName?: string
   /** 段间距（em） */
   paragraphGap?: number
   /** 页眉（章节眉题）；单行省略，长度不影响排版 */
@@ -170,6 +176,7 @@ const props = withDefaults(defineProps<{
   fontSize: 18,
   lineHeight: 1.8,
   fontFamily: 'serif',
+  letterSpacing: 0,
   paragraphGap: 0.45,
   chapterTitle: '',
   headHeight: 0,
@@ -617,7 +624,9 @@ function updateLayout(): void {
     const padY = Number.parseFloat(box?.paddingTop ?? '') + Number.parseFloat(box?.paddingBottom ?? '')
     const sheetWidth = Math.max(320, Math.min(1600, width - (Number.isFinite(padX) ? padX : 48)))
     const sheetHeight = Math.max(320, height - (Number.isFinite(padY) ? padY : 28))
-    const paddingX = Math.round(Math.min(76, Math.max(28, sheetWidth * 0.06)))
+    // 页边距档位在比例留白上加减：窄收紧、宽放宽；钳在 16–104 避免贴边或挤成一条。
+    const marginExtra = props.pageMargin === 'narrow' ? -12 : props.pageMargin === 'wide' ? 18 : 0
+    const paddingX = Math.round(Math.min(104, Math.max(16, sheetWidth * 0.06 + marginExtra)))
     const paddingY = Math.round(Math.min(56, Math.max(28, sheetHeight * 0.055)))
     const innerWidth = Math.max(160, sheetWidth - paddingX * 2)
     // 栏宽必须与 CSS 的等分结果逐像素一致，否则离屏量出的断行与真实渲染错位、整章漂页。
@@ -2018,6 +2027,7 @@ const stageStyle = computed(() => ({
   // 必须是长度：CSS 用它当 line-height，裸数字会被当成「字号的倍数」，一行会被撑成几十倍高。
   '--rb-line-height': `${lineHeightPx.value}px`,
   '--rb-font-family': props.fontFamily,
+  '--rb-letter-spacing': `${props.letterSpacing ?? 0}px`,
 }))
 
 const measureStyle = computed(() => ({
@@ -2025,6 +2035,8 @@ const measureStyle = computed(() => ({
   fontSize: `${layoutFontSize.value}px`,
   lineHeight: `${lineHeightPx.value}px`,
   fontFamily: props.fontFamily,
+  // 文字间距参与断行：量测与渲染必须同距，否则行区间与可见文本错位。
+  letterSpacing: props.letterSpacing ? `${props.letterSpacing}px` : undefined,
   // 正文段落有 2em 首行缩进（.real-book-para）；量断行不带它，首行就会多盛两个字，
   // 算出的行数比实际少一行，最后一页的末行会被栏底裁掉。
   textIndent: '2em',
@@ -2058,7 +2070,7 @@ watch(
 
 // 换书页字体/字号时要重新等分片：先按回退字体量出来的页表会在字体就位后整体跳。
 watch(
-  () => [props.fontFamily, layoutFontSize.value],
+  () => [props.fontFamily, props.customFontName, layoutFontSize.value],
   () => {
     if (typeof document === 'undefined' || !document.fonts?.load) return
     fontsPrimed.value = false
@@ -2118,6 +2130,10 @@ async function ensureBookFont(): Promise<void> {
       fonts.load(`400 ${layoutFontSize.value}px ${props.fontFamily}`, sample),
       timeout(1500),
     ])
+    // 自定义正文字体单独等一次：它不在 fontFamily 栈里，漏等会让首屏页表按回退字体量。
+    if (props.customFontName) {
+      await Promise.race([fonts.load('18px "spbf-custom"', sample), timeout(1500)])
+    }
   } catch { /* 字体不可用：按回退字体排版 */ }
   await Promise.race([fonts.ready, timeout(400)]).catch(() => {})
 }
@@ -2794,6 +2810,11 @@ defineExpose({
   grid-template-rows: var(--rb-head-height) 1fr var(--rb-sheet-foot-height);
   border-radius: 14px;
   background: var(--reader-paper, #fff);
+  /* 自定义背景（纯色经 --reader-paper，图片经 --reader-bg-image）覆盖到书页；
+     写在简写之后，否则被 background 简写清掉。 */
+  background-image: var(--reader-bg-image, none);
+  background-size: cover;
+  background-position: center;
   box-shadow: var(--shadow-card, 0 12px 32px rgba(0, 0, 0, 0.08));
   color: var(--reader-paper-text, #2f2a24);
   font-size: var(--rb-font-size);
@@ -3492,6 +3513,7 @@ defineExpose({
 .real-book-para {
   margin: 0 0 0.45em;
   text-indent: 2em;
+  letter-spacing: var(--rb-letter-spacing, 0px);
 }
 
 .real-book-para.para-continued {
