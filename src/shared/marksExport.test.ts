@@ -107,7 +107,8 @@ describe('formatBookMarksMarkdown', () => {
       annotations: [mark({ id: 'a', chapterId: 'c1', excerpt: '字'.repeat(260) })],
     })
     const line = md.split('\n').find((text) => text.includes('「'))
-    expect(line?.endsWith('…」（2026-12-01 18:00）')).toBe(true)
+    // 时间按本机时区渲染，断言只锁「截断过」与括号收尾，不锁具体时刻（CI 跑 UTC）
+    expect(line).toMatch(/…」（\d{4}-\d{2}-\d{2} \d{2}:\d{2}）$/)
     // 时间按本地时区渲染，这里只锁「截断过、没把 260 字全塞进去」
     expect(line!.length).toBeLessThan(230)
   })
