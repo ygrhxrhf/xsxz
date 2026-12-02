@@ -1,6 +1,6 @@
 # 开发报告：经典模式差距 P4.5——微信读书风格外观包
 
-日期：2026-12-02　分支：`capy/p45` → master　状态：已实现待 PR
+日期：2026-12-02　分支：`capy/p45` → PR capy#41（master，已合并 3e32ce0b）　状态：已完成
 
 ## 现状修正（对计划条目的落地口径）
 
@@ -44,8 +44,20 @@
 - `src/main/settings.test.ts` 新增 1 条：weread 两值归一化通过、非法 `weread` 回退 paper。
 - `npm run typecheck` 0；全量 `npx vitest run` 244 文件 / 2610 条全绿；`npm run build` 0。
 
+## 评审修复（第二轮推送 6e3b8eca，重审通过后合并 3e32ce0b）
+
+Greptile 首审 4/5，4 条 finding 全部成立并修复：
+
+1. **weread 夜间色板永不生效**：`.reader-wrap.is-weread.is-weread-night` 引用的类从未挂上（wrap 实际挂 is-weread + is-night，weread-night 并入了 is-night）→ 选择器对齐 `.reader-wrap.is-weread.is-night`。
+2. **微信夜切回浅色丢失外观包**：直接选 weread-night（或重启后仍在该主题）时 lastLightTheme 停在 paper，切换回浅色会落纸白 → weread-night 直接回 weread-light。
+3. **宽边距不生效**：`.reader-content` 的内联 `paddingInline`（contentStyle）覆盖样式表水平 padding → 外观包 margin 表移入 contentStyle（32/56/88），水平边距单一真源。
+4. **真实书籍书盘缺新主题键**：`REALBOOK_PALETTE` 是 `Record<ReaderTheme, RealBookPalette>` 但只有 4 键；weread 两值运行时回退浅色纸盘 → 补两键（weread-light 冷灰白冷调书盘、weread-night 沿用标准夜间书盘），`webglInk`/`webglMuted`/`--rb-ui-*` 深色判断并轨 `darkPaper`。**附带发现：`npm run typecheck` 只跑 tsc，不覆盖 .vue 脚本**——.vue 内的类型缺口（如 Record 缺键）现有验证测不出，已记入风险。
+
+验证：typecheck 0；全量 vitest 全绿；build 0；4 条线程处置并 resolve；Greptile 重审通过，auto-merge squash 合并（3e32ce0b）。
+
 ## 未验证项 / 风险
 
 - Electron 真机截图（浅/夜两态与微信读书对照）未做，随 P1/P2/P4 累积手测一并验。
 - weread 主题下双栏（`is-classic-double`）共用宽边距观感，未单独调优。
 - weread-night 挂 is-night 后，若未来有「夜间 chrome 但非夜间纸色」的组合需求，需要把 is-night 拆成语义类。
+- `.vue` 脚本不在 tsc 覆盖范围（评审发现），.vue 内类型缺口现有验证测不出。

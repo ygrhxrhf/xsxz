@@ -107,7 +107,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npm run typecheck`
 - [ ] 4. 测试 + 视觉验证：主题色表单测；`Reader.visual.contract.test.ts` / `Browse` 侧主题联动（两界面同一主题渲同一纸色）回归；Electron 截图浅/夜两态与微信读书对照
       - 验：`npx vitest run src/renderer/pages/Reader.visual.contract.test.ts`；截图路径记入 P4.5 开发记录
-- [ ] 5. 提交 + PR：`feat(reader): 微信读书风格外观包（主题 + chrome）` → auto-merge squash
+- [x] 5. 提交 + PR：`feat(reader): 微信读书风格外观包（主题 + chrome）` → auto-merge squash
       - 验：PR 必需检查全绿
 
 ### P5 标注导出与金句卡片（G6）
@@ -186,9 +186,9 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：P4 全部完成（capy#38/#39/#40 已合并）；P4.5（微信读书风格外观包）已实现并验证，capy/p45 待开 PR
-- 下一步第一条命令：开 PR（capy/p45 → master，auto-merge squash）等检查与 Greptile；合并后进入 P5（标注导出 + 金句卡片）
-- 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航浮层与快捷键、P4 页边距三档/字距/自定义字体/自定义背景在滚动与书页两视图、P4.5 外观包浅/夜截图）
+- 状态：P4.5 完成并合并（capy#41 → 3e32ce0b，Greptile 4 条评审修复后重审通过）；P4 全部完成
+- 下一步第一条命令：按 P5.1（标注导出 Markdown + 金句卡片设计）开工，开工前 `git fetch origin master && git rebase origin/master`
+- 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航、P4 四项排版扩展两视图、P4.5 外观包浅/夜截图）
 
 ## P2 开发记录
 
@@ -253,7 +253,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## P4.5 开发记录
 
-**2026-12-02（P4.5 实现，capy/p45 → master）**
+**2026-12-02（P4.5 实现，PR capy#41，capy/p45 → master，已合并 3e32ce0b）**
 
 - 现状修正：经典模式的 chrome 已带微信读书式要素——深色圆角选区工具条（`.reader-wrap.is-classic .sel-bar`）、底部细进度条（`reader-progress-track` 全书/章双行、可拖动跳章）、微信读书蓝 accent。本阶段不做重复建设，只做主题驱动的差异化外观。
 - 契约补丁（协调者通道）：`ReaderTheme` 扩为 6 值（`weread-light` / `weread-night`）；`settings.ts` 白名单与 `docs/disk-schema.md` 同步；`READER_THEME_COLORS` 补两行——浅色 `#FAFBFC/#3D4348/#ECEEF0`（冷灰白，红分量 ≤ 蓝分量，与暖黄系区分），夜间 `#16181A/#A9AEB4/#0F1112`（深灰底 + 弱化正文灰，均过 WCAG 4.5:1）。
@@ -263,6 +263,14 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 测试：新增 `readerTheme.test.ts` 3 条（色表完整性、全主题正文对比度 ≥4.5、外观包冷灰白/夜间色性断言）；`Reader.visual.contract.test.ts` 新增外观包契约 1 条（is-weread 绑定、is-night 并轨、色板档位、chrome 差异规则、不为进度线另加元素）；`settings.test.ts` 新增 weread 主题归一化 1 条（含非法值回退 paper）。
 - 验证：typecheck 0；全量 vitest 244 文件 / 2610 条全绿；build 0。
 - 遗留：Electron 真机截图（浅/夜两态与微信读书对照）未做，随 P4 累积手测一并验；weread 主题下的双栏（is-classic-double）共用宽边距观感未单独调优。
+
+**2026-12-02（P4.5 评审修复，Greptile 4 条全修，重审通过自动合并）**
+
+1. weread 夜间色板选择器 `is-weread.is-weread-night` 永不匹配（wrap 实际挂 is-weread + is-night）→ 对齐为 `.reader-wrap.is-weread.is-night`。
+2. 直接选「微信夜」后日/夜切换经 lastLightTheme 落回纸白 → weread-night 直接回 weread-light，外观包家族内成对切换。
+3. 外观包宽边距写在 CSS，被 `contentStyle` 内联 `paddingInline` 盖掉 → margin 表按 isWeread 加宽（32/56/88），水平边距只在 contentStyle 一处解析。
+4. `REALBOOK_PALETTE` 缺两个新键，weread 夜在真实书籍会回退浅色纸盘 → 补 weread-light（冷灰白冷调书盘）/ weread-night（沿用标准夜间书盘），`webglInk`/`webglMuted`/`--rb-ui-*` 深色判断并轨为 `darkPaper`（night 或 weread-night）。发现：仓库 typecheck 只跑 tsc、不覆盖 .vue 脚本，此洞此前测不出。
+- 验证：typecheck 0；全量 vitest 全绿；build 0；4 条线程处置并 resolve；auto-merge squash 合并（3e32ce0b）。
 
 **2026-12-02（P4 后续评审修复，Greptile 2 条 P1 全修，重审 5/5）**
 
