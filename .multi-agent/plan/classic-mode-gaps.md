@@ -129,9 +129,9 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 - [ ] 1. 设计与契约补丁：`ReaderPrefs` 新增 `nightSchedule?: { enabled: boolean; start: string; end: string }`（"HH:mm"，支持跨零点）与 `restReminderMinutes?: number`（0=关，缺省 0）；`normalizeReaderPrefs` 兼容；文档同步。渲染端每分钟对时：进入窗口自动切夜间、出窗自动还原手动主题；提醒用现有 message/toast 通道，不打断阅读、可一键关闭本轮
       - 验：`npm run typecheck`
-- [ ] 2. 实现：背景面板两组控件；定时器生命周期跟随 Reader 挂载（不常驻主进程）
+- [x] 2. 实现：背景面板两组控件；定时器生命周期跟随 Reader 挂载（不常驻主进程）
       - 验：`npm run typecheck`
-- [ ] 3. 测试：跨零点窗口判断纯函数单测；`Reader.visual.contract.test.ts` 扩展
+- [x] 3. 测试：跨零点窗口判断纯函数单测；`Reader.visual.contract.test.ts` 扩展
       - 验：`npx vitest run`（相关文件）
 - [ ] 4. 提交 + PR：`feat(reader): 定时夜间与久坐提醒` → auto-merge squash
       - 验：PR 必需检查全绿
@@ -226,6 +226,17 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 6. Esc 收导航抢在 marks/目录/工具面板之前 → hitNav 分支移到 closeTopReaderOverlay 弹层链末位，无弹层时的 Esc 收浮层走 onOverlayEscapeCapture。
 - 验证：typecheck 0；定向 14 条过；2 条线程 resolved。
 
+## P6 开发记录
+
+**2026-12-02（P6 实现，capy/p6 → master）**
+
+- 契约补丁（协调者通道）：`ReaderPrefs` 新增 `nightSchedule?: { enabled; start; end }`（`"HH:mm"`，跨零点可用、起止同值视为空窗口）与 `restReminderMinutes?: number`（0 = 关，其余夹 5–120）；`DEFAULT_READER_PREFS` 给缺省 `{ enabled: false, start: '22:00', end: '07:00' }` 与 `0`；`normalizeReaderPrefs` 逐项修复（非法时间回退缺省、单项非法不牵连另一项、提醒间隔夹紧取整）；`docs/disk-schema.md` 同步。
+- 纯逻辑：`src/shared/readerSchedule.ts`（`parseClockMinutes` / `normalizeClockText` / `isWithinNightWindow` / `isNightNow`）——左闭右开、跨零点按「晚于开始或早于结束」、起止同值 = 空窗口。
+- 接线（`Reader.vue`）：分钟级心跳只在阅读器挂载期间跑，`onMounted` 启动、`onUnmounted` 清理。定时夜间进窗切夜间（记住 `manualTheme`），出窗还原；已在深色主题时不覆盖；窗口内用户手动改回浅色则 `nightAutoSuppressed` 生效，本窗口不再抢；设置改动立即对表。久坐提醒只在 `visibilityState !== 'hidden'` 时累计分钟，到点 `message.info` 轻提示并清零，不打断阅读。
+- 面板：背景面板新增「定时夜间」（开关 + 开始/结束 `HH:mm` 输入，非法输入即时回退）与「久坐提醒」（0–120 分钟滑块，5 分钟步进）。
+- 测试：`src/shared/readerSchedule.test.ts` 9 条（解析边界、普通窗口、跨零点、空窗口、NaN/非法、未启用）；`src/main/settings.test.ts` +2 条（时间字段缺省与逐项修复、提醒间隔夹紧）；`Reader.visual.contract.test.ts` +1 条（纯函数导入、启动/清理、手动主题优先、可见性判断、面板与持久化接线）。
+- 验证：typecheck 0；全量 vitest 全绿；build 0。
+- 遗留：Electron 真机手测（跨零点自动切换、提醒弹一次）未做；定时夜间只在阅读器挂载期间判定，跨过窗口边界后需下一次心跳（≤1 分钟）才切换。
 ## P5 开发记录
 
 **2026-12-02（P5 实现，PR capy#43，capy/p5 → master，已合并 95ec72e7）**

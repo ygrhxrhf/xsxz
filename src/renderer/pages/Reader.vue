@@ -145,6 +145,7 @@ import {
 } from './readerSearchHits'
 import { SEL_ACTION_ICON, useReaderSelection } from './readerSelection'
 import { renderQuoteCardPng } from './quoteCard'
+import { isNightNow, normalizeClockText } from '@shared/readerSchedule'
 import { useReaderAssistant, fetchCachedChapterMindmap, requestChapterAiMindmap } from './readerAssistant'
 import { selectionRangeOffsets } from './selectionOffsets'
 import type { Annotation, BookSearchHit } from '@shared/types'
@@ -405,6 +406,15 @@ const pageMargin = ref<NonNullable<ReaderPrefs['pageMargin']>>(DEFAULT_READER_PR
 const letterSpacing = ref(DEFAULT_READER_PREFS.letterSpacing ?? 0)
 const customBackground = ref<ReaderPrefs['customBackground']>(undefined)
 const customFontName = ref<string | undefined>(undefined)
+/** 定时夜间：进入窗口自动切夜间主题、出窗还原手动主题（分钟级对时）。 */
+const nightSchedule = ref<ReaderNightSchedule>({ ...(DEFAULT_READER_PREFS.nightSchedule ?? { enabled: false, start: '22:00', end: '07:00' }) })
+/** 用户显式选的主题：定时夜间只覆盖呈现，不改这里，出窗按它还原。 */
+const manualTheme = ref<ReaderTheme>(theme.value)
+/** 久坐提醒间隔（分钟，0 = 关）。 */
+const restReminderMinutes = ref(DEFAULT_READER_PREFS.restReminderMinutes ?? 0)
+/** 定时夜间是否已经接管过主题；窗口内用户手动改回浅色后本窗口不再抢。 */
+const nightAutoApplied = ref(false)
+const nightAutoSuppressed = ref(false)
 /** 已注册到 document.fonts 的自定义字体；换字体或清空时撤下旧的。 */
 let loadedCustomFont: FontFace | null = null
 const alwaysShowTools = computed({
@@ -3954,6 +3964,8 @@ function currentReaderPrefs(): ReaderPrefs {
     letterSpacing: letterSpacing.value,
     customBackground: customBackground.value,
     customFontName: customFontName.value,
+    nightSchedule: { ...nightSchedule.value },
+    restReminderMinutes: restReminderMinutes.value,
   }
 }
 
@@ -4048,6 +4060,10 @@ function restoreDefaultReaderPrefs() {
   letterSpacing.value = DEFAULT_READER_PREFS.letterSpacing ?? 0
   customBackground.value = undefined
   customFontName.value = undefined
+  nightSchedule.value = { ...(DEFAULT_READER_PREFS.nightSchedule ?? { enabled: false, start: '22:00', end: '07:00' }) }
+  restReminderMinutes.value = DEFAULT_READER_PREFS.restReminderMinutes ?? 0
+  nightAutoApplied.value = false
+  nightAutoSuppressed.value = false
   showRawThisChapter.value = false
   // 顶栏只按两条露出规则重算：下载 running 优先，恢复默认不丢「已下 x / y 章」与「取消」。
   toolsVisible.value = false
@@ -4087,6 +4103,9 @@ async function loadPrefs() {
   letterSpacing.value = s.reader.letterSpacing ?? 0
   customBackground.value = s.reader.customBackground
   customFontName.value = s.reader.customFontName
+  nightSchedule.value = { ...(s.reader.nightSchedule ?? DEFAULT_READER_PREFS.nightSchedule ?? { enabled: false, start: '22:00', end: '07:00' }) }
+  restReminderMinutes.value = s.reader.restReminderMinutes ?? 0
+  manualTheme.value = theme.value
   ttsRate.value = clampTtsRate(s.tts?.rate ?? 1)
   ttsAutoNext.value = s.tts?.autoNextChapter ?? true
   ttsSource.value = s.tts?.source === 'online' ? 'online' : 'system'
@@ -4741,7 +4760,7 @@ watch(
 )
 
 watch(
-  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, realBookFontSize, realBookLineHeight, contentWidth, paragraphSpacing, paragraphIndent, focusMode, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity, pageMargin, letterSpacing, customBackground, customFontName],
+  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, realBookFontSize, realBookLineHeight, contentWidth, paragraphSpacing, paragraphIndent, focusMode, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity, pageMargin, letterSpacing, customBackground, customFontName, nightSchedule, restReminderMinutes],
   () => {
     if (!prefsReady.value) return
     scheduleReaderPrefsSave()
@@ -4822,9 +4841,86 @@ watch(
   },
 )
 
+/**
+ * 定时夜间与久坐提醒的分钟级心跳。
+ * 只在阅读器挂载期间跑（不常驻主进程），一分钟一跳：
+ * - 定时夜间：进窗自动切夜间（记住手动主题），出窗还原；用户在窗口内手动改回浅色则本窗口不再抢。
+ * - 久坐提醒：可见状态下累计阅读分钟数，到点弹一次提示并清零，下一轮再来。
+ */
+let readerTicker: ReturnType<typeof setInterval> | null = null
+let restAccumulatedMinutes = 0
+
+function tickNightSchedule(now: Date): void {
+  if (!nightSchedule.value.enabled) return
+  const wantNight = isNightNow(nightSchedule.value, now)
+  if (!wantNight) {
+    nightAutoSuppressed.value = false
+    if (nightAutoApplied.value) {
+      nightAutoApplied.value = false
+      theme.value = manualTheme.value
+    }
+    return
+  }
+  if (nightAutoSuppressed.value || nightAutoApplied.value) return
+  // 已经在深色主题上（含用户手动选的夜间）就不覆盖，只记下状态。
+  if (isDarkReadingTheme.value) {
+    nightAutoApplied.value = true
+    return
+  }
+  nightAutoApplied.value = true
+  theme.value = manualTheme.value === 'weread-light' ? 'weread-night' : 'night'
+}
+
+function tickRestReminder(): void {
+  if (restReminderMinutes.value <= 0) {
+    restAccumulatedMinutes = 0
+    return
+  }
+  // 后台窗口不算阅读时间：看不见正文时不计分钟。
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  restAccumulatedMinutes += 1
+  if (restAccumulatedMinutes < restReminderMinutes.value) return
+  restAccumulatedMinutes = 0
+  message.info(`已连续阅读 ${restReminderMinutes.value} 分钟，起来活动一下，顺便看看远处。`, { duration: 10000, closable: true })
+}
+
+function startReaderTicker(): void {
+  if (readerTicker) return
+  const tick = () => {
+    tickNightSchedule(new Date())
+    tickRestReminder()
+  }
+  tick()
+  readerTicker = setInterval(tick, 60_000)
+}
+
+function stopReaderTicker(): void {
+  if (!readerTicker) return
+  clearInterval(readerTicker)
+  readerTicker = null
+}
+
+// 用户手动改主题：记成手动主题；定时夜间已接管而用户又改回浅色时，本窗口不再抢。
+watch(theme, (value) => {
+  const byNightAuto = nightAutoApplied.value && isDarkReadingTheme.value
+  if (!byNightAuto) {
+    manualTheme.value = value
+    if (nightAutoApplied.value && !isDarkReadingTheme.value) {
+      nightAutoApplied.value = false
+      nightAutoSuppressed.value = true
+    }
+  }
+})
+
+// 定时设置改动后立即对一次表，不用等到下一分钟。
+watch(nightSchedule, () => {
+  nightAutoSuppressed.value = false
+  tickNightSchedule(new Date())
+}, { deep: true })
 onMounted(async () => {
   refreshTtsVoices()
   startReaderVisibilityWatch()
+  startReaderTicker()
   if ('speechSynthesis' in window) window.speechSynthesis.addEventListener?.('voiceschanged', refreshTtsVoices)
   window.addEventListener('keydown', onReaderKeydown)
   window.addEventListener('keydown', onOverlayEscapeCapture, true)
@@ -5021,6 +5117,7 @@ onUnmounted(() => {
   chapterPrefetch.dispose()
   stopReaderVisibilityWatch()
   stopFollowPolling()
+  stopReaderTicker()
   stopAutoScroll()
   ttsStop()
   if (renderTimer) clearTimeout(renderTimer)
@@ -5424,6 +5521,21 @@ onUnmounted(() => {
                 </div>
                 <div class="control-label">覆盖主题纸色，文字颜色仍跟随主题；换浅色背景配浅色主题更协调</div>
               </template>
+              <div class="panel-section-title">定时夜间</div>
+              <div class="control-label"><n-switch v-model:value="nightSchedule.enabled" /> 到点自动切夜间</div>
+              <div v-if="nightSchedule.enabled" class="option-grid two" role="group" aria-label="定时夜间时段">
+                <label class="control-label" style="display:flex;align-items:center;gap:6px">开始
+                  <n-input :value="nightSchedule.start" size="small" placeholder="22:00" aria-label="夜间开始时间" style="width:84px" @update:value="(v: string) => { nightSchedule.start = normalizeClockText(v, nightSchedule.start) }" />
+                </label>
+                <label class="control-label" style="display:flex;align-items:center;gap:6px">结束
+                  <n-input :value="nightSchedule.end" size="small" placeholder="07:00" aria-label="夜间结束时间" style="width:84px" @update:value="(v: string) => { nightSchedule.end = normalizeClockText(v, nightSchedule.end) }" />
+                </label>
+              </div>
+              <div class="control-label">时间写 24 小时制 HH:mm，可跨零点（22:00 → 07:00）；时段内手动切回浅色，本时段不再自动切</div>
+              <div class="panel-section-title">久坐提醒</div>
+              <div class="control-label">提醒间隔 {{ restReminderMinutes > 0 ? `${restReminderMinutes} 分钟` : '关' }}</div>
+              <n-slider v-model:value="restReminderMinutes" :min="0" :max="120" :step="5" :format-tooltip="(v: number) => (v > 0 ? `${v} 分钟` : '不提醒')" />
+              <div class="control-label">只在阅读窗口前台计时；到点弹一条轻提示，不打断阅读。</div>
             </template>
             <template v-else-if="activeBottomPanel === 'more'">
               <strong>更多</strong>

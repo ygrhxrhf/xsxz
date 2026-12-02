@@ -276,6 +276,29 @@ describe('normalizeReaderPrefs', () => {
     expect(normalizeReaderPrefs({ theme: 'gray', nightMode: false }).theme).toBe('gray')
   })
 
+  it('fills the night schedule defaults and repairs invalid clock text', () => {
+    expect(normalizeReaderPrefs({}).nightSchedule).toEqual({ enabled: false, start: '22:00', end: '07:00' })
+    expect(normalizeReaderPrefs({ nightSchedule: { enabled: true } }).nightSchedule).toEqual({
+      enabled: true, start: '22:00', end: '07:00',
+    })
+    const repaired = normalizeReaderPrefs({ nightSchedule: { enabled: true, start: '25:00', end: '6:30' } }).nightSchedule!
+    expect(repaired.start).toBe('22:00')
+    expect(repaired.end).toBe('07:00')
+    // 单项非法不牵连另一项
+    expect(normalizeReaderPrefs({ nightSchedule: { start: '23:15', end: 'oops' } }).nightSchedule).toEqual({
+      enabled: false, start: '23:15', end: '07:00',
+    })
+  })
+
+  it('clamps the rest reminder: 0 means off, otherwise 5–120 minutes', () => {
+    expect(normalizeReaderPrefs({}).restReminderMinutes).toBe(0)
+    expect(normalizeReaderPrefs({ restReminderMinutes: 0 }).restReminderMinutes).toBe(0)
+    expect(normalizeReaderPrefs({ restReminderMinutes: -3 }).restReminderMinutes).toBe(0)
+    expect(normalizeReaderPrefs({ restReminderMinutes: 3 }).restReminderMinutes).toBe(5)
+    expect(normalizeReaderPrefs({ restReminderMinutes: 45.6 }).restReminderMinutes).toBe(46)
+    expect(normalizeReaderPrefs({ restReminderMinutes: 999 }).restReminderMinutes).toBe(120)
+    expect(normalizeReaderPrefs({ restReminderMinutes: 'soon' }).restReminderMinutes).toBe(0)
+  })
   it('accepts the weread appearance pack themes', () => {
     expect(normalizeReaderPrefs({ theme: 'weread-light' }).theme).toBe('weread-light')
     expect(normalizeReaderPrefs({ theme: 'weread-night' }).theme).toBe('weread-night')

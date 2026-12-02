@@ -76,6 +76,25 @@ describe('Reader visual surface contract', () => {
     expect(source).not.toContain('weread-progress-line')
   })
 
+  it('drives night schedule and rest reminders from reader prefs', async () => {
+    const source = await readerSurface()
+    // 窗口判断用纯函数，跨零点在共享单测里覆盖；这里只锁接线。
+    expect(source).toContain("import { isNightNow, normalizeClockText } from '@shared/readerSchedule'")
+    expect(source).toContain('tickNightSchedule(new Date())')
+    expect(source).toContain('startReaderTicker()')
+    expect(source).toContain('stopReaderTicker()')
+    // 定时夜间不覆盖手动选择：记住手动主题，出窗还原，窗口内手动改浅色后本窗口不再抢。
+    expect(source).toContain('theme.value = manualTheme.value')
+    expect(source).toContain('nightAutoSuppressed.value = true')
+    // 久坐提醒只在可见状态累计，到点弹轻提示。
+    expect(source).toContain("document.visibilityState === 'hidden'")
+    expect(source).toContain('起来活动一下')
+    // 面板控件与持久化都在
+    expect(source).toContain('nightSchedule: { ...nightSchedule.value }')
+    expect(source).toContain('restReminderMinutes: restReminderMinutes.value')
+    expect(source).toContain('定时夜间')
+    expect(source).toContain('久坐提醒')
+  })
   it('preserves the reader interaction structure and motion safety rails', async () => {
     const source = await readerSurface()
     expect(source).toContain('class="reader-toolbar"')
