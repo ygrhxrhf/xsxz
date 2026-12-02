@@ -7,7 +7,7 @@
 - 接线：isWeread / isDarkReadingTheme；weread-night 并入 is-night 复用夜间 chrome；系统深色联动与日/夜切换按外观包成对切换。
 - chrome 差异（reader.css is-weread 段，DOM 不变）：顶栏 48px 去边线、底栏文字标签弱化成图标、正文去卡片化宽边距；两处主题色板加「微信白 / 微信夜」。
 - 已验证证据：typecheck 0；全量 vitest 244 文件 / 2610 条全绿（+5 新测试）；build 0。
-- 下一步第一条命令：开 PR（capy/p45 → master，auto-merge squash）；合并后进入 P5（标注导出 + 金句卡片）。
+- 下一步第一条命令：capy#41 已合并（3e32ce0b）；下一阶段 P5（标注导出 + 金句卡片），按 P5.1 开工。
 - 未验证项：Electron 真机截图（外观包浅/夜）与 P1/P2/P4 累积手测未做。
 
 ## 经典模式差距 P4 后续：四项偏好接入书页翻页视图（2026-12-02，已完成并提交）
