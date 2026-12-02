@@ -107,7 +107,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npm run typecheck`
 - [ ] 4. 测试 + 视觉验证：主题色表单测；`Reader.visual.contract.test.ts` / `Browse` 侧主题联动（两界面同一主题渲同一纸色）回归；Electron 截图浅/夜两态与微信读书对照
       - 验：`npx vitest run src/renderer/pages/Reader.visual.contract.test.ts`；截图路径记入 P4.5 开发记录
-- [ ] 5. 提交 + PR：`feat(reader): 微信读书风格外观包（主题 + chrome）` → auto-merge squash
+- [x] 5. 提交 + PR：`feat(reader): 微信读书风格外观包（主题 + chrome）` → auto-merge squash
       - 验：PR 必需检查全绿
 
 ### P5 标注导出与金句卡片（G6）
