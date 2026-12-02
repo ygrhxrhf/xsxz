@@ -335,6 +335,17 @@ const REALBOOK_PALETTE: Record<ReaderTheme, RealBookPalette> = {
     desk: '#20241F', deskLit: '#2E332C', deskDeep: '#0B0E0C',
     cover: '#1D2521', coverLit: '#2A342E', coverDeep: '#0A0E0C',
   },
+  // 微信读书外观包：浅色用冷灰白纸与冷调桌面/封面；夜间直接沿用标准夜间书盘。
+  'weread-light': {
+    paper: '#F4F6F8', lit: '#FCFDFE', shade: '#C9CDD2',
+    desk: '#C9CCD0', deskLit: '#E1E3E6', deskDeep: '#6B6E72',
+    cover: '#4A5255', coverLit: '#5B6467', coverDeep: '#2A3133',
+  },
+  'weread-night': {
+    paper: '#1B1D20', lit: '#24262A', shade: '#111317',
+    desk: '#20241F', deskLit: '#2E332C', deskDeep: '#0B0E0C',
+    cover: '#1D2521', coverLit: '#2A342E', coverDeep: '#0A0E0C',
+  },
 }
 
 const realbookColors = computed<RealBookPalette>(() => REALBOOK_PALETTE[props.theme] ?? REALBOOK_PALETTE.paper)
@@ -497,8 +508,10 @@ const paperEl = computed(() => {
   return bookRef.value ?? hostRef.value
 })
 
-const webglInk = computed(() => (props.theme === 'night' ? '#d8d1c4' : '#241c15'))
-const webglMuted = computed(() => (props.theme === 'night' ? 'rgba(216,209,196,0.58)' : 'rgba(36,28,21,0.52)'))
+// 深色纸面：夜间与微信读书夜同口径，正文墨色与浮层控件跟着转深。
+const darkPaper = computed(() => props.theme === 'night' || props.theme === 'weread-night')
+const webglInk = computed(() => (darkPaper.value ? '#d8d1c4' : '#241c15'))
+const webglMuted = computed(() => (darkPaper.value ? 'rgba(216,209,196,0.58)' : 'rgba(36,28,21,0.52)'))
 
 const pitch = computed(() => clampPitch(localPitch.value, pitchLimit.value))
 
@@ -1996,8 +2009,8 @@ const stageStyle = computed(() => ({
   '--rb-cover-mid': realbookColors.value.cover,
   '--rb-cover-deep': realbookColors.value.coverDeep,
   // 浮在桌面上的描边控件（左上返回键）：日间是浅色半透明胶囊、夜间转深。
-  '--rb-ui-bg': props.theme === 'night' ? 'rgba(26, 30, 27, 0.72)' : 'rgba(250, 244, 232, 0.78)',
-  '--rb-ui-ink': props.theme === 'night' ? 'rgba(238, 232, 220, 0.90)' : 'rgba(46, 44, 38, 0.82)',
+  '--rb-ui-bg': darkPaper.value ? 'rgba(26, 30, 27, 0.72)' : 'rgba(250, 244, 232, 0.78)',
+  '--rb-ui-ink': darkPaper.value ? 'rgba(238, 232, 220, 0.90)' : 'rgba(46, 44, 38, 0.82)',
   // 翻页时书被手托起的量：投影随之变淡、变散（离桌面越远，影子越虚）。
   '--rb-lift': `${flipSwayState.value.lift.toFixed(2)}px`,
   // 翻页时整本书的侧倾：必须挂在书台上（有 perspective 的父层），挂在书体自身的

@@ -301,7 +301,8 @@ const isWeread = computed(() => theme.value === 'weread-light' || theme.value ==
 const isDarkReadingTheme = computed(() => theme.value === 'night' || theme.value === 'weread-night')
 function toggleClassicNightTheme() {
   if (isDarkReadingTheme.value) {
-    theme.value = lastLightTheme.value
+    // 微信读书夜直接回微信读书浅色：外观包家族内切换，不落到普通纸白。
+    theme.value = theme.value === 'weread-night' ? 'weread-light' : lastLightTheme.value
   } else {
     lastLightTheme.value = theme.value
     // 微信读书浅色切夜保持同一外观包，普通浅色切标准夜间。
@@ -2894,7 +2895,12 @@ const readerThemeStyle = computed(() => {
 const contentStyle = computed(() => {
   const isClassicDouble = bookView.value === 'classic' && classicDoubleColumn.value
   const singleWidth = widthValues[contentWidth.value]
-  const margin = { narrow: 8, normal: 32, wide: 64 }[pageMargin.value]
+  // 微信读书外观包的页边距观感整体加宽：边距真源只留 contentStyle 这一处，
+  // 避免 CSS 里的宽边距被内联 paddingInline 覆盖而不生效。
+  const marginTable = isWeread.value
+    ? { narrow: 32, normal: 56, wide: 88 }
+    : { narrow: 8, normal: 32, wide: 64 }
+  const margin = marginTable[pageMargin.value]
   return {
     fontSize: fontSize.value + 'px',
     lineHeight: lineHeight.value,
