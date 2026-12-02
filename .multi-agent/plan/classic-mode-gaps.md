@@ -187,7 +187,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 ## 断点记录（每次停下前更新）
 
 - 状态：P4 已合并（capy#38 → d16cdf6c）；P4 后续「四项偏好接入书页翻页视图」已完成并验证（capy/p4b，见 P4 开发记录）；P3 已撤销（复核证明 G4「翻屏切行」不成立，capy#37 已关闭、代码已 revert）
-- 下一步第一条命令：等 capy#39（test / Greptile / hold-labels）全绿自动合并后勾 P4 后续的提交项；下一阶段 P4.5（微信读书风格外观包）
+- 下一步第一条命令：按 P4.5.1（微信读书风格外观包设计与契约补丁）开工，开工前 `git fetch origin master && git rebase origin/master`
 - 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航浮层与快捷键、P4 页边距三档/字距/自定义字体/自定义背景在滚动与书页两视图）
 
 ## P2 开发记录
@@ -237,7 +237,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 验证：typecheck 0；全量 vitest 过；build 0；capy#38 auto-merge squash 已合并。
 - 遗留：Electron 真机截图/手测未做（P4.5）。
 
-**2026-12-02（P4 后续：四项偏好接入书页翻页视图，PR capy#39，capy/p4b → master）**
+**2026-12-02（P4 后续：四项偏好接入书页翻页视图，PR capy#39，capy/p4b → master，已合并 8321e586）**
 
 用户决策：保持 Greptile 5/5 门槛，先把偏好接入书页视图再过评审。范围：书页 sheet 分支（经典模式「屏幕翻页」实际渲染的书页 stage）；真实书籍（WebGL 参考引擎）刻意不接——`isRealBook` 分支传中性值（letterSpacing 0 / 其余 undefined），不动参考引擎。
 
@@ -250,3 +250,9 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
   - `.rb-sheet` 在 `background` 简写之后补 `background-image: var(--reader-bg-image, none)` + `cover`/`center`，让自定义背景（纯色经 `--reader-paper`、图片经 `--reader-bg-image`）流到书页。
 - 验证：`npm run typecheck` 0；全量 `npx vitest run` 243 文件 / 2605 条全绿；`npm run build` 0。
 - 遗留：Electron 真机手测（页边距三档、字距、自定义字体、自定义背景，滚动 + 书页两视图）累积未做，随 P4.5 一并验。
+
+**2026-12-02（P4 后续评审修复，Greptile 2 条 P1 全修，重审 5/5）**
+
+1. 字距/边距改了不重排 → `letterSpacing` / `pageMargin` 加入调用 `updateLayout()` + `rebuildPages()` 的排版 watcher 依赖表。
+2. 自定义字体竞态：stage 侧 `fonts.load` 等不到父级尚未注册的 FontFace，首屏按回退字体量页表且不会重排 → Reader 在注册完成/撤下/加载失败时自增 `customFontReady` 序号（新 prop 传入 stage），stage 字体重排 watcher 纳入该信号，注册后重新等分片再重排。
+- 验证：typecheck 0；全量 243 文件 / 2605 条全绿；build 0；两条评审线程回复处置并 resolve；Greptile 重审 5/5，auto-merge squash 已合并（8321e586）。

@@ -38,6 +38,15 @@ capy#38（P4 主体）已合并，页边距 / 文字间距 / 自定义背景 / �
 - `HANDOFF.md` 顶部新增本轮小节；断点记录同步更新。
 - 本报告：`.multi-agent/dev-report-cmg-P4.md`。
 
+## 评审修复（同日第二轮推送 f683d6f1，重审 5/5）
+
+Greptile 首审 3/5，两条 P1 finding 成立并修复：
+
+1. **书页偏好改了不重排**：`letterSpacing` / `pageMargin` 未进调用 `updateLayout()` + `rebuildPages()` 的排版 watcher 依赖表——改字距不重测断行（文字可能被推出裁切线）、改边距 padding 不变。已把两个 prop 加入依赖表。
+2. **自定义字体竞态**：Reader 侧先 `await face.load()` 再 `document.fonts.add(face)`，stage 侧 `ensureBookFont` 对尚未注册的字面发起的 `document.fonts.load('18px "spbf-custom"')` 立即空解析——首屏按回退字体量页表，且字体后到不触发 `loadingdone`，页边界停留错误。改为 Reader 在注册完成 / 撤下 / 加载失败三个出口自增 `customFontReady` 序号（`ref(0)`），作为新 prop 传入 stage；stage 字体重排 watcher 依赖加入 `props.customFontReady`，信号到达后重新等分片再重排。stage 侧的 `fonts.load` 调用保留（注册后它真正等到字面加载）。
+
+验证：typecheck 0；全量 243 文件 / 2605 条全绿；build 0。两条评审线程已回复处置并 resolve；Greptile 重审 5/5，capy#39 auto-merge squash 合并（8321e586）。
+
 ## 未验证项 / 风险
 
 - Electron 真机手测未做（累积：P1 剩余时间行、P2 命中导航、P4 四项排版扩展在滚动 + 书页两视图、浅/深主题）。
