@@ -91,15 +91,7 @@ export function layoutQuoteCard(input: QuoteCardInput): QuoteCardLayout {
   const contentWidth = width - padding * 2
 
   const quote = input.quote.trim() || '（无内容）'
-  const wrapped = wrapQuoteLines(quote, fontSize, contentWidth)
-  const truncated = wrapped.length > MAX_LINES
-  const lines = truncated
-    ? wrapped.slice(0, MAX_LINES).map((line, index) =>
-      index === MAX_LINES - 1 ? `${line.slice(0, Math.max(1, line.length - 1))}…` : line,
-    )
-    : wrapped
-
-  // 书名/作者一行；章节名另起一行，超宽就按同样的估算截断。
+  // 先算页脚位置，再用它反推正文能放几行——固定 12 行在长句下会压到书名/章节上。
   const bookLabel = `《${input.bookTitle.trim() || '未知书名'}》`
   const bookLines = [input.author?.trim() ? `${bookLabel} · ${input.author.trim()}` : bookLabel]
   if (input.chapterTitle?.trim()) bookLines.push(input.chapterTitle.trim())
@@ -112,6 +104,16 @@ export function layoutQuoteCard(input: QuoteCardInput): QuoteCardLayout {
   const quoteMarkSize = Math.round(fontSize * 2.4)
   const quoteTop = padding + Math.round(fontSize * 1.4)
   const footerTop = height - padding - Math.round(fontSize * 1.2) * bookLines.length
+  const bodyGap = Math.round(fontSize * 0.9)
+  const maxLines = Math.max(1, Math.min(MAX_LINES, Math.floor((footerTop - quoteTop - bodyGap) / lineHeight)))
+
+  const wrapped = wrapQuoteLines(quote, fontSize, contentWidth)
+  const truncated = wrapped.length > maxLines
+  const lines = truncated
+    ? wrapped.slice(0, maxLines).map((line, index) =>
+      index === maxLines - 1 ? `${line.slice(0, Math.max(1, line.length - 1))}…` : line,
+    )
+    : wrapped
 
   return {
     width,

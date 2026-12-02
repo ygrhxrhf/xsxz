@@ -58,8 +58,21 @@ describe('layoutQuoteCard', () => {
       colors: COLORS,
     })
     expect(layout.truncated).toBe(true)
-    expect(layout.lines).toHaveLength(12)
     expect(layout.lines.at(-1)!.endsWith('…')).toBe(true)
+  })
+
+  it('正文最多排到页脚之上，长句不会压住书名与章节', () => {
+    const layout = layoutQuoteCard({
+      quote: '字'.repeat(4000),
+      bookTitle: '长书',
+      chapterTitle: '第一章',
+      colors: COLORS,
+    })
+    const bodyBottom = layout.quoteTop + layout.lines.length * layout.lineHeight
+    expect(bodyBottom).toBeLessThanOrEqual(layout.footerTop)
+    // 章节行占掉一行页脚高度后，能排下的正文行数随之减少（不是写死 12）
+    const shorter = layoutQuoteCard({ quote: '字'.repeat(4000), bookTitle: '长书', colors: COLORS })
+    expect(shorter.lines.length).toBeGreaterThanOrEqual(layout.lines.length)
   })
 
   it('空句子给占位文案，书名缺省写「未知书名」', () => {

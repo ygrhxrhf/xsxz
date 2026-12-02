@@ -885,8 +885,8 @@ const SPECS: readonly CapabilitySpec[] = [
   {
     channel: 'annotations.exportMarkdown',
     title: '导出书内标注',
-    tier: 'read',
-    confirm: 'none',
+    tier: 'write',
+    confirm: 'dry-run',
     deps: ['disk'],
     params: obj({ bookId: str('书籍 ID'), destDir: str('目标目录') }),
     result: '{ ok: true; path; count } 或 { ok: false, message }',

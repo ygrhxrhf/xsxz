@@ -330,7 +330,7 @@ export interface AgentCapability {
 | `annotations.add` | `annotations_add` | 写 | — | disk | 草稿无 `id`/`createdAt` |
 | `annotations.update` | `annotations_update` | 写 | — | disk | 只改备注/坐标 |
 | `annotations.remove` | `annotations_remove` | 写 | dry | disk | |
-| `annotations.exportMarkdown` | `annotations_export_markdown` | 读 | — | disk | 按章节分组导出 Markdown |
+| `annotations.exportMarkdown` | `annotations_export_markdown` | 写 | dry | disk | 按章节分组导出 Markdown |
 | `webAnnotations.list` | `web_annotations_list` | 读 | — | disk | 归属键是规范化 URL |
 | `webAnnotations.add` | `web_annotations_add` | 写 | — | disk | |
 | `webAnnotations.update` | `web_annotations_update` | 写 | — | disk | |

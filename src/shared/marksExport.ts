@@ -39,11 +39,13 @@ function formatTime(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-/** 正文摘录：折行压成一行，超长按字符截断并补省略号。 */
+/** 正文摘录：折行压成一行、按 Unicode 字符截断，再整体转义——先截原文，
+ *  否则 150 个 `*` 转义成 300 个字符会被误判超长，`slice` 还可能切断代理对。 */
 function excerptLine(excerpt: string, limit = 200): string {
-  const flat = escapeMarkdown(excerpt)
-  if (flat.length <= limit) return flat
-  return `${flat.slice(0, limit)}…`
+  const flat = excerpt.replace(/\r?\n+/g, ' ').trim()
+  const chars = [...flat]
+  const clipped = chars.length <= limit ? flat : `${chars.slice(0, limit).join('')}…`
+  return escapeMarkdown(clipped)
 }
 
 export function formatBookMarksMarkdown(input: MarksExportInput): string {

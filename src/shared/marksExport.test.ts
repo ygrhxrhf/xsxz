@@ -101,6 +101,17 @@ describe('formatBookMarksMarkdown', () => {
     expect(md.indexOf('先写的')).toBeLessThan(md.indexOf('后写的'))
   })
 
+  it('截断按原文 Unicode 字符算，转义补的反斜杠不占额度', () => {
+    const md = formatBookMarksMarkdown({
+      ...BASE,
+      annotations: [mark({ id: 'a', chapterId: 'c1', excerpt: '*'.repeat(150) })],
+    })
+    const line = md.split('\n').find((text) => text.includes('\\*'))!
+    // 150 个星号 → 150 个转义星号，没超 200 字上限，不该被截断
+    expect(line).not.toContain('…')
+    expect(line.match(/\\\*/g)).toHaveLength(150)
+  })
+
   it('超长摘录按字数截断并补省略号', () => {
     const md = formatBookMarksMarkdown({
       ...BASE,
@@ -109,7 +120,6 @@ describe('formatBookMarksMarkdown', () => {
     const line = md.split('\n').find((text) => text.includes('「'))
     // 时间按本机时区渲染，断言只锁「截断过」与括号收尾，不锁具体时刻（CI 跑 UTC）
     expect(line).toMatch(/…」（\d{4}-\d{2}-\d{2} \d{2}:\d{2}）$/)
-    // 时间按本地时区渲染，这里只锁「截断过、没把 260 字全塞进去」
     expect(line!.length).toBeLessThan(230)
   })
 })
