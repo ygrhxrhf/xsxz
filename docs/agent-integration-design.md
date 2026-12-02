@@ -305,6 +305,7 @@ export interface AgentCapability {
 | `library.setCover` | `library_set_cover` | 写 | dry | disk | 覆盖封面，返回 `coverPath` |
 | `library.generateCover` | `library_generate_cover` | 写 | dry | disk | 按书名/梗概调 AI 画封面，真实消耗图片额度；有封面需 `force` |
 | `library.pickCoverFile` | — | 界 | — | 无 | **不暴露**：模态选图。替代：`library_set_cover({ sourcePath })` |
+| `library.pickReaderAsset` | — | 界 | — | disk | **不暴露**：模态选字体/背景图，复制进书库 `fonts/`、`backgrounds/` |
 | `library.updateChapterBody` | `library_update_chapter_body` | 破 | dry | disk | 改写正文，首次编辑前的原文留在 `bodyRaw` |
 | `library.repairChapterBody` | `library_repair_chapter_body` | 破 | dry | disk | 同上，并把该章设为 `ready` |
 | `library.audit` | `library_audit` | 读 | — | disk | 只报告，不改状态 |
@@ -493,7 +494,7 @@ export interface AgentCapability {
 | `ima.testConnection` | `ima_test_connection` | 读 | — | key | 用设置里的凭据做一次不会命中的检索，证明可用 |
 | `ima.listKnowledgeBases` | `ima_list_knowledge_bases` | 读 | — | key | 列出可添加的知识库；凭据不回传 |
 
-**统计**：172 个 handler = 165 个 MCP tool + 7 个不暴露（3 个 `dialog.*`、`library.pickCoverFile`、`browse.setBounds`、`browse.setVisible`、`browse.zoom`）。
+**统计**：173 个 handler = 165 个 MCP tool + 8 个不暴露（3 个 `dialog.*`、`library.pickCoverFile`、`library.pickReaderAsset`、`browse.setBounds`、`browse.setVisible`、`browse.zoom`）。
 
 **本节完整性复核**（对 §4 正文表格，不含 §5.3 与 §7 的交叉引用表）：
 

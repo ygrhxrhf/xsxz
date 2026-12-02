@@ -28,6 +28,7 @@ import { exportBook } from '../exportBook'
 import { readReadingStats } from '../readingStats'
 import { getSettings } from '../settings'
 import { isLibraryRestoring } from '../libraryMaintenance'
+import { importReaderAsset, type ReaderAssetKind } from '../library'
 import { wakeSemanticIndex } from '../semanticSearch'
 import { wakeEvidenceIndex } from '../aiEvidenceIndex'
 
@@ -263,6 +264,23 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
     try {
       const hits = await searchInBook(bookId, query || '')
       return { ok: true, hits }
+    } catch (e: unknown) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  register('library.pickReaderAsset', async (_e, args: { kind: 'font' | 'background' }) => {
+    try {
+      const kind = args?.kind === 'background' ? 'background' : 'font'
+      const filters = kind === 'font'
+        ? [{ name: '字体文件', extensions: ['ttf', 'otf', 'woff2'] }]
+        : [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif'] }]
+      const parent = getParentWindow()
+      const picked = parent
+        ? await dialog.showOpenDialog(parent, { title: kind === 'font' ? '选择正文字体' : '选择背景图片', filters, properties: ['openFile'] })
+        : { filePaths: [] as string[] }
+      const source = picked.filePaths[0]
+      if (!source) return { ok: false, message: '未选择文件' }
+      return { ok: true, ...(await importReaderAsset(kind, source)) }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }

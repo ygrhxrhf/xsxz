@@ -84,11 +84,11 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 - [ ] 1. 设计与契约补丁：`ReaderPrefs` 新增可选字段——`pageMargin?: 'narrow' | 'normal' | 'wide'`（档位口径与 `WebReadingPrefs.pageMargin` 对齐）、`letterSpacing?: number`（px，0–6，缺省 0）、`customBackground?: { kind: 'color' | 'image'; color?: string; image?: string }`（image 为书库内资源路径）、`customFontPath?: string`；`normalizeReaderPrefs` 归一化与旧文件兼容；`docs/disk-schema.md` / `docs/ipc-contract.md` 同步；对外文案进排版面板
       - 验：`npm run typecheck`；契约文档与 `types.ts` 同步 diff 已过目
-- [ ] 2. 实现（渲染层）：排版面板四组新控件；`contentStyle` 与正文容器应用四项偏好；自定义背景走主题层（低于正文对比度检查，夜间主题上叠加时自动降饱和）
+- [x] 2. 实现（渲染层）：排版面板四组新控件；`contentStyle` 与正文容器应用四项偏好；自定义背景走主题层（低于正文对比度检查，夜间主题上叠加时自动降饱和）
       - 验：`npm run typecheck`
-- [ ] 3. 实现（自定义字体导入）：主进程新增只读 IPC（读用户选的 ttf/otf 路径返回 buffer 或 file URL），渲染端 `FontFace` 注册并应用到正文；字体文件复制进书库目录（原路径失效仍可用）；不引入 native 模块
+- [x] 3. 实现（自定义字体导入）：主进程新增只读 IPC（读用户选的 ttf/otf 路径返回 buffer 或 file URL），渲染端 `FontFace` 注册并应用到正文；字体文件复制进书库目录（原路径失效仍可用）；不引入 native 模块
       - 验：`npm run typecheck`；IPC 白名单经契约测试放行
-- [ ] 4. 测试：`normalizeReaderPrefs` 新字段单测；`Reader.visual.contract.test.ts` / `Settings.ui.test.ts` 扩展；IPC 白名单契约测试更新
+- [x] 4. 测试：`normalizeReaderPrefs` 新字段单测；`Reader.visual.contract.test.ts` / `Settings.ui.test.ts` 扩展；IPC 白名单契约测试更新
       - 验：`npx vitest run src/main/settings.test.ts src/renderer/pages/Reader.visual.contract.test.ts src/renderer/pages/Settings.ui.test.ts`
 - [ ] 5. 视觉验证：Electron 真机截图（页边距三档 / 字距 / 自定义背景浅深 / 自定义字体生效），浅色+深色各一张
       - 验：截图文件存在并经检查，路径记入 P4 开发记录

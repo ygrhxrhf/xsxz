@@ -60,6 +60,7 @@ const WEB_READING_PAGE_MARGINS: readonly WebReadingPageMargin[] = ['narrow', 'no
 const READER_BOOK_VIEWS: readonly ReaderBookView[] = ['classic', 'sheet', 'realbook']
 const READER_SHEET_COLUMNS: readonly ReaderSheetColumns[] = ['single', 'double']
 const READER_HANDWRITING_FONTS: readonly ReaderHandwritingFont[] = ['none', 'kai', 'xingshu']
+const READER_PAGE_MARGINS: readonly NonNullable<ReaderPrefs['pageMargin']>[] = ['narrow', 'normal', 'wide']
 const AI_PROVIDERS: readonly AiPrefs['provider'][] = ['deepseek', 'custom']
 const AI_RECAP_LENGTHS: readonly AiPrefs['recapLength'][] = ['short', 'standard', 'detailed']
 const AI_PROMPT_MODES: readonly AiPrefs['promptMode'][AiPromptKind][] = ['builtin', 'custom']
@@ -358,7 +359,30 @@ export function normalizeReaderPrefs(value: unknown): ReaderPrefs {
         ? reader.highlightColor
         : DEFAULT_READER_PREFS.highlightColor!,
     highlightOpacity: Math.round(readFiniteClamped(reader.highlightOpacity, 0, 100, DEFAULT_READER_PREFS.highlightOpacity!)),
+    pageMargin: readEnum(reader.pageMargin, READER_PAGE_MARGINS, DEFAULT_READER_PREFS.pageMargin!),
+    // 0.5 步进：字号±键与滑块都给半档，旧文件的浮点噪声四舍五入到半像素。
+    letterSpacing: Math.round(readFiniteClamped(reader.letterSpacing, 0, 6, DEFAULT_READER_PREFS.letterSpacing!) * 2) / 2,
+    customBackground: normalizeReaderBackground(reader.customBackground),
+    customFontName: isSafeAssetName(reader.customFontName) ? reader.customFontName : undefined,
   }
+}
+
+/** 书库资产文件名白名单：字体与背景图都按这个口径校验，防止路径穿越。 */
+export function isSafeAssetName(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9._-]+$/.test(value) && !value.startsWith('.')
+}
+
+/** 自定义背景只认两种形态：纯色（#rrggbb）或书库背景图（安全文件名）；其余丢弃回缺省。 */
+function normalizeReaderBackground(value: unknown): ReaderPrefs['customBackground'] {
+  if (!value || typeof value !== 'object') return undefined
+  const bg = value as { kind?: unknown; color?: unknown; image?: unknown }
+  if (bg.kind === 'color' && typeof bg.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(bg.color)) {
+    return { kind: 'color', color: bg.color }
+  }
+  if (bg.kind === 'image' && isSafeAssetName(bg.image)) {
+    return { kind: 'image', image: bg.image }
+  }
+  return undefined
 }
 
 /** 网页阅读模式偏好：只做夹紧与默认，不因为单项非法丢弃其他设置。 */

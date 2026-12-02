@@ -96,6 +96,9 @@
   max-width: 800px;
   margin: 0 auto;
   background: var(--reader-paper);
+  background-image: var(--reader-bg-image, none);
+  background-size: cover;
+  background-position: center;
   color: var(--reader-paper-text);
 }
 

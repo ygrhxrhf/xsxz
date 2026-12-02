@@ -392,6 +392,13 @@ const hideSiteTail = ref(DEFAULT_READER_PREFS.hideSiteTail ?? true)
 const hideReaderChrome = ref(DEFAULT_READER_PREFS.hideReaderChrome ?? true)
 const highlightColor = ref(DEFAULT_READER_PREFS.highlightColor ?? '#ffe45c')
 const highlightOpacity = ref(DEFAULT_READER_PREFS.highlightOpacity ?? 35)
+// 经典模式排版扩展：页边距档位 / 文字间距 / 自定义背景 / 自定义正文字体。
+const pageMargin = ref<NonNullable<ReaderPrefs['pageMargin']>>(DEFAULT_READER_PREFS.pageMargin ?? 'normal')
+const letterSpacing = ref(DEFAULT_READER_PREFS.letterSpacing ?? 0)
+const customBackground = ref<ReaderPrefs['customBackground']>(undefined)
+const customFontName = ref<string | undefined>(undefined)
+/** 已注册到 document.fonts 的自定义字体；换字体或清空时撤下旧的。 */
+let loadedCustomFont: FontFace | null = null
 const alwaysShowTools = computed({
   get: () => hideReaderChrome.value === false,
   set: (value: boolean) => { hideReaderChrome.value = value !== true },
@@ -1972,6 +1979,26 @@ watch(searchQuery, () => {
   hitNav.value = null
   chapterMatchList.value = []
 })
+// 自定义字体经 spbf-font://u/ 提供的主进程协议加载：换名或清空就撤下旧字体再注册新的。
+// 序号守卫：慢加载的旧字体回来时名字已换，不得再注册（否则残留多个 spbf-custom 字面）。
+let customFontLoadSeq = 0
+watch(customFontName, async (name) => {
+  const seq = ++customFontLoadSeq
+  if (loadedCustomFont) {
+    document.fonts.delete(loadedCustomFont)
+    loadedCustomFont = null
+  }
+  if (!name) return
+  try {
+    const face = new FontFace('spbf-custom', `url(spbf-font://u/${encodeURIComponent(name)})`)
+    await face.load()
+    if (seq !== customFontLoadSeq) return
+    document.fonts.add(face)
+    loadedCustomFont = face
+  } catch {
+    if (seq === customFontLoadSeq) message.warning('自定义字体加载失败，已回退默认字体')
+  }
+})
 // 换章后导航态必须跟着重建：章内命中列表按新章正文就地枚举，
 // 落点对齐视口中心；本章不在命中列表里就收掉导航，避免用上一章的列表步进。
 watch(() => currentChapter.value?.id, () => {
@@ -2830,20 +2857,30 @@ const widthValues: Record<ReaderContentWidth, string> = { narrow: '32em', medium
 const spacingValues: Record<ReaderParagraphSpacing, string> = { compact: '0.2em', normal: '0.45em', relaxed: '0.8em' }
 /** 段间距的数值形式（em）：真实书籍分页要按像素算段间距，不能用 CSS 字符串。 */
 const spacingEmValues: Record<ReaderParagraphSpacing, number> = { compact: 0.2, normal: 0.45, relaxed: 0.8 }
-const readerThemeStyle = computed(() => ({
-  '--reader-paper': READER_THEME_COLORS[theme.value].paper,
-  '--reader-paper-text': READER_THEME_COLORS[theme.value].text,
-  '--reader-outer': READER_THEME_COLORS[theme.value].outer,
-  '--hl-color': highlightColor.value,
-  '--hl-opacity': `${highlightOpacity.value}%`,
-}))
+const readerThemeStyle = computed(() => {
+  const style: Record<string, string> = {
+    '--reader-paper': READER_THEME_COLORS[theme.value].paper,
+    '--reader-paper-text': READER_THEME_COLORS[theme.value].text,
+    '--reader-outer': READER_THEME_COLORS[theme.value].outer,
+    '--hl-color': highlightColor.value,
+    '--hl-opacity': `${highlightOpacity.value}%`,
+  }
+  // 自定义背景覆盖主题纸色（纯色）或叠加背景图（铺满正文纸面）；文字色仍跟随主题。
+  const bg = customBackground.value
+  if (bg?.kind === 'color') style['--reader-paper'] = bg.color
+  else if (bg?.kind === 'image') style['--reader-bg-image'] = `url("spbf-image://b/${bg.image}")`
+  return style
+})
 const contentStyle = computed(() => {
   const isClassicDouble = bookView.value === 'classic' && classicDoubleColumn.value
   const singleWidth = widthValues[contentWidth.value]
+  const margin = { narrow: 8, normal: 32, wide: 64 }[pageMargin.value]
   return {
     fontSize: fontSize.value + 'px',
     lineHeight: lineHeight.value,
-    fontFamily: fontStacks[fontFamily.value],
+    fontFamily: customFontName.value ? `'spbf-custom', ${fontStacks[fontFamily.value]}` : fontStacks[fontFamily.value],
+    letterSpacing: letterSpacing.value > 0 ? `${letterSpacing.value}px` : undefined,
+    paddingInline: `${margin}px`,
     width: isClassicDouble ? 'min(calc(100vw - 140px), 1320px)' : `min(100%, ${singleWidth})`,
     maxWidth: isClassicDouble ? '1320px' : singleWidth,
     flexBasis: isClassicDouble ? 'min(calc(100vw - 140px), 1320px)' : singleWidth,
@@ -3840,8 +3877,12 @@ function currentReaderPrefs(): ReaderPrefs {
     dim: dim.value,
     hideSiteTail: hideSiteTail.value,
     hideReaderChrome: hideReaderChrome.value,
-    highlightColor: highlightColor.value,
+        highlightColor: highlightColor.value,
     highlightOpacity: highlightOpacity.value,
+    pageMargin: pageMargin.value,
+    letterSpacing: letterSpacing.value,
+    customBackground: customBackground.value,
+    customFontName: customFontName.value,
   }
 }
 
@@ -3875,6 +3916,32 @@ function scheduleReaderPrefsSave() {
   prefsSaveTimer = setTimeout(() => { void flushReaderPrefsSave() }, 300)
 }
 
+async function pickCustomFont() {
+  if (!window.api?.library?.pickReaderAsset) return
+  const res = await window.api.library.pickReaderAsset('font')
+  if (res.ok) {
+    customFontName.value = res.fileName
+    message.success('自定义字体已应用')
+  } else if (res.message !== '未选择文件') {
+    message.error(res.message)
+  }
+}
+
+async function pickCustomBackgroundImage() {
+  if (!window.api?.library?.pickReaderAsset) return
+  const res = await window.api.library.pickReaderAsset('background')
+  if (res.ok) customBackground.value = { kind: 'image', image: res.fileName }
+  else if (res.message !== '未选择文件') message.error(res.message)
+}
+
+/** 自定义纯色背景的双向包装：取色器给字符串，偏好存结构化对象。 */
+const customBackgroundColor = computed({
+  get: () => (customBackground.value?.kind === 'color' ? customBackground.value.color : READER_THEME_COLORS.paper.paper),
+  set: (value: string) => {
+    customBackground.value = /^#[0-9a-fA-F]{6}$/.test(value) ? { kind: 'color', color: value } : undefined
+  },
+})
+
 /** 关窗口不会走 Vue 卸载：退出前把还在节流里的进度和阅读偏好立刻写出去。 */
 function flushPendingReaderWrites() {
   void flushReaderPrefsSave()
@@ -3906,6 +3973,10 @@ function restoreDefaultReaderPrefs() {
   hideReaderChrome.value = DEFAULT_READER_PREFS.hideReaderChrome ?? true
   highlightColor.value = DEFAULT_READER_PREFS.highlightColor ?? '#ffe45c'
   highlightOpacity.value = DEFAULT_READER_PREFS.highlightOpacity ?? 35
+  pageMargin.value = DEFAULT_READER_PREFS.pageMargin ?? 'normal'
+  letterSpacing.value = DEFAULT_READER_PREFS.letterSpacing ?? 0
+  customBackground.value = undefined
+  customFontName.value = undefined
   showRawThisChapter.value = false
   // 顶栏只按两条露出规则重算：下载 running 优先，恢复默认不丢「已下 x / y 章」与「取消」。
   toolsVisible.value = false
@@ -3941,6 +4012,10 @@ async function loadPrefs() {
   // 旧设置文件缺这两项时按缺省 true（净化开、工具收起）。
   hideSiteTail.value = s.reader.hideSiteTail ?? DEFAULT_READER_PREFS.hideSiteTail ?? true
   hideReaderChrome.value = s.reader.hideReaderChrome ?? DEFAULT_READER_PREFS.hideReaderChrome ?? true
+  pageMargin.value = s.reader.pageMargin ?? 'normal'
+  letterSpacing.value = s.reader.letterSpacing ?? 0
+  customBackground.value = s.reader.customBackground
+  customFontName.value = s.reader.customFontName
   ttsRate.value = clampTtsRate(s.tts?.rate ?? 1)
   ttsAutoNext.value = s.tts?.autoNextChapter ?? true
   ttsSource.value = s.tts?.source === 'online' ? 'online' : 'system'
@@ -4595,7 +4670,7 @@ watch(
 )
 
 watch(
-  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, realBookFontSize, realBookLineHeight, contentWidth, paragraphSpacing, paragraphIndent, focusMode, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity],
+  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, realBookFontSize, realBookLineHeight, contentWidth, paragraphSpacing, paragraphIndent, focusMode, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity, pageMargin, letterSpacing, customBackground, customFontName],
   () => {
     if (!prefsReady.value) return
     scheduleReaderPrefsSave()
@@ -5260,6 +5335,18 @@ onUnmounted(() => {
               <div class="control-label">屏幕压暗 {{ dim > 0 ? `${dim}%` : '关' }}</div>
               <n-slider v-model:value="dim" :min="0" :max="70" :step="5" :format-tooltip="(v: number) => (v > 0 ? `压暗 ${v}%` : '不压暗')" />
               <div class="control-label">夜间想更暗时拉高；只压暗正文区，导航箭头与页码不受影响</div>
+              <template v-if="bookView === 'classic'">
+                <div class="panel-section-title">自定义背景</div>
+                <div class="option-grid" role="group" aria-label="自定义背景">
+                  <button type="button" :class="{ active: !customBackground }" :aria-pressed="!customBackground" @click="customBackground = undefined">跟随主题</button>
+                  <button type="button" :class="{ active: customBackground?.kind === 'image' }" :aria-pressed="customBackground?.kind === 'image'" @click="pickCustomBackgroundImage">选图片…</button>
+                </div>
+                <div class="option-grid" style="align-items:center;gap:8px">
+                  <n-color-picker v-model:value="customBackgroundColor" format="hex" :show-alpha="false" aria-label="自定义背景颜色" />
+                  <button type="button" :class="{ active: customBackground?.kind === 'color' }" :aria-pressed="customBackground?.kind === 'color'" @click="customBackground = { kind: 'color', color: customBackgroundColor }">用此颜色</button>
+                </div>
+                <div class="control-label">覆盖主题纸色，文字颜色仍跟随主题；换浅色背景配浅色主题更协调</div>
+              </template>
             </template>
             <template v-else-if="activeBottomPanel === 'more'">
               <strong>更多</strong>
@@ -5411,7 +5498,16 @@ onUnmounted(() => {
               </div>
               <div class="control-label">此设置用于页内批注与标记抽屉中的批注预览。</div>
               <div class="control-label">字体</div>
-              <div class="option-grid"><button v-for="item in [{v:'serif',l:'宋体阅读'},{v:'system',l:'系统黑体'},{v:'mono',l:'等宽'}]" :key="item.v" :class="{ active: fontFamily === item.v }" :aria-pressed="fontFamily === item.v" @click="fontFamily = item.v as ReaderFontFamily">{{ item.l }}</button></div>
+              <div class="option-grid"><button v-for="item in [{v:'serif',l:'宋体阅读'},{v:'system',l:'系统黑体'},{v:'mono',l:'等宽'}]" :key="item.v" :class="{ active: !customFontName && fontFamily === item.v }" :aria-pressed="!customFontName && fontFamily === item.v" @click="fontFamily = item.v as ReaderFontFamily; customFontName = undefined">{{ item.l }}</button></div>
+              <div class="option-grid" style="align-items:center;gap:8px">
+                <button type="button" :class="{ active: Boolean(customFontName) }" :aria-pressed="Boolean(customFontName)" @click="pickCustomFont">自定义字体…</button>
+                <button v-if="customFontName" type="button" @click="customFontName = undefined">取消自定义</button>
+                <span v-if="customFontName" style="font-size:12px;color:var(--text-muted)">{{ customFontName }}</span>
+              </div>
+              <div class="control-label">页边距</div>
+              <div class="option-grid" role="group" aria-label="页边距"><button v-for="item in [{v:'narrow',l:'窄'},{v:'normal',l:'标准'},{v:'wide',l:'宽'}]" :key="item.v" type="button" :class="{ active: pageMargin === item.v }" :aria-pressed="pageMargin === item.v" @click="pageMargin = item.v as NonNullable<ReaderPrefs['pageMargin']>">{{ item.l }}</button></div>
+              <div class="control-label">文字间距 {{ letterSpacing }}px</div>
+              <n-slider v-model:value="letterSpacing" :min="0" :max="6" :step="0.5" aria-label="文字间距" />
               <div class="control-label">字号 {{ fontSize }}</div><n-slider v-model:value="fontSize" :min="12" :max="36" :step="1" />
               <div class="control-label">行距 {{ lineHeight.toFixed(1) }}</div><n-slider v-model:value="lineHeight" :min="1.2" :max="3" :step="0.1" />
               <div class="control-label">列宽</div>

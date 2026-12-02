@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, writeFile, rm, rename, stat } from '
 import { dirname, isAbsolute, join, normalize, relative, resolve, win32 } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import JSZip from 'jszip'
-import { getLibraryPath, rebuildIndex } from './library'
+import { ASSET_DIRECTORIES, getLibraryPath, rebuildIndex } from './library'
 import { ensureWebAnnotationsMigrated, libraryHasWebAnnotations, resetWebAnnotationsCache } from './webAnnotations'
 import { getSettings, updateSettings } from './settings'
 
@@ -141,12 +141,16 @@ function safeZipPath(name: string): string | null {
   return normalized === '.' ? null : normalized
 }
 
+/** 书库根的非书籍资产目录：备份/恢复时随库走，但不计入书籍目录一致性校验。 */
+export { ASSET_DIRECTORIES } from './library'
+
 export async function validateStagedLibrary(root: string, allowEmpty = false): Promise<number> {
   const index = JSON.parse(await readFile(join(root, 'index.json'), 'utf-8')) as unknown
   if (!index || typeof index !== 'object' || !('version' in index) || (index.version !== 1 && index.version !== 2) ||
     !('books' in index) || !Array.isArray(index.books)) throw new Error('索引格式无效')
   const entries = await readdir(root, { withFileTypes: true })
-  const directories = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('__'))
+  // `__*` 是系统目录；fonts/、backgrounds/ 是阅读器自定义资产（随备份走、不参与书籍计数）。
+  const directories = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('__') && !ASSET_DIRECTORIES.has(entry.name))
   if (directories.length === 0 && !allowEmpty) {
     // 纯网页阅读的库只有 web-annotations.json（含 index.json）也没有书目录：照常备份/恢复。
     // 但这条文件是备份仅有的内容，坏 JSON 等于备了个空壳，恢复会清掉旧库：先解析确认有效。

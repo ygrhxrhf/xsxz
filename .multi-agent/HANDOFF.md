@@ -973,3 +973,10 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：typecheck 0；定向 10 条过；全量 2596 条过；build 0。
 - PR：capy#36（capy/p2 → master），auto-merge squash 已挂；计划勾 P2.1~P2.3，P2.4 待合并后勾。
 - 下一步第一条命令：`gh pr checks 36` 确认全绿合并后，按计划 P3.1（翻屏行边界吸附设计）开工。
+
+## 2026-12-02 经典模式差距 P4（排版扩展，PR 已开）
+
+- 做了：ReaderPrefs 四个新可选字段（页边距/字距/自定义背景/自定义字体）+ normalize 兼容；`library.pickReaderAsset` IPC（校验+复制进书库）；spbf-font host u 与 spbf-image host b 协议；排版/背景面板控件与正文渲染接线；三份契约文档与 agent 能力清单同步。
+- 验证：typecheck 0；全量 2605 条过；build 0。计划勾 P4.1~P4.4；P4.5 视觉截图与 P4.6 PR 待 CI 后收尾。
+- PR：capy#38（capy/p4 → master），auto-merge squash 已挂。
+- 下一步第一条命令：`gh pr checks 38` 全绿合并后勾 P4.5/P4.6，再按计划 P4.5（微信读书风格外观包）开工。

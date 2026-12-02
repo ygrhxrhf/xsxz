@@ -91,3 +91,22 @@ describe('Reader visual surface contract', () => {
     expect(source).not.toContain("paper: { paper: '#FFFFFF'")
   })
 })
+
+describe('排版扩展面板（P4）', () => {
+  it('wires page margin, letter spacing, custom font and custom background controls', async () => {
+    const source = await readerSurface()
+    // 页边距三档与文字间距滑块进排版面板
+    expect(source).toContain('aria-label="页边距"')
+    expect(source).toContain('aria-label="文字间距"')
+    // 自定义字体：选择 / 取消，字体族在选中时插到栈最前
+    expect(source).toContain('pickCustomFont')
+    expect(source).toContain("'spbf-custom', ")
+    // 自定义背景：跟随主题 / 选图片 / 纯色取色器，纸色变量被覆盖
+    expect(source).toContain('pickCustomBackgroundImage')
+    expect(source).toContain('--reader-bg-image')
+    expect(source).toContain("customBackground?.kind === 'color'")
+    // 协议路径：主进程提供字体与背景图
+    expect(source).toContain('spbf-font://u/')
+    expect(source).toContain('spbf-image://b/')
+  })
+})

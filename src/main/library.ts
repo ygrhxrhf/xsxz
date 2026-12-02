@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm, rename, stat, cp } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, rename, stat, cp, writeFile } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -510,12 +510,15 @@ async function removeIndexItem(bookId: string): Promise<void> {
   await writeIndex({ version: INDEX_VERSION, books, writtenAt: new Date().toISOString(), mtimes })
 }
 
+/** 书库根的非书籍资产目录：阅读器自定义字体与背景图，不按书籍扫描、不计入备份一致性校验。 */
+export const ASSET_DIRECTORIES: ReadonlySet<string> = new Set(['fonts', 'backgrounds'])
+
 export async function rebuildIndex(): Promise<BookListItem[]> {
   const lib = getLibraryPath()
   let entries: string[]
   try {
     entries = (await readdir(lib, { withFileTypes: true }))
-      .filter((d) => d.isDirectory() && !d.name.startsWith('__'))
+      .filter((d) => d.isDirectory() && !d.name.startsWith('__') && !ASSET_DIRECTORIES.has(d.name))
       .map((d) => d.name)
   } catch {
     return []
@@ -2180,4 +2183,48 @@ export async function recoverInterruptedStatus(
     fixed += 1
   }
   return fixed
+}
+
+/** 阅读器自定义资产：字体与背景图。文件名白名单与各协议（spbf-font://u、spbf-image://b）一致。 */
+export type ReaderAssetKind = 'font' | 'background'
+
+const READER_ASSET_DIR: Record<ReaderAssetKind, string> = { font: 'fonts', background: 'backgrounds' }
+const READER_ASSET_EXT: Record<ReaderAssetKind, RegExp> = {
+  font: /\.(ttf|otf|woff2)$/i,
+  background: /\.(png|jpe?g|webp|gif|avif)$/i,
+}
+/** 字体可能到 20MB 级（中文全量），背景图一般几 MB；超出即拒绝，防止把书库目录当垃圾场。 */
+const READER_ASSET_MAX_BYTES: Record<ReaderAssetKind, number> = { font: 40 * 1024 * 1024, background: 20 * 1024 * 1024 }
+
+export interface ReaderAssetImport {
+  fileName: string
+  bytes: number
+}
+
+/**
+ * 把用户选的字体 / 背景图复制进书库目录，返回安全文件名。
+ * 只认纯 ASCII 文件名（与协议白名单同口径）；重名内容覆盖。
+ * 文件名带内容哈希后缀：同名换文件后 URL 与偏好值都会变化，
+ * 渲染端才能感知「这张图/这个字体换了」而不是吃到旧缓存。
+ * 写入走 withLibraryWrite：备份/恢复/迁移期间不落新文件。
+ */
+export async function importReaderAsset(kind: ReaderAssetKind, sourcePath: string): Promise<ReaderAssetImport> {
+  if (!READER_ASSET_EXT[kind].test(sourcePath)) throw new Error('不支持的文件类型')
+  const base = sourcePath.split(/[\\/]/).pop() ?? ''
+  if (!/^[A-Za-z0-9._-]+$/.test(base) || base.startsWith('.')) {
+    throw new Error('文件名含特殊字符，请先改成英文数字后重试')
+  }
+  const info = await stat(sourcePath)
+  if (!info.isFile()) throw new Error('不是文件')
+  if (info.size > READER_ASSET_MAX_BYTES[kind]) throw new Error('文件过大')
+  const dir = join(getLibraryPath(), READER_ASSET_DIR[kind])
+  const body = await readFile(sourcePath)
+  const hash = createHash('sha256').update(body).digest('hex').slice(0, 8)
+  const dot = base.lastIndexOf('.')
+  const stored = `${base.slice(0, dot)}.${hash}${base.slice(dot)}`
+  await withLibraryWrite(async () => {
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, stored), body)
+  })
+  return { fileName: stored, bytes: info.size }
 }
