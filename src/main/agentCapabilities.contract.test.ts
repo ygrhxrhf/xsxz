@@ -105,10 +105,11 @@ describe('agent capability manifest', () => {
       'dialog.openDirectory',
       'dialog.openFile',
       'dialog.openZip',
+      'dialog.saveImage',
       'library.pickCoverFile',
       'library.pickReaderAsset',
     ])
-    expect(HIDDEN_CAPABILITIES.length).toBe(8)
+    expect(HIDDEN_CAPABILITIES.length).toBe(9)
   })
 
   it('分级、确认与默认工具集自洽', () => {

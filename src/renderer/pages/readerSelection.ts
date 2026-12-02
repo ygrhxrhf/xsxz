@@ -35,7 +35,7 @@ export interface ReaderSelectionDeps {
 export type SelectionActionId =
   | 'ask' | 'copy' | 'highlight' | 'note' | 'read'
   | 'explainWord' | 'explain-text' | 'translate'
-  | 'who' | 'backstory' | 'chat' | 'relations'
+  | 'who' | 'backstory' | 'chat' | 'relations' | 'card'
 
 export interface SelectionAction {
   id: SelectionActionId
@@ -61,6 +61,7 @@ export const SELECTION_ACTIONS: readonly SelectionAction[] = [
   { id: 'backstory', label: '这件事之前发生了什么', aria: '之前发生了什么' },
   { id: 'relations', label: '看人物关系', aria: '看人物关系' },
   { id: 'chat', label: '继续追问', aria: '继续追问' },
+  { id: 'card', label: '生成金句卡片', aria: '生成金句卡片' },
 ]
 
 /** 默认钉住「询问 AI」与翻译、继续追问：第一个按钮就是行内问答入口。 */
@@ -83,6 +84,7 @@ export const SEL_ACTION_ICON: Record<SelectionActionId, string> = {
   backstory: 'M4 12a8 8 0 1 0 2.6-5.9 M4 4.5V10h5.5',
   chat: 'M3.5 7.5a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8l-4.5 3.5Z',
   relations: 'M7.5 7.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z M16.5 4a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z M16.5 15a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z M9.6 11.2l5-4.4M9.7 12.8l5 3.4',
+  card: 'M4 5h16v11H9l-5 4Z M7.5 8.5h9M7.5 12h5',
 }
 
 /**
