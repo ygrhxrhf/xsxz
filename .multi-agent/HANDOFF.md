@@ -3,11 +3,10 @@
 ## 经典模式差距 P4 后续：四项偏好接入书页翻页视图（2026-12-02，已完成并提交）
 
 - 背景：capy#38 已合并（d16cdf6c），但页边距/字距/自定义字体/自定义背景只接了滚动视图；书页翻页视图（经典「屏幕翻页」实际渲染的 RealBookStage sheet 分支）未接。用户决策：保持 Greptile 5/5 门槛，接入后再过评审。
-- 改动（分支 `capy/p4b`，基于合并后 master）：
-  - `Reader.vue`：RealBookStage 新增 `:letter-spacing` / `:page-margin` / `:custom-font-name`（真实书籍分支传 0/undefined，WebGL 参考引擎不动）；书页分支字体栈改传 `sheetFontFamilyStack`（自定义字体前插 `'spbf-custom', `）。
+- 改动（PR capy#39，分支 `capy/p4b`，基于合并后 master）：  - `Reader.vue`：RealBookStage 新增 `:letter-spacing` / `:page-margin` / `:custom-font-name`（真实书籍分支传 0/undefined，WebGL 参考引擎不动）；书页分支字体栈改传 `sheetFontFamilyStack`（自定义字体前插 `'spbf-custom', `）。
   - `RealBookStage.vue`：新 props 三枚；`measureStyle` 与 `.real-book-para` 同距接字距（量测/渲染像素一致性红线）；sheet `paddingX` 按边距档 ±（窄 −12 / 宽 +18，钳 16–104）；`ensureBookFont` 追加 `fonts.load('18px "spbf-custom"')` 等待 + 换字体重排 watcher 加 `customFontName`；`.rb-sheet` 在 `background` 简写后补 `background-image: var(--reader-bg-image, none)` + cover/center。
 - 已验证证据：`npm run typecheck` 0；全量 `npx vitest run` 243 文件 / 2605 条全绿；`npm run build` 0。
-- 下一步第一条命令：开 PR（capy/p4b → master，auto-merge squash）等 Greptile 复审；合并后下一阶段 P4.5（微信读书风格外观包）。
+- 下一步第一条命令：等 capy#39 检查全绿自动合并；下一阶段 P4.5（微信读书风格外观包）。
 - 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航、P4 四项排版扩展在滚动 + 书页两视图）累积未做。
 
 ## 拆分巨文件（2026-11-30/12-01，已完成并提交）
