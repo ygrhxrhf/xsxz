@@ -26,6 +26,10 @@ describe('Reader paragraph TTS wiring', () => {
     expect(source.match(/withTtsRoles\(\(\) =>/g)?.length).toBeGreaterThanOrEqual(4)
     // 标注结果只认当前章：换章后旧表不再参与选音色
     expect(source).toContain("if (ttsRoleChapterId.value !== (currentChapter.value?.id ?? '')) return undefined")
+    // 起播令牌：标注回来时已被新起播或停播顶掉，就不开播、也不补停播
+    expect(source).toContain('const token = ++ttsStartToken')
+    expect(source).toContain('if (token !== ttsStartToken) return false')
+    expect(source).toContain('function stopTts(preserveTimer = false) {')
     expect(source).toContain('synthesize: (requestId, text, voice) => window.api.tts.synthesize(requestId, text, voice)')
   })
 })
