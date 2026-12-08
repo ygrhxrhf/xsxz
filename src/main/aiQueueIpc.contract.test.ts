@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest'
  */
 describe('AI 排队与索引进度的主进程接线', () => {
   it('提交即回报排队：invoke 结果带位次，同时补一个带文案的 queued 阶段', async () => {
-    const source = await readFile(new URL('./index.ts', import.meta.url), 'utf-8')
+    // aiStart 帮手随 AI 运行时搬到了 src/main/aiRuntime.ts
+    const source = await readFile(new URL('./aiRuntime.ts', import.meta.url), 'utf-8')
     const start = source.indexOf('function aiStart(')
     const block = source.slice(start, source.indexOf('/** 独占任务同样排队等待', start))
     expect(start).toBeGreaterThan(-1)
@@ -18,9 +19,9 @@ describe('AI 排队与索引进度的主进程接线', () => {
   })
 
   it('问答在读第一章正文之前把剪枝计划推成 indexing 阶段', async () => {
-    const source = await readFile(new URL('./index.ts', import.meta.url), 'utf-8')
-    const start = source.indexOf("ipcMain.handle('ai.chatStream'")
-    const block = source.slice(start, source.indexOf("ipcMain.handle('ai.chat'", start))
+    const source = await readFile(new URL('./ipc/aiIpc.ts', import.meta.url), 'utf-8')
+    const start = source.indexOf("register('ai.chatStream'")
+    const block = source.slice(start, source.indexOf("register('ai.chat'", start))
     expect(block).toContain('retrieveLocalEvidence({')
     expect(block).toContain("onProgress: (reads) => sendAiStage(jobId, 'indexing', indexingText(reads))")
   })

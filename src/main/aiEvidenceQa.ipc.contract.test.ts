@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest'
 
 /** `ai.chatStream` 之后紧接的就是连接测试通道，用它当块尾边界。 */
 async function chatStreamBlock(): Promise<string> {
-  const source = await readFile(new URL('./index.ts', import.meta.url), 'utf-8')
-  const start = source.indexOf("ipcMain.handle('ai.chatStream'")
-  return source.slice(start, source.indexOf("ipcMain.handle(\n    'ai.test'", start))
+  const source = await readFile(new URL('./ipc/aiIpc.ts', import.meta.url), 'utf-8')
+  const start = source.indexOf("register('ai.chatStream'")
+  expect(start, 'aiIpc 没有注册 ai.chatStream').toBeGreaterThan(-1)
+  const end = source.indexOf("register(\n    'ai.test'", start)
+  expect(end, 'aiIpc 缺少 ai.chatStream 的结束边界').toBeGreaterThan(start)
+  return source.slice(start, end)
 }
 
 describe('evidence QA IPC contract', () => {
@@ -24,9 +27,9 @@ describe('evidence QA IPC contract', () => {
   })
 
   it('drops the unsafe direct-book channel from both handler and preload surface', async () => {
-    const source = await readFile(new URL('./index.ts', import.meta.url), 'utf-8')
+    const source = await readFile(new URL('./ipc/aiIpc.ts', import.meta.url), 'utf-8')
     const preload = await readFile(new URL('../preload/index.ts', import.meta.url), 'utf-8')
-    expect(source).not.toContain("ipcMain.handle('ai.chat',")
+    expect(source).not.toContain("register('ai.chat',")
     expect(preload).not.toContain("invoke('ai.chat',")
     expect(source).not.toContain('chatAboutBook(')
   })
@@ -54,7 +57,7 @@ describe('evidence QA IPC contract', () => {
     const block = await chatStreamBlock()
     expect(block).toContain("createJsonStringFieldSink('answer'")
     expect(block).toContain("task: 'evidenceQa', stream: true, signal, onDelta: sink")
-    expect(block).toContain("mainWindow?.webContents.send('ai.chunk', { jobId, delta: chunk })")
+    expect(block).toContain("deps.send('ai.chunk', { jobId, delta: chunk })")
     expect(block).toContain('sendAiEvidence(jobId, citations, uptoChapterId)')
     expect(block).toContain('const finishStopped = async')
     expect(block.match(/await finishStopped\(\)/g)).toHaveLength(2)
