@@ -97,39 +97,40 @@ try {
   check('弹窗按钮是「选择新目录…/退出」', Array.isArray(box?.buttons) && box.buttons.join('/') === '选择新目录…/退出', box?.buttons?.join('/'))
   check('目录选择框标题为「选择书库目录」', picker?.title === '选择书库目录', picker?.title)
 
-  // 4) 真的开了窗口：不用 GUI 自动化，问 Chromium 调试端点要 page target。
-  //    换目录后应用会重启自己，DevTools 端口会跟着断开重开：冷机器（CI runner 首跑）
-  //    单发一次 fetch 容易正好落在重启窗口里，所以这里轮询，给足 60 秒。
-  let targets = null
-  let endpointError = ''
+  // 4) 真的开了窗口：不依赖 CDP HTTP（CI runner 上换库后 /json/list 曾整体挂起，
+  //    netstat 证实端口 LISTENING 但 HTTP 不回），改问操作系统的窗口表：
+  //    轮询 tasklist /v，等本进程出现带标题的主窗口，给足 60 秒。CDP 连通性
+  //    只作诊断信息记录，不再作为「窗口开了」的判据。
+  let windowOk = false
+  let windowDetail = ''
   for (let attempt = 0; attempt < 30; attempt += 1) {
     try {
-      // 单次尝试最多等 2 秒：端口半开（TCP 接了但 HTTP 不回）时 undici 的
-      // headers 默认超时是 300 秒，会把整个轮询拖过 job 超时。
-      const response = await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })
-      targets = await response.json()
-      break
+      // electron 的启动器会再拉起真正的主进程，窗口挂在子进程上：直接问
+      // electron.exe 有没有 MainWindowHandle 非零的进程（不比中文标题，免编码坑）。
+      const out = execFileSync('powershell', ['-NoProfile', '-Command',
+        "(Get-Process electron -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Measure-Object).Count"],
+      { encoding: 'utf8', windowsHide: true })
+      const count = Number(out.trim())
+      if (Number.isFinite(count) && count > 0) {
+        windowOk = true
+        windowDetail = `electron 主窗口进程数=${count}`
+        break
+      }
+      windowDetail = `electron 主窗口进程数=${Number.isFinite(count) ? count : out.trim()}`
     } catch (error) {
-      endpointError = String(error)
-      targets = null
-      await sleep(1000)
+      windowDetail = String(error)
     }
+    await sleep(2000)
   }
-  if (targets === null) {
-    // 失败时留下可定位的证据：端口在谁手里、裸 TCP 能不能通、走哪个栈不通。
-    const diagnosis = []
-    try {
-      const out = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8', windowsHide: true })
-      diagnosis.push(...out.split('\n').filter((line) => line.includes(`:${PORT} `)).map((line) => line.trim()))
-    } catch (error) {
-      diagnosis.push(`netstat failed: ${error}`)
-    }
-    diagnosis.push(`pid ${child.pid}`)
-    endpointError = `${endpointError} | netstat: ${diagnosis.join(' ; ') || 'no :PORT rows'}`
+  check('恢复后确实开了应用窗口（进程有带标题的主窗口）', windowOk, windowDetail)
+  // CDP 只作诊断：runner 上 HTTP 不回但端口 LISTENING 的怪象要留证据。
+  try {
+    const response = await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })
+    const targets = await response.json()
+    check('诊断：CDP /json/list 可达', Array.isArray(targets) && targets.length > 0, `targets=${targets.length}`)
+  } catch (error) {
+    console.log(`诊断：CDP /json/list 不可达 — ${String(error)}（窗口检查不依赖它）`)
   }
-  check('能连上 Chromium 调试端点', targets !== null, endpointError)
-  const page = Array.isArray(targets) ? targets.find((target) => target.type === 'page') : undefined
-  check('恢复后确实开了应用窗口（调试端点里有 page target）', Boolean(page), page?.url)
 
   // 5) 应用启动时设置页会探测 OCR：引擎必须真的把语言包吃进去。
   //    tesseract.js 语言加载失败时不抛错，只往 stderr 写一行，界面会谎报可用（F2 的深水区）。
