@@ -1,6 +1,6 @@
 # 开发报告：经典模式差距 P6——定时夜间与久坐提醒
 
-日期：2026-12-02　分支：`capy/p6` → master　状态：已实现待 PR
+日期：2026-12-02　分支：`capy/p6` → PR capy#46（master，已合并 13013ca2）　状态：已完成
 
 ## 契约补丁（协调者通道）
 
@@ -41,6 +41,19 @@ restReminderMinutes?: number                                       // 0 = 关，
 - `npm run typecheck` 0
 - 全量 `npx vitest run`：248 文件 / 2641 条全绿
 - `npm run build` 0
+
+## 评审修复（三轮共 8 条，全部成立）
+
+1. **久坐计时在非阅读页继续累计**：App.vue 用 KeepAlive 保活 ReaderPage，切到书库/设置页时文档仍可见 → 加 `readerActive` 门控（`props.active` + `onActivated/onDeactivated`）。
+2. **时间输入逐字符被打回**：每次 `update:value` 都拿旧值规范化 → 改草稿态 `nightStartDraft` / `nightEndDraft`，失焦或回车才 `commitNightClock()`。
+3. **类型没导入**：`ReaderNightSchedule` 只出现在使用处（.vue 不参与 tsc，CRLF 又吃掉了替换）→ 补进 `@shared/types` 导入。
+4. **时段改动不落盘**：保存 watcher 只观察 ref 本身 → 换成字段级 getter。
+5. **手动选的夜间被当成自动**：`byNightAuto` 用「深色即自动」判断 → 改显式 `applyingNightAuto` + `flush: 'sync'`。
+6. **关闭定时后停留在夜间**：关闭分支直接 return → 先把 `manualTheme` 还原。
+7. **重启后手动主题被猜成浅色**：加载期的启发式是错的。
+8. **根因修法（第 7 条的替代）**：`currentReaderPrefs()` 存 `nightAutoApplied ? manualTheme : theme`，落盘一律是用户手动主题；加载时不再猜测，窗口内接管交给心跳。
+
+验证（终版）：typecheck 0；renderer + shared 966 条全绿；build 0；CI 中 `browseState.test.ts` 的超时（本地单跑 2 秒全过）重跑后通过。
 
 ## 未验证项 / 风险
 
