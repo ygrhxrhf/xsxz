@@ -147,6 +147,7 @@ import {
 import { SEL_ACTION_ICON, useReaderSelection } from './readerSelection'
 import { renderQuoteCardPng } from './quoteCard'
 import { isNightNow, normalizeClockText } from '@shared/readerSchedule'
+import { voiceForSpeaker } from '@shared/ttsRoles'
 import { useReaderAssistant, fetchCachedChapterMindmap, requestChapterAiMindmap } from './readerAssistant'
 import { selectionRangeOffsets } from './selectionOffsets'
 import type { Annotation, BookSearchHit } from '@shared/types'
@@ -546,6 +547,14 @@ let prefsFailureNotified = false
 const ttsRate = ref(1)
 const ttsAutoNext = ref(true)
 const ttsSource = ref<'system' | 'online'>('system')
+/** 分角色音色表：角色名 → 在线音色；空表等于不分角色。 */
+const ttsRoleVoices = ref<Record<string, string>>({})
+/** 本章的段落下标 → 说话人；只在在线语音且配了角色音色时才标。 */
+const ttsRoleMap = ref<Record<number, string>>({})
+const ttsRoleChapterId = ref('')
+/** 起播令牌：每次起播/停止都换号，过期的标注请求回来就不再开播。 */
+let ttsStartToken = 0
+const ttsRoleCount = computed(() => new Set(Object.values(ttsRoleMap.value)).size)
 const ttsVoiceURI = ref('')
 const ttsVoices = ref<SpeechSynthesisVoice[]>([])
 const ttsSavedPosition = ref<TtsPosition | null>(null)
@@ -789,26 +798,98 @@ const {
   onChapterEnd: () => continueTtsChapter(),
   source: () => ttsSource.value,
   voiceURI: () => ttsVoiceURI.value,
-  synthesize: (requestId, text) => window.api.tts.synthesize(requestId, text),
+  synthesize: (requestId, text, voice) => window.api.tts.synthesize(requestId, text, voice),
+  voiceForParagraph: (index) => {
+    // 只认当前这一章标出来的角色，换章时旧表一律不用。
+    if (ttsRoleChapterId.value !== (currentChapter.value?.id ?? '')) return undefined
+    const speaker = ttsRoleMap.value[index]
+    if (!speaker) return undefined
+    return voiceForSpeaker(speaker, ttsRoleVoices.value, '') || undefined
+  },
   cancelSynthesis: (requestId) => { void window.api.tts.cancel(requestId) },
   onParagraphStart: saveTtsParagraph,
 })
 
 async function continueTtsChapter() {
   const next = followingChapter.value
-  if (!next) { message.info('已听完本书'); ttsStop(); return }
+  if (!next) { message.info('已听完本书'); stopTts(); return }
   try {
     await openChapter(next, 0, undefined, true)
-    if (!chapterReady.value) { message.warning('下一章尚不可读，已停止听书'); ttsStop(); return }
-    ttsStart(0, true)
+    if (!chapterReady.value) { message.warning('下一章尚不可读，已停止听书'); stopTts(); return }
+    // 放弃起播可能是被更新的操作顶掉，也可能是导航已经停过播——两种情况都不该再补一次停播。
+    await withTtsRoles(() => ttsStart(0, true))
   } catch {
     message.error('下一章加载失败，已停止听书')
-    ttsStop()
+    stopTts()
   }
 }
 
-function ttsStartCurrent() { if (chapterReady.value) ttsStart(Math.max(0, viewportCenterPara.value)) }
-function ttsStartBeginning() { if (chapterReady.value) ttsStart(0) }
+/**
+ * 分角色只在两条都满足时才做：在线语音（系统语音没有多音色）、且用户配了角色音色。
+ * 标注失败不打断听书——整章按旁白读仍然是可用体验。
+ */
+async function ensureTtsRoles(): Promise<void> {
+  const bookId = book.value?.id
+  const chapter = currentChapter.value
+  ttsRoleMap.value = {}
+  ttsRoleChapterId.value = ''
+  if (!bookId || !chapter) return
+  if (ttsSource.value !== 'online' || !Object.keys(ttsRoleVoices.value).length) return
+  // 通道缺失（旧版主进程 / 测试桩）与请求失败都按「不标角色」处理，绝不阻断朗读。
+  let res: Awaited<ReturnType<typeof window.api.ai.ttsRoles>> | null = null
+  try {
+    res = await window.api.ai.ttsRoles(bookId, chapter.id)
+  } catch {
+    res = null
+  }
+  if (!res?.ok) return
+  if (currentChapter.value?.id !== chapter.id) return
+  if (ttsSource.value !== 'online') return
+  const map: Record<number, string> = {}
+  for (const item of res.roles) map[item.paragraphIndex] = item.speaker
+  ttsRoleMap.value = map
+  ttsRoleChapterId.value = chapter.id
+}
+
+/** 需不需要先标角色：只有在线语音 + 配了角色音色才要。不需要时保持同步启动，别给播放加一次微任务延迟。 */
+function needsTtsRoles(): boolean {
+  return ttsSource.value === 'online' && Object.keys(ttsRoleVoices.value).length > 0
+}
+
+/**
+ * 启动朗读前的角色准备，返回本次启动是否还该继续。
+ * 记下发起时的书/章：await 期间用户换了章（或退出阅读）就放弃这次启动，
+ * 否则会在导航已经停掉播放之后又对着新章开一次播。
+ */
+async function withTtsRoles(start: () => void): Promise<boolean> {
+  const token = ++ttsStartToken
+  // 不需要标角色时同步起播，不给播放加一次微任务延迟。
+  if (!needsTtsRoles()) { start(); return true }
+  const bookId = book.value?.id
+  const chapterId = currentChapter.value?.id
+  if (!bookId || !chapterId) return false
+  await ensureTtsRoles()
+  // 期间又起播过、或已经停播：这次标注回来作废，不碰现下的播放。
+  if (token !== ttsStartToken) return false
+  if (book.value?.id !== bookId || currentChapter.value?.id !== chapterId) return false
+  start()
+  return true
+}
+
+/** 所有停播都走这里：顺手作废还在等标注的起播请求。 */
+function stopTts(preserveTimer = false) {
+  ttsStartToken += 1
+  ttsStop(preserveTimer)
+}
+
+function ttsStartCurrent() {
+  if (!chapterReady.value) return
+  void withTtsRoles(() => ttsStart(Math.max(0, viewportCenterPara.value)))
+}
+function ttsStartBeginning() {
+  if (!chapterReady.value) return
+  void withTtsRoles(() => ttsStart(0))
+}
 async function ttsContinueSaved() {
   const position = ttsSavedPosition.value
   if (!book.value || !position) { ttsStartCurrent(); return }
@@ -828,7 +909,7 @@ async function ttsContinueSaved() {
     ttsStartCurrent()
     return
   }
-  ttsStart(position.paragraphIndex)
+  void withTtsRoles(() => ttsStart(position.paragraphIndex))
 }
 
 /** 本机是否要求减少动效：翻页/跳转的滚动行为统一走这里。 */
@@ -2539,8 +2620,8 @@ function toggleTtsFromShortcut() {
 function startTtsFromParagraph(index: number) {
   if (!chapterReady.value || !ttsSupported || !paras.value[index]) return
   closeSelectionTools()
-  ttsStart(index)
   revealTools(immersiveMode.value === 'locked')
+  void withTtsRoles(() => ttsStart(index))
 }
 
 /**
@@ -3152,7 +3233,7 @@ async function loadBook(bookId: string) {
   // 重开书不继承「本章显示原文」：只看净化开关。
   showRawThisChapter.value = false
   const epoch = ++navEpoch
-  ttsStop()
+  stopTts()
   ttsSavedPosition.value = null
   if (book.value && book.value.id !== bookId) {
     stopFollowPolling()
@@ -3245,7 +3326,7 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
     : null
   chapterPrefetch.beginNavigation()
   closeSelectionTools()
-  ttsStop(continueListening)
+  stopTts(continueListening)
   // 「本章显示原文」只活在当前章内存里：任何一次 openChapter（换章、续章、重开书）都回到净化状态。
   showRawThisChapter.value = false
   const progressSave = currentChapter.value && currentChapter.value.id !== ch.id
@@ -4124,6 +4205,7 @@ async function loadPrefs() {
   ttsAutoNext.value = s.tts?.autoNextChapter ?? true
   ttsSource.value = s.tts?.source === 'online' ? 'online' : 'system'
   ttsVoiceURI.value = s.tts?.systemVoiceURI ?? ''
+  ttsRoleVoices.value = { ...(s.tts?.roleVoices ?? {}) }
   recapLength.value = s.ai?.recapLength ?? 'standard'
   autoFollowEnabled.value = s.ai?.autoReadingFollow ?? false
   aiServiceOrigin.value = displayAiServiceOrigin(s.baseUrl)
@@ -4800,7 +4882,7 @@ watch([ttsRate, ttsAutoNext, ttsSource, ttsVoiceURI], () => {
   })
 })
 watch(ttsRate, () => updateTtsRate())
-watch(ttsSource, () => { if (ttsSpeaking.value) ttsStop() })
+watch(ttsSource, () => { if (ttsSpeaking.value) stopTts() })
 
 watch(() => props.bookId, (id) => { if (id) void loadBook(id) })
 // 选区坐标只在当前章的规范化正文里有意义，换章后必须作废。
@@ -5150,7 +5232,7 @@ onUnmounted(() => {
   stopFollowPolling()
   stopReaderTicker()
   stopAutoScroll()
-  ttsStop()
+  stopTts()
   if (renderTimer) clearTimeout(renderTimer)
   if (pageSnapRaf != null) { cancelAnimationFrame(pageSnapRaf); pageSnapRaf = null }
   if (scrollHeavyRaf != null) { cancelAnimationFrame(scrollHeavyRaf); scrollHeavyRaf = null }
@@ -5228,7 +5310,7 @@ onUnmounted(() => {
                 <n-button v-else-if="ttsPaused" size="tiny" type="primary" @click="ttsResume">继续</n-button>
                 <n-button v-else size="tiny" @click="ttsPause">暂停</n-button>
                 <n-button size="tiny" @click="ttsNext">下一段</n-button>
-                <n-button size="tiny" @click="ttsStop()">停止</n-button>
+                <n-button size="tiny" @click="stopTts()">停止</n-button>
               </n-space>
               <div v-if="ttsError" class="control-label" role="alert">{{ ttsError }}。{{ ttsSource === 'online' ? '可重试或切换系统语音。' : '可重试或更换系统音色。' }}</div>
               <div v-if="ttsSpeaking && spokenPara >= 0" class="control-label" role="status">本章第 {{ spokenPara + 1 }} / {{ paras.length }} 段</div>

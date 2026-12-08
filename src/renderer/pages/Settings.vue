@@ -25,6 +25,7 @@ import {
 import type { AiPromptKind, AiPromptMode, AiProvider, DownloadPace, ProxyKernelState, ProxyMode, ProxyPrefs, ProxyProtocol, ProxySubscriptionState, Settings, SiteRule, SiteRulePreview, Skin } from '@shared/types'
 import { AI_PROMPT_KINDS, COVER_GEN_SIZES, DEFAULT_AI_PREFS, DEFAULT_ATLAS_VISION_PREFS, DEFAULT_COVER_GEN_PREFS } from '@shared/types'
 import { AI_PROMPT_LABELS, BUILTIN_AI_PROMPTS } from '@shared/aiPrompts'
+import { formatRoleVoicesText, parseRoleVoicesText } from '@shared/ttsRoles'
 import ProxySubscriptionPanel from '../components/ProxySubscriptionPanel.vue'
 import RuleMarketPanel from '../components/RuleMarketPanel.vue'
 import SyncPanel from '../components/SyncPanel.vue'
@@ -294,6 +295,8 @@ const ttsEndpoint = ref('')
 const ttsModel = ref('')
 const ttsVoice = ref('')
 const ttsApiKey = ref('')
+/** 分角色音色：每行「角色=音色」；空行与 # 开头忽略。 */
+const ttsRoleVoicesText = ref('')
 const ttsSaving = ref(false)
 const ttsTesting = ref(false)
 const tencentMapKey = ref('')
@@ -461,6 +464,7 @@ async function load() {
     ttsEndpoint.value = settings.value.tts?.onlineEndpoint ?? ''
     ttsModel.value = settings.value.tts?.onlineModel ?? ''
     ttsVoice.value = settings.value.tts?.onlineVoice ?? ''
+    ttsRoleVoicesText.value = formatRoleVoicesText(settings.value.tts?.roleVoices)
     const ai = settings.value.ai ?? DEFAULT_AI_PREFS
     provider.value = inferAiProvider(settings.value.baseUrl, ai.provider)
     thinkingEnabled.value = ai.thinkingEnabled
@@ -509,7 +513,12 @@ async function saveTts(): Promise<boolean> {
   ttsSaving.value = true
   try {
     settings.value = await window.api.settings.set({
-      tts: { onlineEndpoint: endpoint, onlineModel: ttsModel.value.trim(), onlineVoice: ttsVoice.value.trim() },
+      tts: {
+        onlineEndpoint: endpoint,
+        onlineModel: ttsModel.value.trim(),
+        onlineVoice: ttsVoice.value.trim(),
+        roleVoices: parseRoleVoicesText(ttsRoleVoicesText.value),
+      },
       ...(ttsApiKey.value ? { ttsApiKey: ttsApiKey.value } : {}),
     })
     ttsApiKey.value = ''
@@ -1472,6 +1481,11 @@ onMounted(async () => {
         <n-input-group><n-input-group-label style="width:90px">模型名</n-input-group-label><n-input v-model:value="ttsModel" placeholder="例如 tts-1" /></n-input-group>
         <n-input-group><n-input-group-label style="width:90px">音色名</n-input-group-label><n-input v-model:value="ttsVoice" placeholder="例如 alloy" /></n-input-group>
         <n-input-group><n-input-group-label style="width:90px">API Key</n-input-group-label><n-input v-model:value="ttsApiKey" type="password" show-password-on="click" placeholder="留空则不更新" /></n-input-group>
+        <n-input-group>
+          <n-input-group-label style="width:90px">角色音色</n-input-group-label>
+          <n-input v-model:value="ttsRoleVoicesText" type="textarea" :rows="4" placeholder="旁白=alloy&#10;林月如=verse&#10;张小凡=nova" />
+        </n-input-group>
+        <p class="field-help">每行一个「角色=音色」，旁白固定用上面的音色名；角色名要跟听书时 AI 标出的一致（最多 12 字）。留空即不分角色。</p>
         <p class="field-help">接口须兼容 POST 音频生成协议，接收 model、voice、input 和 response_format=mp3，并返回 MP3。</p>
         <n-space>
           <n-button type="primary" :loading="ttsSaving" @click="saveTts">保存听书设置</n-button>

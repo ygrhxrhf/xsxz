@@ -459,6 +459,7 @@ export interface AgentCapability {
 | `ai.extractPlaces` | `ai_extract_places` | 费 | dry | key | 从已读正文抽取真实地名并按书落盘；坐标由 `map.geocodePlaces` 补齐 |
 | `ai.getMindmap` | `ai_get_mindmap` | 读 | — | disk | 读取本章已生成的思维导图，不触发生成 |
 | `ai.generateMindmap` | `ai_generate_mindmap` | 费 | dry | key | 按本章正文生成并落盘；默认命中缓存 |
+| `ai.ttsRoles` | `ai_tts_roles` | 费 | dry | key | 标出每段说话人，供分角色朗读 |
 
 ### 4.12.1 地图（11 个 `map.*`）
 

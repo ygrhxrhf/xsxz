@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 经典模式差距 P7a：听书分角色朗读（2026-12-08，已实现待 PR）
+
+- 契约：`TtsPrefs.roleVoices`、`tts.synthesize` 的 `voice`、新频道 `ai.ttsRoles`；五处文档与能力清单已同步。
+
+- 纯逻辑 `src/shared/ttsRoles.ts`；主进程 `src/main/aiTtsRoles.ts`；Reader 只在「在线语音 + 配了角色音色」时开播前标注，失败静默回退旁白。
+
+- 已验证证据：typecheck 0；全量 249 文件 / 2651 条全绿；build 0。
+
+- 下一步第一条命令：开 PR（capy/p7 → master，auto-merge squash）；随后 P7b（媒体键 + 浮动控制条）。
+
+- 未验证项：真机音色切换、标注无缓存会重复请求。
+
 ## 经典模式差距 P6：定时夜间与久坐提醒（2026-12-02 实现，2026-12-08 合并 13013ca2）
 
 - 契约：`ReaderPrefs.nightSchedule`（`"HH:mm"`，跨零点、起止同值 = 空窗口）与 `restReminderMinutes`（0 关、5–120）；`DEFAULT_READER_PREFS` 与 `normalizeReaderPrefs` 逐项修复，`docs/disk-schema.md` 同步。

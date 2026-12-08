@@ -64,15 +64,17 @@ export async function trimTtsCache(dir: string, limit = MAX_CACHE_BYTES): Promis
   }
 }
 
-async function synthesizeTtsInner(text: string, controller: AbortController): Promise<Uint8Array> {
+async function synthesizeTtsInner(text: string, voice: string | undefined, controller: AbortController): Promise<Uint8Array> {
   const prefs = (await getSettings()).tts
   const endpoint = validateTtsEndpoint(prefs.onlineEndpoint)
   if (!prefs.onlineModel || !prefs.onlineVoice) throw new Error('请先填写在线语音模型和音色')
+  // 分角色：调用方按段指定音色，缺省用设置里的旁白音色。音色参与缓存键，换角色不会被旧音频顶掉。
+  const usedVoice = voice?.trim() || prefs.onlineVoice
   const key = await getTtsApiKey()
   if (!key) throw new Error('请先配置在线语音 API Key')
   if (controller.signal.aborted) throw new Error('在线语音请求已取消')
   const dir = cacheDir()
-  const hash = createHash('sha256').update(JSON.stringify([endpoint, prefs.onlineModel, prefs.onlineVoice, text])).digest('hex')
+  const hash = createHash('sha256').update(JSON.stringify([endpoint, prefs.onlineModel, usedVoice, text])).digest('hex')
   const file = join(dir, `${hash}.mp3`)
   try {
     const bytes = await readFile(file)
@@ -88,7 +90,7 @@ async function synthesizeTtsInner(text: string, controller: AbortController): Pr
     const response = await aiFetch(endpoint, {
       method: 'POST', redirect: 'error', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: prefs.onlineModel, voice: prefs.onlineVoice, input: text, response_format: 'mp3' }),
+      body: JSON.stringify({ model: prefs.onlineModel, voice: usedVoice, input: text, response_format: 'mp3' }),
     })
     if (!response.ok) throw new Error(response.status === 429 ? '在线语音额度不足或请求过多' : `在线语音请求失败（${response.status}）`)
     const claimed = Number(response.headers.get('content-length'))
@@ -120,13 +122,14 @@ async function synthesizeTtsInner(text: string, controller: AbortController): Pr
   }
 }
 
-export async function synthesizeTts(requestId: string, text: string): Promise<Uint8Array> {
+export async function synthesizeTts(requestId: string, text: string, voice?: string): Promise<Uint8Array> {
   if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(requestId) || active.has(requestId)) throw new Error('语音请求编号无效')
   if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT_LENGTH) throw new Error('朗读文本长度无效')
+  if (voice !== undefined && (typeof voice !== 'string' || voice.length > 120)) throw new Error('音色参数无效')
   const controller = new AbortController()
   active.set(requestId, controller)
   const timeout = setTimeout(() => controller.abort(), 30_000)
-  try { return await synthesizeTtsInner(text, controller) }
+  try { return await synthesizeTtsInner(text, voice, controller) }
   finally { clearTimeout(timeout); active.delete(requestId) }
 }
 

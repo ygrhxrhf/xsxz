@@ -353,7 +353,7 @@
 |---|---|---|---|
 | `tts.getPosition` | invoke | `{ bookId }` | `TtsPosition | null` |
 | `tts.setPosition` | invoke | `{ bookId, position: TtsPosition }` | `{ ok: true }`，无效位置抛错 |
-| `tts.synthesize` | invoke | `{ requestId, text }`（最多 500 字符） | MP3 `Uint8Array`，失败抛错 |
+| `tts.synthesize` | invoke | `{ requestId, text, voice? }`（文本最多 500 字符） | MP3 `Uint8Array`，失败抛错 |
 | `tts.cancel` | invoke | `{ requestId }` | `{ ok: true }` |
 
 在线语音由主进程读取已保存接口和密钥发起请求；渲染进程不能覆盖请求地址或获取密钥。缓存位于 `userData/tts-cache`，限额 500 MB。
@@ -603,7 +603,8 @@
 | `ai.generateResumeCard` | invoke | `{ bookId: string; confirmOverBudget?: boolean }` | `{ ok: true; card: AiResumeCard; budget: AiBudgetEstimate } \| { ok: false; message: string }` |
 | `ai.extractPlaces` | invoke | `{ bookId: string; confirmOverBudget?: boolean }` | `{ ok: true; view: AiPlaceExtractionView; usage?: AiUsage; budget: AiBudgetEstimate } \| { ok: false; message: string; confirmationRequired?: boolean; budget?: AiBudgetEstimate }` |
 | `ai.getMindmap` | invoke | `{ bookId: string; chapterId: string }` | `{ ok: true; result: AiMindmap \| null } \| { ok: false; message: string }` |
-| `ai.generateMindmap` | invoke | `{ bookId: string; chapterId: string; force?: boolean }` | `{ ok: true; result: AiMindmap; cached?: boolean } \| { ok: false; code?: string; message: string }` |
+| `ai.generateMindmap` | invoke | `{ bookId: string; chapterId: string; force?: boolean }` | `{ ok: true; result: AiMindmap; cached?: boolean } \| { ok: false; code?: string; message: string }`
+| `ai.ttsRoles` | invoke | `{ bookId: string; chapterId: string }` | `{ ok: true; roles: Array<{ paragraphIndex: number; speaker: string }>; speakerCount: number } \| { ok: false; message: string }` |
 | `ai.timeline` | invoke | `{ bookId: string }` | `{ ok: true; timeline: AiTimelineView } \| { ok: false; message: string }` |
 | `ai.retrySave` | invoke | `{ saveToken: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `ai.cancel` | invoke | `{ jobId?: string }` | `{ ok: true }` |
@@ -697,7 +698,7 @@ window.api = {
   annotations: { list, add, update, remove, exportMarkdown },
   webAnnotations: { list, add, update, remove, exportAll },
   siteRules: { list, preview, upsert, remove },
-  ai: { clean, getChat, listThreads, createThread, deleteThread, clearChat, replaceChat, test, listModels, summarizeChapter, chapterNote, chapterNotes, saveChapterNote, storySoFar, getSummaries, chatStream, agentChat, generalChat, translateStream, explainText, getMemory, updateMemory, rebuildMemory, rebuildMemoryFrom, markMemoryInaccurate, correctCharacterAliases, correctMemorySummary, getMaterialCoverage, chapterFinished, followSet, followRetry, getUsage, semanticIndexStatus, semanticIndexSet, findScenes, resumeCard, timeline, extractPlaces, getMindmap, generateMindmap, generateResumeCard, retrySave, cancel, onChunk, onStage, onBudget, onExternalSources, onDone },
+  ai: { ttsRoles, clean, getChat, listThreads, createThread, deleteThread, clearChat, replaceChat, test, listModels, summarizeChapter, chapterNote, chapterNotes, saveChapterNote, storySoFar, getSummaries, chatStream, agentChat, generalChat, translateStream, explainText, getMemory, updateMemory, rebuildMemory, rebuildMemoryFrom, markMemoryInaccurate, correctCharacterAliases, correctMemorySummary, getMaterialCoverage, chapterFinished, followSet, followRetry, getUsage, semanticIndexStatus, semanticIndexSet, findScenes, resumeCard, timeline, extractPlaces, getMindmap, generateMindmap, generateResumeCard, retrySave, cancel, onChunk, onStage, onBudget, onExternalSources, onDone },
 }
 ```
 

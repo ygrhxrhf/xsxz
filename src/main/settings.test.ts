@@ -33,6 +33,7 @@ import {
   DEFAULT_COVER_GEN_PREFS,
 } from '../shared/types'
 import {
+  normalizeRoleVoices,
   AI_CUSTOM_SERVICE_NOTICE,
   assertTrustedAiEndpoint,
   getApiKey,
@@ -298,6 +299,17 @@ describe('normalizeReaderPrefs', () => {
     expect(normalizeReaderPrefs({ restReminderMinutes: 45.6 }).restReminderMinutes).toBe(46)
     expect(normalizeReaderPrefs({ restReminderMinutes: 999 }).restReminderMinutes).toBe(120)
     expect(normalizeReaderPrefs({ restReminderMinutes: 'soon' }).restReminderMinutes).toBe(0)
+  })
+  it('normalizes tts role voices: drops broken rows, caps length and count', () => {
+    expect(normalizeRoleVoices({ 林月如: 'verse', 旁白: ' alloy ' })).toEqual({ 林月如: 'verse', 旁白: 'alloy' })
+    expect(normalizeRoleVoices({ '': 'x', 甲: '', 乙: 42, 名: '   ' })).toBeUndefined()
+    expect(normalizeRoleVoices(null)).toBeUndefined()
+    const tooLong: Record<string, string> = {}
+    tooLong['名'.repeat(13)] = 'v'
+    expect(normalizeRoleVoices(tooLong)).toBeUndefined()
+    const many: Record<string, string> = {}
+    for (let i = 0; i < 60; i += 1) many[`角色${i}`] = `v${i}`
+    expect(Object.keys(normalizeRoleVoices(many)!)).toHaveLength(40)
   })
   it('accepts the weread appearance pack themes', () => {
     expect(normalizeReaderPrefs({ theme: 'weread-light' }).theme).toBe('weread-light')
