@@ -142,12 +142,12 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：设计结论（含否掉的系统级 MediaSession 方案原因：Electron webContents 支持度不稳）写入本文件 P7 开发记录
 - [x] 2. 契约补丁：新增 AI 角色标注频道 + 设置页多音色配置字段（`types.ts` / `docs/` 同步，协调者执行）
       - 验：`npm run typecheck`；契约测试通过
-- [ ] 3. 实现：AI 频道 + TTS 管道分段 + 浮动控制条 + 媒体键注册（生命周期绑定 TTS 启停）
-      - 验：`npm run typecheck`
-- [ ] 4. 测试：角色标注解析单测（mock AI 响应，`mock-ai-server.mjs` 模式）；`Reader.ttsFlow.test.ts` / `Reader.ttsStart.contract.test.ts` 扩展分段路径
+- [x] 3. 实现：AI 频道 + TTS 管道分段 + 浮动控制条 + 媒体键注册（生命周期绑定 TTS 启停）
+      - 验：`npm run typecheck`（P7a 频道与分段 910b382c 前完成；P7b 媒体键与浮层随 capy#52）
+- [x] 4. 测试：角色标注解析单测（mock AI 响应，`mock-ai-server.mjs` 模式）；`Reader.ttsFlow.test.ts` / `Reader.ttsStart.contract.test.ts` 扩展分段路径
       - 验：`npx vitest run src/renderer/pages/useTts.playback.test.ts src/renderer/pages/Reader.ttsFlow.test.ts`
-- [ ] 5. 提交 + PR：`feat(tts): 对白分角色朗读与全局媒体键` → auto-merge squash
-      - 验：PR 必需检查全绿
+- [x] 5. 提交 + PR：`feat(tts): 对白分角色朗读与全局媒体键` → auto-merge squash
+      - 验：PR 必需检查全绿（P7a capy#49 已合并 b6ea664f；P7b capy#52）
 
 ## 不做（显式出范围）
 

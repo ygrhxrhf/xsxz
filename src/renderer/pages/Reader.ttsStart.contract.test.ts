@@ -30,6 +30,13 @@ describe('Reader paragraph TTS wiring', () => {
     expect(source).toContain('const token = ++ttsStartToken')
     expect(source).toContain('if (token !== ttsStartToken) return false')
     expect(source).toContain('function stopTts(preserveTimer = false) {')
+    // 全局媒体键：挂载订阅、卸载退订，且没有书在播时不响应
+    expect(source).toContain('window.api.tts?.onMediaKey?.(')
+    expect(source).toContain('unsubTtsMediaKeys?.()')
+    expect(source).toContain('if (!isTtsMediaKeyAction(action) || !ttsSpeaking.value) return')
+    // 浮层状态与命令走同一个桥
+    expect(source).toContain('ttsBridge.register(ttsCommands)')
+    expect(source).toContain('ttsBridge.unregister(ttsCommands)')
     expect(source).toContain('synthesize: (requestId, text, voice) => window.api.tts.synthesize(requestId, text, voice)')
   })
 })

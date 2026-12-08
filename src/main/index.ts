@@ -200,6 +200,7 @@ import {
   parseMemorySummaryPayload,
 } from './aiMemoryIpcValidation'
 import { parseReplaceChatPayload } from './aiReplaceChat'
+import { registerTtsMediaKeys, unregisterTtsMediaKeys } from './mediaKeys'
 
 const PARTITION = 'persist:novel'
 const SIDEBAR_WIDTH = 200
@@ -3138,6 +3139,8 @@ app.whenReady().then(async () => {
   })
   registerIpc()
   createWindow()
+  // 媒体键跟窗口无关：窗口不在前台也要能暂停/切段，所以按应用级注册。
+  registerTtsMediaKeys((action) => mainWindow?.webContents.send('tts.mediaKey', action))
   void startAgentBridge()
   bookOverview.start()
   aiReadingFollow.start()
@@ -3199,6 +3202,7 @@ app.whenReady().then(async () => {
 // 退出前停掉后台任务：取消下载与批量检查、中断当前 AI 生成、关掉全书概览队列。
 // 取消后的状态落盘不保证赶得上进程退出，所以启动时还有一次 recoverInterruptedStatus 兜底。
 app.on('before-quit', () => {
+  unregisterTtsMediaKeys()
   cancelDownload()
   cancelCheckAll()
   // 镜像循环自己也有 cancelled 标志：不显式取消，退出窗口里它还会接着开下一本。

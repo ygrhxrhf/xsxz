@@ -148,6 +148,8 @@ import { SEL_ACTION_ICON, useReaderSelection } from './readerSelection'
 import { renderQuoteCardPng } from './quoteCard'
 import { isNightNow, normalizeClockText } from '@shared/readerSchedule'
 import { voiceForSpeaker } from '@shared/ttsRoles'
+import { ttsBridge, type TtsBridgeCommands } from './ttsBridge'
+import { isTtsMediaKeyAction } from '@shared/ttsMediaKey'
 import { useReaderAssistant, fetchCachedChapterMindmap, requestChapterAiMindmap } from './readerAssistant'
 import { selectionRangeOffsets } from './selectionOffsets'
 import type { Annotation, BookSearchHit } from '@shared/types'
@@ -890,6 +892,29 @@ function ttsStartBeginning() {
   if (!chapterReady.value) return
   void withTtsRoles(() => ttsStart(0))
 }
+
+/** 浮层与媒体键触发的命令：全部落到本页这一份播放器上。 */
+const ttsCommands: TtsBridgeCommands = {
+  toggle: () => {
+    if (!ttsSpeaking.value) void ttsStartCurrent()
+    else if (ttsPaused.value) ttsResume()
+    else ttsPause()
+  },
+  next: () => ttsNext(),
+  previous: () => ttsPrevious(),
+  stop: () => stopTts(),
+}
+function publishTtsBridge() {
+  ttsBridge.publish({
+    active: ttsSpeaking.value,
+    bookTitle: book.value?.title ?? '',
+    chapterTitle: currentChapter.value?.title ?? '',
+    playing: ttsSpeaking.value && !ttsPaused.value,
+    paused: ttsPaused.value,
+    error: ttsError.value,
+  })
+}
+watch([ttsSpeaking, ttsPaused, ttsError, () => book.value?.title, () => currentChapter.value?.title], publishTtsBridge, { immediate: true })
 async function ttsContinueSaved() {
   const position = ttsSavedPosition.value
   if (!book.value || !position) { ttsStartCurrent(); return }
@@ -2992,6 +3017,7 @@ function onReaderKeydown(e: KeyboardEvent) {
 // Debounced scroll save：只经读者进度状态机排期和落盘
 const readerProgress = createReaderProgressWriter(captureProgressWrite)
 let unsubDownload: (() => void) | null = null
+let unsubTtsMediaKeys: (() => void) | null = null
 
 function cancelReaderDownload() {
   void window.api.download.cancel()
@@ -5032,6 +5058,14 @@ watch(nightSchedule, () => {
 }, { deep: true })
 onMounted(async () => {
   refreshTtsVoices()
+  ttsBridge.register(ttsCommands)
+  unsubTtsMediaKeys = window.api.tts?.onMediaKey?.((action) => {
+    // 没有书在播时媒体键不做事：别让一次误按凭空开始朗读。
+    if (!isTtsMediaKeyAction(action) || !ttsSpeaking.value) return
+    if (action === 'playPause') ttsCommands.toggle()
+    else if (action === 'next') ttsCommands.next()
+    else ttsCommands.previous()
+  }) ?? null
   startReaderVisibilityWatch()
   startReaderTicker()
   if ('speechSynthesis' in window) window.speechSynthesis.addEventListener?.('voiceschanged', refreshTtsVoices)
@@ -5233,6 +5267,10 @@ onUnmounted(() => {
   stopReaderTicker()
   stopAutoScroll()
   stopTts()
+  unsubTtsMediaKeys?.()
+  unsubTtsMediaKeys = null
+  ttsBridge.unregister(ttsCommands)
+  ttsBridge.reset()
   if (renderTimer) clearTimeout(renderTimer)
   if (pageSnapRaf != null) { cancelAnimationFrame(pageSnapRaf); pageSnapRaf = null }
   if (scrollHeavyRaf != null) { cancelAnimationFrame(scrollHeavyRaf); scrollHeavyRaf = null }

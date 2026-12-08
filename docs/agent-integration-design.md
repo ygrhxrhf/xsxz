@@ -52,7 +52,7 @@
 | 恢复期间的写互斥也只在进程内 | `src/main/libraryMaintenance.ts` 共 33 行（末尾有 LF）；`withLibraryWrite` 在 `:15-23`，`beginLibraryRestore` 在 `:25-29`，`runAsLibraryRestore` 在 `:31-33` |
 | 落盘是"临时文件 + rename"，语义是**最后写入者胜**，没有合并 | `src/main/atomicFile.ts:46-73`（`atomicWriteText`：`wx` 建临时文件 → `sync` → `renameWithRetry`） |
 | Key 解密只发生在 `settings.ts`，且依赖 `safeStorage` | `src/main/settings.ts:1`（`import { app, safeStorage } from 'electron'`）、`:317-322`（`getApiKey`） |
-| 12 个主进程模块直接依赖 Electron | `adRequestFilter` `browseState` `download` `index` `proxyRuntime` `readingSession` `settings` `siteRules` `startupGuard` `tts` `webAnnotations` `webShelf` |
+| 13 个主进程模块直接依赖 Electron | `adRequestFilter` `browseState` `download` `index` `mediaKeys` `proxyRuntime` `readingSession` `settings` `siteRules` `startupGuard` `tts` `webAnnotations` `webShelf` |
 | 长任务原只靠事件推送；现由注册表转查询 | `src/main/agentJobs.ts` 旁路 `webContents.send` 归档 `ai.*` / `download.*` / `mirror.progress`，供 `job_status` / `job_wait` / `job_cancel` 查询 |
 | 已有"预览 → 一次性令牌 → 确认执行"的先例 | `download.preview` 发令牌，`download.confirm({token})` 消费，令牌一次性、十分钟有效（`docs/ipc-contract.md:190`） |
 | 已有跨调用串行队列工具 | `src/main/serialQueue.ts` 的 `createSerialQueue`（`index.ts:60` 已导入） |
