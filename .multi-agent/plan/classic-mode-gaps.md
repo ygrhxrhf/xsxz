@@ -92,7 +92,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npm run typecheck`；IPC 白名单经契约测试放行
 - [x] 4. 测试：`normalizeReaderPrefs` 新字段单测；`Reader.visual.contract.test.ts` / `Settings.ui.test.ts` 扩展；IPC 白名单契约测试更新
       - 验：`npx vitest run src/main/settings.test.ts src/renderer/pages/Reader.visual.contract.test.ts src/renderer/pages/Settings.ui.test.ts`
-- [ ] 5. 视觉验证：Electron 真机截图（页边距三档 / 字距 / 自定义背景浅深 / 自定义字体生效），浅色+深色各一张
+- [x] 5. 视觉验证：Electron 真机截图（页边距三档 / 字距 / 自定义背景浅深 / 自定义字体生效），浅色+深色各一张
+      - 验：`node scripts/classic-visual-verify.mjs --only=<变体>`（10 个变体：滚动 8 + 书页浅/夜 2）→ `.multi-agent/evidence/classic-*.png` + `classic-visual.md`（滚动：padding-left 8/32/64px、letter-spacing 3px、自定义背景纸面 rgb(244,236,216) / 夜间 rgb(58,47,38)、字体族出现 `spbf-custom` 且 `document.fonts.check('16px spbf-custom')` 为真；书页：`.real-book-host` 渲染出正文页，纸面 rgb(247,243,232) / rgb(27,29,32)）
       - 验：截图文件存在并经检查，路径记入 P4 开发记录
 - [x] 6. 提交 + PR：`feat(reader): 页边距、字距、自定义背景与字体导入` → auto-merge squash
       - 验：PR 必需检查全绿
@@ -107,7 +108,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npm run typecheck`
 - [x] 3. 实现（观感）：正文排版默认值按微信读书口径（居中版心、宽页边距、字号/行距/段距默认档），图标按现有 SVG 风格重绘，不加依赖
       - 验：`npm run typecheck`
-- [ ] 4. 测试 + 视觉验证：主题色表单测；`Reader.visual.contract.test.ts` / `Browse` 侧主题联动（两界面同一主题渲同一纸色）回归；Electron 截图浅/夜两态与微信读书对照
+- [x] 4. 测试 + 视觉验证：主题色表单测；`Reader.visual.contract.test.ts` / `Browse` 侧主题联动（两界面同一主题渲同一纸色）回归；Electron 截图浅/夜两态与微信读书对照
+      - 验：`node scripts/classic-visual-verify.mjs --only=weread-light,weread-night` → 纸面 rgb(236,238,240) / rgb(15,17,18)，padding-left 56px，与纸/夜主题可区分
       - 验：`npx vitest run src/renderer/pages/Reader.visual.contract.test.ts`；截图路径记入 P4.5 开发记录
 - [x] 5. 提交 + PR：`feat(reader): 微信读书风格外观包（主题 + chrome）` → auto-merge squash
       - 验：PR 必需检查全绿
@@ -122,7 +124,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npm run typecheck`
 - [x] 3. 测试：导出格式单测（空备注、无章节标题、特殊字符转义）；新增 `Reader.marksExport.ui.test.ts`
       - 验：`npx vitest run src/renderer/pages/Reader.marksExport.ui.test.ts src/renderer/readerMarks.test.ts`
-- [ ] 4. 视觉验证：导出的 Markdown 内容 + 金句卡片样图各一份，浅色+深色
+- [x] 4. 视觉验证：导出的 Markdown 内容 + 金句卡片样图各一份，浅色+深色
+      - 验：`node scripts/marks-export-verify.mjs`（六项全过，`.multi-agent/evidence/marks-export.md`）；`node scripts/quote-card-verify.mjs`（`quote-card-light.png` / `quote-card-night.png`）
       - 验：样图与导出文件路径记入 P5 开发记录
 - [x] 5. 提交 + PR：`feat(reader): 标注导出 Markdown 与金句卡片` → auto-merge squash
       - 验：PR 必需检查全绿
@@ -289,7 +292,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 验证：`npm run typecheck` 0；`src/preload/ipcContract.test.ts` 5 条过（频道与 preload 形状、文档三处一致）；全量 vitest 全绿；`npm run build` 0。
 - 评审修复（Greptile 3 条 P1 全修）：(a) `excerptLine` 先按 Unicode 字符截原文再转义，转义补的反斜杠不再吃额度、也不会切断代理对；(b) `layoutQuoteCard` 先算页脚位置再反推正文可排行数，长句不再压住书名/章节；(c) `annotations.exportMarkdown` 由 read/none 改为 write/dry-run，与 `webAnnotations.exportAll` 一致，设计文档 §4 表同步。另有一条时区断言在首轮 CI 就已修（CI 跑 UTC）。
 - 验证（终版）：typecheck 0；全量 247 文件 / 2627 条全绿；build 0；3 条评审线程处置并 resolve；auto-merge squash 合并（95ec72e7）。
-- 遗留：Electron 真机视觉验证（导出文件内容、卡片浅/深色样图）未做，随累积手测一并补；卡片未做长文分页（最多 12 行）。
+- 遗留：卡片未做长文分页（最多 12 行）。真机视觉验证已于 2026-12-08 补齐：`scripts/marks-export-verify.mjs`（导出 Markdown 六项断言）与 `scripts/quote-card-verify.mjs`（浅/深两张卡片样图）。
 
 ## P4 开发记录
 
