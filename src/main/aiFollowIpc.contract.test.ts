@@ -76,8 +76,17 @@ describe('自动追剧 IPC 契约', () => {
   })
 
   it('总开关只约束自动触发，设置改动立刻重排队列', async () => {
-    const source = await readFile(new URL('./index.ts', import.meta.url), 'utf-8')
-    expect(handlerBlock(source, 'settings.set')).toContain('void aiReadingFollow.settingsChanged()')
+    // settings.set 已拆到 src/main/ipc/settingsIpc.ts：频道块在那里找，
+    // 「改动要立刻重排队列」这条行为链仍然在 index.ts 的注入里闭合。
+    const [source, settingsSource] = await Promise.all([
+      readFile(new URL('./index.ts', import.meta.url), 'utf-8'),
+      readFile(new URL('./ipc/settingsIpc.ts', import.meta.url), 'utf-8'),
+    ])
+    const start = settingsSource.indexOf("register('settings.set'")
+    expect(start, 'settingsIpc 没有注册 settings.set').toBeGreaterThan(-1)
+    const next = settingsSource.indexOf('register(', start + 1)
+    expect(settingsSource.slice(start, next < 0 ? settingsSource.length : next)).toContain('deps.aiFollowSettingsChanged()')
+    expect(source).toContain('aiReadingFollow.settingsChanged()')
     expect(source).toContain('aiReadingFollow.start()')
   })
 })

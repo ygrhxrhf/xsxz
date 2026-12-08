@@ -60,27 +60,17 @@ import {
 } from './library'
 import { importTxt } from './importTxt'
 import { importEpub } from './importEpub'
-import { assertTrustedAiEndpoint, getSettings, updateSettings, getApiKey, getTierSenseApiKey, normalizeCustomOrigin, normalizeSettingsUpdatePayload, resolveEffectiveAiProvider, getProxyPassword } from './settings'
+import { assertTrustedAiEndpoint, getSettings, updateSettings, getApiKey, getTierSenseApiKey, normalizeCustomOrigin, resolveEffectiveAiProvider, getProxyPassword } from './settings'
 import { parsePlaceExtraction, placeExtractionPlan } from './aiPlaces'
 import { savePlaces } from './mapPlaces'
 import type { ExternalSource } from '../shared/types'
-import { previewDownload, confirmDownload, previewCurrentSiteRule, redownloadChapter, cancelDownload, retryFailed, openUnblock, resumeUnblock, checkUpdate, checkAllUpdates, cancelCheckAll, isDownloadBusy, setExternalBusyProbe, setOwnerWindow, setBrowseView, disposeHiddenView, loadPageHtml, loadPageHtmlWithView, startDownloadFromPage, waitForIdleSlice, getPausedForHuman } from './download'
+import { previewCurrentSiteRule, cancelDownload, cancelCheckAll, isDownloadBusy, setExternalBusyProbe, setOwnerWindow, setBrowseView, disposeHiddenView, loadPageHtml, loadPageHtmlWithView, startDownloadFromPage, waitForIdleSlice, getPausedForHuman } from './download'
 import { atomicWriteText } from './atomicFile'
 import { cancelMirror, getMirrorState, setMirrorDeps, setMirrorLastState, startMirror } from './mirror'
-import { applyProxyToSession, judgeProxyProbe } from './proxy'
-import { testCraftConnection, listCraftTools, listCraftDocuments, disconnectCraft, buildAgentToolsForTurn } from './mcpClient'
-import { testImaConnection, listImaKnowledgeBases, buildImaToolsForTurn } from './imaClient'
-import { installKernel, kernelInstalled } from './proxyKernel'
-import { describeScanResult, findOpenProxyPorts } from './proxyScan'
-import {
-  cacheSubscriptionBody,
-  describeSubscription,
-  getCachedSubscriptionBody,
-  getKernelState,
-  selectSubscriptionNode,
-  startFromSubscription,
-  stopSubscriptionProxy,
-} from './proxyRuntime'
+import { applyProxyToSession } from './proxy'
+import { listCraftDocuments, disconnectCraft, buildAgentToolsForTurn } from './mcpClient'
+import { buildImaToolsForTurn } from './imaClient'
+import { cacheSubscriptionBody, getCachedSubscriptionBody, stopSubscriptionProxy } from './proxyRuntime'
 import { mainFrameStatus, observeHttpStatus } from './httpStatus'
 import { createSerialQueue } from './serialQueue'
 import { installAgentRegistry, startAgentBridge, stopAgentBridge } from './agentBridge'
@@ -94,8 +84,14 @@ import { registerMirrorIpc } from './ipc/mirrorIpc'
 import { registerOcrIpc } from './ipc/ocrIpc'
 import { registerSiteRulesIpc } from './ipc/siteRulesIpc'
 import { registerTtsIpc } from './ipc/ttsIpc'
+import { registerDownloadIpc } from './ipc/downloadIpc'
+import { registerLibraryMigrateIpc } from './ipc/libraryMigrateIpc'
+import { registerMcpIpc } from './ipc/mcpIpc'
+import { registerSettingsIpc } from './ipc/settingsIpc'
+import { registerShelfIpc } from './ipc/shelfIpc'
 import { installJobEventTap } from './agentJobs'
 import { registerProxyIpc } from './proxyIpc'
+import { registerProxyKernelIpc } from './ipc/proxyKernelIpc'
 import { createProxyAutoUpdate, type ProxyAutoUpdateRuntime } from './proxyAutoUpdate'
 import { registerRuleMarketIpc, createAccountStore, createSafeStorageCredentialStore } from './ruleMarketIpc'
 import { registerCraftIpc, createCraftFetch } from './craftIpc'
@@ -113,13 +109,8 @@ import { getBrowseZoom, getLastBrowsePosition, getReadingPos, setBrowsePosition,
 import { appendReadingContinuations, destroyReadingSession, loadCatalog, loadReadingPage, prefetchReadingPage } from './readingSession'
 import { catalogDetect } from './extract'
 import {
-  addWebShelf,
   getWebShelfChapters,
-  listWebShelf,
   locateChapterInShelf,
-  refreshAllWebShelf,
-  refreshWebShelf,
-  removeWebShelf,
   setWebShelfChangeListener,
   setWebShelfProgress,
 } from './webShelf'
@@ -130,11 +121,10 @@ import { searchInBook } from './search'
 import { auditBook } from './quality'
 import { runAutoBackupIfDue, recoverInterruptedRestore } from './backup'
 import { runAutoUpdateCheckIfDue } from './autoUpdateCheck'
-import { cleanupInterruptedMigration, migrateLibrary } from './libraryMigration'
+import { cleanupInterruptedMigration } from './libraryMigration'
 import { ensureLibraryPathAtStartup, scriptedStartupDialogs } from './startupGuard'
 import { sessionUserAgent } from './userAgent'
 import { listAnnotations } from './annotations'
-import { resetWebAnnotationsCache } from './webAnnotations'
 import type { AiExclusiveResult, AiJobPolicy } from './aiScheduler'
 import { AiQueue } from './aiScheduler'
 import {
@@ -164,7 +154,7 @@ import { chapterBodyHash, findChapterNote, isChapterNoteStale, listChapterNotes,
 import { buildAiMemoryCandidates } from './aiMemory'
 import { finalizeMemoryUpdate } from './aiMemorySave'
 import { retrieveLocalEvidence } from './aiEvidenceRetrieval'
-import { clearEvidenceIndexCache, stopEvidenceIndex, wakeEvidenceIndex } from './aiEvidenceIndex'
+import { stopEvidenceIndex, wakeEvidenceIndex } from './aiEvidenceIndex'
 import { describeMaterialCoverage, preserveUserMemoryCorrections, seedMemoryBeforeChapter, selectRebuildBatches } from './aiMaterial'
 import {
   buildEvidenceAnswerMessages, buildEvidenceQueryRewriteMessages, executeEvidenceQaPipeline,
@@ -869,6 +859,8 @@ function registerIpc(): void {
   setWebShelfChangeListener((reason) => {
     mainWindow?.webContents.send('shelf.changed', { reason })
   })
+  // 书架域（src/main/ipc/shelfIpc.ts）：业务本体在 ../webShelf，七个频道逐字未变。
+  registerShelfIpc((channel, listener) => ipcMain.handle(channel, listener))
   ipcMain.handle('browse.load', async (_e, payload: { url: string }) => {
     const url = normalizeUrl(payload?.url ?? '')
     if (!url || !browseView) return { ok: false, message: '无效地址' }
@@ -1024,18 +1016,6 @@ function registerIpc(): void {
     if (!url) return { ok: true, position: null }
     return { ok: true, position: await getReadingPos(url) }
   })
-  ipcMain.handle('shelf.list', async () => ({ ok: true, books: await listWebShelf() }))
-  ipcMain.handle('shelf.add', async (_e, payload?: { url?: string }) => addWebShelf({ url: payload?.url }))
-  ipcMain.handle('shelf.remove', async (_e, payload?: { id?: string }) => removeWebShelf(String(payload?.id ?? '')))
-  ipcMain.handle('shelf.refresh', async (_e, payload?: { id?: string }) => refreshWebShelf(String(payload?.id ?? '')))
-  ipcMain.handle('shelf.refreshAll', async () => refreshAllWebShelf())
-  ipcMain.handle('shelf.setProgress', async (_e, payload?: { id?: string; chapter?: { title?: string; url?: string }; paragraphIndex?: number; scrollRatio?: number }) => {
-    const id = String(payload?.id ?? '')
-    const chapter = payload?.chapter
-    if (!id || !chapter || typeof chapter.url !== 'string') return { ok: false }
-    return setWebShelfProgress(id, { title: typeof chapter.title === 'string' ? chapter.title : '未命名章节', url: chapter.url }, Number(payload?.paragraphIndex), Number(payload?.scrollRatio))
-  })
-  ipcMain.handle('shelf.chapters', async (_e, payload?: { id?: string }) => getWebShelfChapters(String(payload?.id ?? '')))
   ipcMain.handle('browse.setReadingMode', (_e, payload: { enabled: boolean }) => {
     browseReadingMode = Boolean(payload?.enabled)
     if (browseReadingMode) {
@@ -1130,51 +1110,25 @@ function registerIpc(): void {
     pullDoc: (docId) => pullCraftFromConfigured(createCraftStore(), docId),
   })
 
-  ipcMain.handle('library.migrate', async (_e, args: { targetPath: string }) => {
-    try {
-      if (isDownloadBusy() || aiQueue.hasInFlight() || activeImports > 0) {
-        return { ok: false, message: '书库正在下载、导入或保存 AI 内容，请等待完成后再搬迁' }
-      }
-      const release = beginLibraryRestore()
-      try {
-        const result = await runAsLibraryRestore(() => migrateLibrary(args.targetPath))
-        if (result.ok) clearEvidenceIndexCache()
-        return result
-      }
-      finally { release() }
-    } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : String(error) }
-    }
+  // 书库搬迁（src/main/ipc/libraryMigrateIpc.ts）：「忙」的判定从主进程注入。
+  registerLibraryMigrateIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    isBusy: () => isDownloadBusy() || aiQueue.hasInFlight() || activeImports > 0,
   })
 
-  ipcMain.handle('download.preview', async () => {
-    try { return await previewDownload() }
-    catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
-  })
-  ipcMain.handle('download.confirm', async (_e, args: { token: string }) => {
-    const result = await confirmDownload(args.token)
+  // 下载域（src/main/ipc/downloadIpc.ts）：业务本体在 ../download。
+  registerDownloadIpc((channel, listener) => ipcMain.handle(channel, listener), {
     // 加入书架的那一刻就排队生成概览；只登记这一本，不扫全库。
-    if (result.ok) bookOverview.request(result.bookId)
-    return result
-  })
-  ipcMain.handle('download.redownloadChapter', async (_e, args: { bookId: string; chapterId: string; url: string }) =>
-    redownloadChapter(args.bookId, args.chapterId, args.url))
-  ipcMain.handle('download.cancel', async (_e, { bookId }: { bookId?: string }) => {
-    cancelDownload(bookId)
-    return { ok: true }
-  })
-  ipcMain.handle('download.retryFailed', async (_e, { bookId }: { bookId: string }) => retryFailed(bookId))
-  ipcMain.handle('download.openUnblock', async (_e, { bookId, chapterId }: { bookId: string; chapterId: string }) =>
-    openUnblock(bookId, chapterId))
-  ipcMain.handle('download.resumeUnblock', async (_e, { bookId }: { bookId: string }) => resumeUnblock(bookId))
-  ipcMain.handle('download.checkUpdate', (_e, { bookId }: { bookId: string }) => checkUpdate(bookId))
-  ipcMain.handle('download.checkAll', () => checkAllUpdates())
-  ipcMain.handle('download.cancelCheckAll', () => {
-    cancelCheckAll()
-    return { ok: true }
+    onBookAdded: (bookId) => bookOverview.request(bookId),
   })
 
-  ipcMain.handle('settings.get', async () => getSettings())
+  // 设置域（src/main/ipc/settingsIpc.ts）：改动后要联动的子系统从这里注入。
+  registerSettingsIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    isLibraryRestoring,
+    bookOverviewChanged: (autoOverview) => bookOverview.settingsChanged(autoOverview),
+    aiFollowSettingsChanged: () => aiReadingFollow.settingsChanged(),
+    applyProxy: () => applySavedProxy(),
+    disconnectCraft: () => disconnectCraft(),
+  })
   // 听书与 OCR 兜底（src/main/ipc/ttsIpc.ts、ocrIpc.ts）：五个频道的形状与
   // docs/ipc-contract.md 逐字一致。
   registerTtsIpc((channel, listener) => ipcMain.handle(channel, listener), {
@@ -1228,207 +1182,12 @@ function registerIpc(): void {
     resetMirrorPrefetch,
   })
 
-  ipcMain.handle('settings.set', async (_e, update: unknown) => {
-    if (isLibraryRestoring()) throw new Error('书库正在恢复，请稍后再试')
-    const patch = normalizeSettingsUpdatePayload(update)
-    const next = await updateSettings(patch)
-    if (typeof patch.libraryPath === 'string') {
-      await setLibraryPath(next.libraryPath)
-      // 换库后旧库的布隆位图留着没用：缓存键含路径不会串库，但白占内存，顺手清掉。
-      clearEvidenceIndexCache()
-      // 网页标注的内存态还指向旧库的文件，不清会把旧库内容写进新库。
-      resetWebAnnotationsCache()
-    }
-    bookOverview.settingsChanged(next.ai?.autoBookOverview !== false)
-    void aiReadingFollow.settingsChanged()
-    // 代理改动立即生效：不等重启，也顺手断开旧连接（否则老连接还走原出口）。
-    if (patch.proxy || typeof patch.proxyPassword === 'string') {
-      await applySavedProxy()
-    }
-    // Craft MCP 端点变更：断开旧会话，下次访问用新 URL 重建（否则老连接还指向旧端点）。
-    if (typeof patch.craftMcpUrl === 'string') {
-      await disconnectCraft()
-    }
-    return next
-  })
-  // Crafty 只读 MCP 客户端：连接测试 / 工具列表 / 断开。凭据跟随「推送到 Crafty」那一份。
-  ipcMain.handle('mcp.testConnection', async () => testCraftConnection())
-  ipcMain.handle('mcp.listTools', async () => listCraftTools())
-  ipcMain.handle('mcp.disconnect', async () => { await disconnectCraft(); return { ok: true } })
-  // ima：凭据存在设置里，这里只做连接测试与知识库列表（都不传凭据明文）。
-  ipcMain.handle('ima.testConnection', async () => testImaConnection())
-  ipcMain.handle('ima.listKnowledgeBases', async () => listImaKnowledgeBases())
-
-  /**
-   * 拉订阅并启动内置内核。
-   *
-   * 用户只有一条订阅链接时走这条路：本应用自己下载正文、解析节点、拉起 sing-box，
-   * 再把浏览与下载的会话指到内核端口。全程不依赖任何外部客户端。
-   */
-  ipcMain.handle('proxy.subscribe', async (_e, args: { url?: string } | undefined) => {
-    const prefs = (await getSettings()).proxy
-    const url = String(args?.url ?? prefs?.subscriptionUrl ?? '').trim()
-    if (!url) return { ok: false, message: '请先填写订阅地址' }
-    let parsed: URL
-    try {
-      parsed = new URL(url)
-    } catch {
-      return { ok: false, message: '订阅地址不是合法的网址' }
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return { ok: false, message: '订阅地址只支持 http / https' }
-    }
-
-    // 拉订阅：走主进程的 net（不是渲染层 fetch），这样不受页面 CORS 限制。
-    let body = ''
-    try {
-      const res = await net.fetch(url, { headers: { 'user-agent': 'spbf/0.1' } })
-      if (!res.ok) return { ok: false, message: `订阅拉取失败：HTTP ${res.status}` }
-      body = await res.text()
-    } catch (e) {
-      return { ok: false, message: `订阅拉取失败：${e instanceof Error ? e.message : String(e)}` }
-    }
-    if (!body.trim()) return { ok: false, message: '订阅内容为空' }
-
-    const overview = describeSubscription(body)
-    if (overview.total === 0) {
-      return {
-        ok: false,
-        message: `订阅里没有可用的节点${overview.skipped ? `（跳过 ${overview.skipped} 条）` : ''}`,
-      }
-    }
-
-    const started = await startFromSubscription({ body, index: prefs?.nodeIndex ?? 0 })
-    if (!started.ok) return started
-
-    // 记下订阅地址与选择，下次启动可直接复现
-    await updateSettings({
-      proxy: { subscriptionUrl: url, subscriptionCached: true, nodeIndex: prefs?.nodeIndex ?? 0 },
-    })
-    return { ok: true, port: started.port, node: started.node, overview }
-  })
-
-  /** 订阅概览：只解析不启动，用来在界面上先看到有多少节点。 */
-  ipcMain.handle('proxy.parseSubscription', async (_e, args: { body?: string } | undefined) => {
-    const body = String(args?.body ?? '')
-    if (!body.trim()) return { ok: false, message: '没有可解析的订阅内容' }
-    return { ok: true, overview: describeSubscription(body) }
-  })
-
-  /** 换节点：重启内核。 */
-  ipcMain.handle('proxy.selectNode', async (_e, args: { index?: number; body?: string } | undefined) => {
-    const index = Number(args?.index)
-    if (!Number.isSafeInteger(index) || index < 0) return { ok: false, message: '节点序号不合法' }
-    // body 可省略：主进程缓存着上次的订阅正文，换节点不必重拉（订阅接口有频率限制）
-    const res = await selectSubscriptionNode(index, args?.body)
-    if (res.ok) await updateSettings({ proxy: { nodeIndex: index } })
-    return res
-  })
-
-  /** 内核状态：界面据此显示「运行中 / 端口 / 当前节点」，以及内核装没装。 */
-  ipcMain.handle('proxy.kernelState', () => ({
-    ok: true,
-    state: getKernelState(),
-    installed: kernelInstalled(app.getPath('userData')),
-  }))
-
-  /**
-   * 下载并安装内置内核（官方 sing-box Release）。
-   *
-   * 内核没在跑时才能覆盖：Windows 上运行中的 exe 不允许被替换。
-   * 下载和解压都在主进程做，渲染层只显示进度与结果。
-   */
-  ipcMain.handle('proxy.installKernel', async () => {
-    const status = getKernelState().status
-    if (status === 'running' || status === 'starting') {
-      return { ok: false, message: '内核正在运行，请先停止内核再更新' }
-    }
-    return installKernel({
-      userDataDir: app.getPath('userData'),
-      // 内核是整条链路的前提，下载走 Electron 的网络栈（跟随系统代理），
-      // 而不是 Node 的 fetch：后者不读系统代理，GitHub 直连往往拉不动。
-      download: async (url) => {
-        const res = await net.fetch(url, {
-          headers: { 'user-agent': 'spbf/0.1' },
-          signal: AbortSignal.timeout(300_000),
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return new Uint8Array(await res.arrayBuffer())
-      },
-    })
-  })
-
-  /** 停掉内核（切回直连或手填代理前调用）。 */
-  ipcMain.handle('proxy.stopKernel', async () => {
-    await stopSubscriptionProxy()
-    return { ok: true }
-  })
-
-  /**
-   * 扫本机常见代理端口。
-   *
-   * 用户装了 v2rayN 却不知道本地端口开在哪个数字上；让人一个个试不现实。
-   * 这里只查回环地址上的常见端口，且只回答「在不在监听」——能不能真转发
-   * 由 `proxy.test` 确认，两者分开是因为「端口开着但没选节点」很常见。
-   */
-  ipcMain.handle('proxy.scan', async () => {
-    const net = await import('node:net')
-    const open = await findOpenProxyPorts({
-      isOpen: (port) =>
-        new Promise<boolean>((resolve) => {
-          const socket = new net.Socket()
-          const done = (value: boolean): void => {
-            socket.destroy()
-            resolve(value)
-          }
-          socket.setTimeout(400)
-          socket.once('connect', () => done(true))
-          socket.once('timeout', () => done(false))
-          socket.once('error', () => done(false))
-          socket.connect(port, '127.0.0.1')
-        }),
-    })
-    return { ok: true, ports: open, message: describeScanResult(open) }
-  })
-
-  /**
-   * 试一次代理：用当前会话加载目标地址，只看有没有拿到 HTTP 响应。
-   *
-   * 走的是真会话，不是另起一个：只有这样才能验证「浏览与下载共用的那条出口」确实通。
-   * 挑战页 / 403 都算通——那已经证明 TCP + TLS + DNS 全过了。
-   */
-  ipcMain.handle('proxy.test', async (_e, args: { url?: string; prefs?: unknown } | undefined) => {
-    let url = 'https://www.baidu.com/'
-    try {
-      const candidate = typeof args?.url === 'string' && args.url.trim() ? args.url.trim() : url
-      const parsed = new URL(candidate)
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return { ok: false, message: '只能测试 http / https 地址' }
-      }
-      url = parsed.toString()
-    } catch {
-      return { ok: false, message: '测试地址不是合法的网址' }
-    }
-
-    // 允许先试未保存的设置：用户在填表过程中就想点一下试试。
-    let restore: (() => Promise<void>) | null = null
-    if (args?.prefs) {
-      const { normalizeProxyPrefs } = await import('./proxy')
-      const trial = normalizeProxyPrefs(args.prefs)
-      const res = await applyProxyToSession(novelSession(), trial)
-      if (!res.ok) return { ok: false, message: res.message }
-      // 试完立刻还原成已保存的设置，避免「测一下」把会话留在临时配置上。
-      restore = () => applySavedProxy()
-    }
-
-    try {
-      const status = await probeThroughSession(url)
-      return judgeProxyProbe({ ok: status !== undefined, status })
-    } catch (e) {
-      return judgeProxyProbe({ ok: false, error: e instanceof Error ? e.message : String(e) })
-    } finally {
-      if (restore) await restore().catch(() => {})
-    }
+  // 代理内核运行时（src/main/ipc/proxyKernelIpc.ts）：八个频道逐字未变；
+  // 会话与「已保存代理」仍握在主进程，经 deps 注入。
+  registerProxyKernelIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    novelSession,
+    probeThroughSession,
+    applySavedProxy,
   })
 
   ipcMain.handle('ai.getChat', async (_e, { bookId, threadId }: { bookId: string; threadId?: string }) => {
