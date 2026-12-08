@@ -143,11 +143,11 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - [x] 2. 契约补丁：新增 AI 角色标注频道 + 设置页多音色配置字段（`types.ts` / `docs/` 同步，协调者执行）
       - 验：`npm run typecheck`；契约测试通过
 - [x] 3. 实现：AI 频道 + TTS 管道分段 + 浮动控制条 + 媒体键注册（生命周期绑定 TTS 启停）
-      - 验：`npm run typecheck`（P7a 频道与分段 910b382c 前完成；P7b 媒体键与浮层随 capy#52）
+      - 验：`npm run typecheck`（P7a 频道与分段随 capy#49；P7b 媒体键与浮层随 capy#50）
 - [x] 4. 测试：角色标注解析单测（mock AI 响应，`mock-ai-server.mjs` 模式）；`Reader.ttsFlow.test.ts` / `Reader.ttsStart.contract.test.ts` 扩展分段路径
       - 验：`npx vitest run src/renderer/pages/useTts.playback.test.ts src/renderer/pages/Reader.ttsFlow.test.ts`
 - [x] 5. 提交 + PR：`feat(tts): 对白分角色朗读与全局媒体键` → auto-merge squash
-      - 验：PR 必需检查全绿（P7a capy#49 已合并 b6ea664f；P7b capy#52）
+      - 验：PR 必需检查全绿（P7a capy#49 已合并 b6ea664f；P7b capy#50）
 
 ## 不做（显式出范围）
 
@@ -238,7 +238,21 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 设置页：在线听书卡片新增「角色音色」多行输入，保存时解析成映射，回填时格式化。
 - 测试：`src/shared/ttsRoles.test.ts` 8 条；`src/main/settings.test.ts` +1 条（`normalizeRoleVoices` 去坏行、限长、限 40 条）；`Reader.ttsStart.contract.test.ts` +1 条（仅在线+配了音色才标注、失败不阻断、按段音色接线）。
 - 验证：typecheck 0；全量 249 文件 / 2651 条全绿（`aiEvidenceIndex` 八百章用例在满并发下超时一次，单跑 6.4 秒通过，属已知机器超订）；build 0。
-- 遗留：媒体键与浮动控制条（P7b 未开工）；Electron 真机未验证分角色实际音色切换。
+- 评审：Greptile 首审 3 条 finding + 重审 1 条（4/5）全修——voiceForSpeaker 只认自有字符串键（constructor/toString 不再抛错）；四条起播路径统一走 withTtsRoles() 且不需要标角色时同步起播；voiceForParagraph 只认当前章的映射；起播令牌让迟到的标注请求既不开播也不误停。
+- 合并：capy#49 已合并 b6ea664f。
+- 遗留：Electron 真机未验证分角色实际音色切换。
+
+**2026-12-08（P7b 媒体键 + 浮动控制条，capy/p7b → master，PR capy#50）**
+
+- 新推送事件 tts.mediaKey（主→渲染，playPause / next / previous）；推送事件不进 agent 能力清单，只同步 docs/ipc-contract.md 与 preload 白名单，src/shared/ttsMediaKey.ts 放类型与校验。
+- 主进程 src/main/mediaKeys.ts：globalShortcut 注册三条媒体键，按下推给主窗口，before-quit 收回；平台占不到键静默跳过。
+- 渲染端 src/renderer/pages/ttsBridge.ts：阅读页发布「在播 / 暂停 / 书名 / 章节 / 错误」，浮层与媒体键只转四条命令给同一份播放器（阅读页被 KeepAlive 保留，离开页面仍在播）；后挂的命令不会被前一个页面的卸载摘掉。
+- src/renderer/components/TtsFloatBar.vue：App 层底部浮层，只在「离开阅读页 + 听书进行中」渲染，标题点回阅读页；不再另建一份播放状态。
+- Reader.vue：挂载注册命令并订阅媒体键、卸载退订并收掉桥状态；没有书在播时媒体键直接忽略。
+- 踩坑：订阅写成 window.api.tts.onMediaKey?.() 会让没有 tts 桩的测试在挂载时抛错，一次带崩 122 条用例；必须 window.api.tts?.onMediaKey?.()。
+- 测试：mediaKeys.test.ts 3 条、ttsBridge.test.ts 3 条、TtsFloatBar.ui.test.ts 2 条、Reader.ttsStart.contract.test.ts 扩展、Reader.pagination.contract.test.ts 白名单。
+- 验证：typecheck 0；全量 252 文件 / 2660 条全绿；build 0。
+- 遗留：真机媒体键（本机无带媒体键的键盘）与浮层视觉未验证。
 ## P6 开发记录
 
 **2026-12-02 实现 / 2026-12-08 合并（PR capy#46，capy/p6 → master，已合并 13013ca2）**
