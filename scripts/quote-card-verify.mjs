@@ -97,16 +97,22 @@ async function waitFor(cdp, expr, timeout) {
 
 await mkdir(evidenceDir, { recursive: true })
 let library = null
-const index = JSON.parse(await readFile(join(sourceLibrary, 'index.json'), 'utf8'))
-const entries = index.books ?? index.items ?? []
-const bookEntry = requestedBook
-  ? entries.find((b) => (b.id ?? b.dirName) === requestedBook)
-  : entries
-    .filter((b) => (b.status ?? 'ready') === 'ready' && (b.id ?? b.dirName))
-    .sort((a, b) => (a.chapterCount ?? 0) - (b.chapterCount ?? 0))[0]
-const bookId = bookEntry?.id ?? bookEntry?.dirName
-if (!bookEntry || !bookId) {
-  throw new Error(`${sourceLibrary} 里没有可用的书：先用 --library=<书库目录> --book=<书目录名> 指定`)
+// --report 只用已保存的记录重建报告：不读源书库、也不选书，换台机器没有本地书也能跑。
+let index = null
+let entries = []
+let bookId = null
+if (!reportOnly) {
+  index = JSON.parse(await readFile(join(sourceLibrary, 'index.json'), 'utf8'))
+  entries = index.books ?? index.items ?? []
+  const bookEntry = requestedBook
+    ? entries.find((b) => (b.id ?? b.dirName) === requestedBook)
+    : entries
+      .filter((b) => (b.status ?? 'ready') === 'ready' && (b.id ?? b.dirName))
+      .sort((a, b) => (a.chapterCount ?? 0) - (b.chapterCount ?? 0))[0]
+  bookId = bookEntry?.id ?? bookEntry?.dirName
+  if (!bookEntry || !bookId) {
+    throw new Error(`${sourceLibrary} 里没有可用的书：先用 --library=<书库目录> --book=<书目录名> 指定`)
+  }
 }
 
 const rows = []

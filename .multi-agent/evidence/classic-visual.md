@@ -13,6 +13,6 @@
 | P4 书页·浅色 | `classic-sheet-light.png` | 335 KB | 0px | normal | rgb(247, 243, 232) | STSong, "Songti SC", SimSun, serif | real-book-host:rgba(0, 0, 0, 0) < reader-body reader-body-paged:rgb(233, 227, 215) < reader-stage:rgb(233, 227, 215) < reader-wrap is-classic is-classic-paged:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |  |
 | P4 书页·夜间 | `classic-sheet-night.png` | 355 KB | 0px | normal | rgb(27, 29, 32) | STSong, "Songti SC", SimSun, serif | real-book-host:rgba(0, 0, 0, 0) < reader-body reader-body-paged:rgb(17, 19, 22) < reader-stage:rgb(17, 19, 22) < reader-wrap is-classic is-classic-paged is-night:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |  |
 
-生成时间：2026-12-08T21:11:49.247Z
+生成时间：2026-12-08T21:18:24.895Z
 
 结论：本次选中 10 个变体全部截到
