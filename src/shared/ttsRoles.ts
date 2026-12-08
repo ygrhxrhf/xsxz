@@ -55,7 +55,10 @@ export function voiceForSpeaker(
   narratorVoice: string,
 ): string {
   if (!speaker || speaker === TTS_ROLE_NARRATOR) return narratorVoice
-  const mapped = roleVoices?.[speaker]?.trim()
+  // 模型会把 constructor / toString 之类当成角色名：只认自有字符串值，继承属性一律按未配置处理。
+  if (!roleVoices || !Object.prototype.hasOwnProperty.call(roleVoices, speaker)) return narratorVoice
+  const configured = roleVoices[speaker]
+  const mapped = typeof configured === 'string' ? configured.trim() : ''
   return mapped || narratorVoice
 }
 

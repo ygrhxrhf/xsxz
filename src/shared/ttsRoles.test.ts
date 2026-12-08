@@ -65,6 +65,12 @@ describe('voiceForSpeaker', () => {
     expect(voiceForSpeaker('林月如', { 林月如: 'verse' }, 'alloy')).toBe('verse')
     expect(voiceForSpeaker('林月如', { 林月如: '   ' }, 'alloy')).toBe('alloy')
   })
+
+  it('constructor / toString 这类继承属性名不抛错，回落到旁白音色', () => {
+    expect(voiceForSpeaker('constructor', { 林月如: 'verse' }, 'alloy')).toBe('alloy')
+    expect(voiceForSpeaker('toString', {}, 'alloy')).toBe('alloy')
+    expect(voiceForSpeaker('hasOwnProperty', undefined, 'alloy')).toBe('alloy')
+  })
 })
 
 describe('parseRoleVoicesText / formatRoleVoicesText', () => {

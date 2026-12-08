@@ -798,6 +798,8 @@ const {
   voiceURI: () => ttsVoiceURI.value,
   synthesize: (requestId, text, voice) => window.api.tts.synthesize(requestId, text, voice),
   voiceForParagraph: (index) => {
+    // 只认当前这一章标出来的角色，换章时旧表一律不用。
+    if (ttsRoleChapterId.value !== (currentChapter.value?.id ?? '')) return undefined
     const speaker = ttsRoleMap.value[index]
     if (!speaker) return undefined
     return voiceForSpeaker(speaker, ttsRoleVoices.value, '') || undefined
@@ -812,8 +814,7 @@ async function continueTtsChapter() {
   try {
     await openChapter(next, 0, undefined, true)
     if (!chapterReady.value) { message.warning('下一章尚不可读，已停止听书'); ttsStop(); return }
-    if (needsTtsRoles()) await ensureTtsRoles()
-    ttsStart(0, true)
+    if (!(await withTtsRoles(() => ttsStart(0, true)))) ttsStop()
   } catch {
     message.error('下一章加载失败，已停止听书')
     ttsStop()
@@ -852,15 +853,30 @@ function needsTtsRoles(): boolean {
   return ttsSource.value === 'online' && Object.keys(ttsRoleVoices.value).length > 0
 }
 
-async function ttsStartCurrent() {
-  if (!chapterReady.value) return
-  if (needsTtsRoles()) await ensureTtsRoles()
-  ttsStart(Math.max(0, viewportCenterPara.value))
+/**
+ * 启动朗读前的角色准备，返回本次启动是否还该继续。
+ * 记下发起时的书/章：await 期间用户换了章（或退出阅读）就放弃这次启动，
+ * 否则会在导航已经停掉播放之后又对着新章开一次播。
+ */
+async function withTtsRoles(start: () => void): Promise<boolean> {
+  // 不需要标角色时同步起播，不给播放加一次微任务延迟。
+  if (!needsTtsRoles()) { start(); return true }
+  const bookId = book.value?.id
+  const chapterId = currentChapter.value?.id
+  if (!bookId || !chapterId) return false
+  await ensureTtsRoles()
+  if (book.value?.id !== bookId || currentChapter.value?.id !== chapterId) return false
+  start()
+  return true
 }
-async function ttsStartBeginning() {
+
+function ttsStartCurrent() {
   if (!chapterReady.value) return
-  if (needsTtsRoles()) await ensureTtsRoles()
-  ttsStart(0)
+  void withTtsRoles(() => ttsStart(Math.max(0, viewportCenterPara.value)))
+}
+function ttsStartBeginning() {
+  if (!chapterReady.value) return
+  void withTtsRoles(() => ttsStart(0))
 }
 async function ttsContinueSaved() {
   const position = ttsSavedPosition.value
@@ -881,7 +897,7 @@ async function ttsContinueSaved() {
     ttsStartCurrent()
     return
   }
-  ttsStart(position.paragraphIndex)
+  void withTtsRoles(() => ttsStart(position.paragraphIndex))
 }
 
 /** 本机是否要求减少动效：翻页/跳转的滚动行为统一走这里。 */
@@ -2592,8 +2608,8 @@ function toggleTtsFromShortcut() {
 function startTtsFromParagraph(index: number) {
   if (!chapterReady.value || !ttsSupported || !paras.value[index]) return
   closeSelectionTools()
-  ttsStart(index)
   revealTools(immersiveMode.value === 'locked')
+  void withTtsRoles(() => ttsStart(index))
 }
 
 /**

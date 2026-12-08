@@ -20,8 +20,12 @@ describe('Reader paragraph TTS wiring', () => {
     // 段落下标 → 音色：角色没配就交给主进程用旁白音色
     expect(source).toContain('voiceForParagraph: (index) => {')
     expect(source).toContain("voiceForSpeaker(speaker, ttsRoleVoices.value, ")
-    // 播放前先备好角色，换章继续听书也重标
-    expect(source).toContain('if (needsTtsRoles()) await ensureTtsRoles()')
+    // 播放前先备好角色，换章继续听书也重标；四条起播路径都走同一个入口
+    expect(source).toContain('await ensureTtsRoles()')
+    expect(source).toContain('await withTtsRoles(')
+    expect(source.match(/withTtsRoles\(\(\) =>/g)?.length).toBeGreaterThanOrEqual(4)
+    // 标注结果只认当前章：换章后旧表不再参与选音色
+    expect(source).toContain("if (ttsRoleChapterId.value !== (currentChapter.value?.id ?? '')) return undefined")
     expect(source).toContain('synthesize: (requestId, text, voice) => window.api.tts.synthesize(requestId, text, voice)')
   })
 })
