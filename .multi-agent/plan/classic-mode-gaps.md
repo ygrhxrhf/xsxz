@@ -127,7 +127,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ### P6 健康节律：定时夜间 + 久坐提醒（G7）
 
-- [ ] 1. 设计与契约补丁：`ReaderPrefs` 新增 `nightSchedule?: { enabled: boolean; start: string; end: string }`（"HH:mm"，支持跨零点）与 `restReminderMinutes?: number`（0=关，缺省 0）；`normalizeReaderPrefs` 兼容；文档同步。渲染端每分钟对时：进入窗口自动切夜间、出窗自动还原手动主题；提醒用现有 message/toast 通道，不打断阅读、可一键关闭本轮
+- [x] 1. 设计与契约补丁：`ReaderPrefs` 新增 `nightSchedule?: { enabled: boolean; start: string; end: string }`（"HH:mm"，支持跨零点）与 `restReminderMinutes?: number`（0=关，缺省 0）；`normalizeReaderPrefs` 兼容；文档同步。渲染端每分钟对时：进入窗口自动切夜间、出窗自动还原手动主题；提醒用现有 message/toast 通道，不打断阅读、可一键关闭本轮
       - 验：`npm run typecheck`
 - [x] 2. 实现：背景面板两组控件；定时器生命周期跟随 Reader 挂载（不常驻主进程）
       - 验：`npm run typecheck`
