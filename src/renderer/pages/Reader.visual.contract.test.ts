@@ -98,7 +98,8 @@ describe('Reader visual surface contract', () => {
     // 时间输入走草稿，失焦才提交，逐字符输入不会被规范化回退。
     // 关掉定时夜间要立刻还原；上次若停在自动夜间，手动主题取对应浅色。
     expect(source).toContain('关掉开关时如果正是自动夜间')
-    expect(source).toContain("theme.value === 'weread-night' ? 'weread-light' : 'paper'")
+    // 落盘的是手动主题：自动夜间只是呈现覆盖，不写进设置，重启才不会变成用户没选过的夜间。
+    expect(source).toContain('theme: nightAutoApplied.value ? manualTheme.value : theme.value,')
     expect(source).toContain('nightStartDraft')
     expect(source).toContain('commitNightClock')
     // KeepAlive 下切页保活：只在阅读器激活时累计久坐分钟。

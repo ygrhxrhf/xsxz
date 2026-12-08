@@ -3950,7 +3950,8 @@ function currentReaderPrefs(): ReaderPrefs {
   return {
     fontSize: fontSize.value,
     lineHeight: lineHeight.value,
-    theme: theme.value,
+    // 存手动主题：定时夜间只是临时的呈现覆盖，存显示值会让重启后「夜间」变成用户从没选过的选择。
+    theme: nightAutoApplied.value ? manualTheme.value : theme.value,
     fontFamily: fontFamily.value,
     bookFontFamily: bookFontFamily.value,
     realBookFontSize: realBookFontSize.value,
@@ -4116,13 +4117,9 @@ async function loadPrefs() {
   customFontName.value = s.reader.customFontName
   nightSchedule.value = { ...(s.reader.nightSchedule ?? DEFAULT_READER_PREFS.nightSchedule ?? { enabled: false, start: '22:00', end: '07:00' }) }
   restReminderMinutes.value = s.reader.restReminderMinutes ?? 0
+  // 落盘的是手动主题（见 currentReaderPrefs），所以这里直接就是用户的选择；
+  // 若此刻在夜间窗口内，下一次心跳会把呈现切到夜间。
   manualTheme.value = theme.value
-  // 上次退出时若正被定时夜间接管，持久化的主题是 night：手动主题取对应的浅色，
-  // 否则出窗后会停在自己从没选过的夜间。
-  if (nightSchedule.value.enabled && isDarkReadingTheme.value && isNightNow(nightSchedule.value, new Date())) {
-    manualTheme.value = theme.value === 'weread-night' ? 'weread-light' : 'paper'
-    nightAutoApplied.value = true
-  }
   ttsRate.value = clampTtsRate(s.tts?.rate ?? 1)
   ttsAutoNext.value = s.tts?.autoNextChapter ?? true
   ttsSource.value = s.tts?.source === 'online' ? 'online' : 'system'
