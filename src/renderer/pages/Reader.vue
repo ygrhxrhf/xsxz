@@ -4117,6 +4117,12 @@ async function loadPrefs() {
   nightSchedule.value = { ...(s.reader.nightSchedule ?? DEFAULT_READER_PREFS.nightSchedule ?? { enabled: false, start: '22:00', end: '07:00' }) }
   restReminderMinutes.value = s.reader.restReminderMinutes ?? 0
   manualTheme.value = theme.value
+  // 上次退出时若正被定时夜间接管，持久化的主题是 night：手动主题取对应的浅色，
+  // 否则出窗后会停在自己从没选过的夜间。
+  if (nightSchedule.value.enabled && isDarkReadingTheme.value && isNightNow(nightSchedule.value, new Date())) {
+    manualTheme.value = theme.value === 'weread-night' ? 'weread-light' : 'paper'
+    nightAutoApplied.value = true
+  }
   ttsRate.value = clampTtsRate(s.tts?.rate ?? 1)
   ttsAutoNext.value = s.tts?.autoNextChapter ?? true
   ttsSource.value = s.tts?.source === 'online' ? 'online' : 'system'
@@ -4862,7 +4868,16 @@ let readerTicker: ReturnType<typeof setInterval> | null = null
 let restAccumulatedMinutes = 0
 
 function tickNightSchedule(now: Date): void {
-  if (!nightSchedule.value.enabled) return
+  if (!nightSchedule.value.enabled) {
+    // 关掉开关时如果正是自动夜间，立刻还原手动主题，别把用户留在夜里。
+    if (nightAutoApplied.value) {
+      nightAutoApplied.value = false
+      applyingNightAuto = true
+      theme.value = manualTheme.value
+      applyingNightAuto = false
+    }
+    return
+  }
   const wantNight = isNightNow(nightSchedule.value, now)
   if (!wantNight) {
     nightAutoSuppressed.value = false

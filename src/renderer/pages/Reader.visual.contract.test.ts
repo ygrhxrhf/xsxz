@@ -96,6 +96,9 @@ describe('Reader visual surface contract', () => {
     expect(source).toContain('let applyingNightAuto = false')
     expect(source).toContain("{ flush: 'sync' }")
     // 时间输入走草稿，失焦才提交，逐字符输入不会被规范化回退。
+    // 关掉定时夜间要立刻还原；上次若停在自动夜间，手动主题取对应浅色。
+    expect(source).toContain('关掉开关时如果正是自动夜间')
+    expect(source).toContain("theme.value === 'weread-night' ? 'weread-light' : 'paper'")
     expect(source).toContain('nightStartDraft')
     expect(source).toContain('commitNightClock')
     // KeepAlive 下切页保活：只在阅读器激活时累计久坐分钟。
