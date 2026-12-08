@@ -115,6 +115,18 @@ try {
       await sleep(1000)
     }
   }
+  if (targets === null) {
+    // 失败时留下可定位的证据：端口在谁手里、裸 TCP 能不能通、走哪个栈不通。
+    const diagnosis = []
+    try {
+      const out = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8', windowsHide: true })
+      diagnosis.push(...out.split('\n').filter((line) => line.includes(`:${PORT} `)).map((line) => line.trim()))
+    } catch (error) {
+      diagnosis.push(`netstat failed: ${error}`)
+    }
+    diagnosis.push(`pid ${child.pid}`)
+    endpointError = `${endpointError} | netstat: ${diagnosis.join(' ; ') || 'no :PORT rows'}`
+  }
   check('能连上 Chromium 调试端点', targets !== null, endpointError)
   const page = Array.isArray(targets) ? targets.find((target) => target.type === 'page') : undefined
   check('恢复后确实开了应用窗口（调试端点里有 page target）', Boolean(page), page?.url)
