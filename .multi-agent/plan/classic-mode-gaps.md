@@ -93,7 +93,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - [x] 4. 测试：`normalizeReaderPrefs` 新字段单测；`Reader.visual.contract.test.ts` / `Settings.ui.test.ts` 扩展；IPC 白名单契约测试更新
       - 验：`npx vitest run src/main/settings.test.ts src/renderer/pages/Reader.visual.contract.test.ts src/renderer/pages/Settings.ui.test.ts`
 - [x] 5. 视觉验证：Electron 真机截图（页边距三档 / 字距 / 自定义背景浅深 / 自定义字体生效），浅色+深色各一张
-      - 验：`node scripts/classic-visual-verify.mjs` → `.multi-agent/evidence/classic-*.png` + `classic-visual.md`（padding-left 8/32/64px、letter-spacing 3px、纸面 rgb(244,236,216)/rgb(58,47,38)、字体族出现 `spbf-custom`）
+      - 验：`node scripts/classic-visual-verify.mjs --only=<变体>`（10 个变体：滚动 8 + 书页浅/夜 2）→ `.multi-agent/evidence/classic-*.png` + `classic-visual.md`（滚动：padding-left 8/32/64px、letter-spacing 3px、自定义背景纸面 rgb(244,236,216) / 夜间 rgb(58,47,38)、字体族出现 `spbf-custom` 且 `document.fonts.check('16px spbf-custom')` 为真；书页：`.real-book-host` 渲染出正文页，纸面 rgb(247,243,232) / rgb(27,29,32)）
       - 验：截图文件存在并经检查，路径记入 P4 开发记录
 - [x] 6. 提交 + PR：`feat(reader): 页边距、字距、自定义背景与字体导入` → auto-merge squash
       - 验：PR 必需检查全绿

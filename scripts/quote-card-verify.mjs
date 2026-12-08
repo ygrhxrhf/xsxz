@@ -16,13 +16,17 @@ import electronPath from 'electron'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const realLibrary = join(homedir(), 'spbf', 'library')
-const fixtureBook = 'd_0057f688e188dd01'
+const arg = (name, fallback) => { const hit = process.argv.find((a) => a.startsWith(`--${name}=`)); return hit ? hit.slice(name.length + 3) : fallback }
+const sourceLibrary = arg('library', join(homedir(), 'spbf', 'library'))
+const requestedBook = arg('book', null)
 const evidenceDir = join(root, '.multi-agent', 'evidence')
-const themes = [
+const allThemes = [
   { id: 'light', theme: 'paper', label: '浅色（纸）' },
   { id: 'night', theme: 'night', label: '深色（夜）' },
 ]
+const onlyTheme = arg('theme', null)
+const themes = onlyTheme ? allThemes.filter((t) => t.id === onlyTheme) : allThemes
+if (!themes.length) { console.error(`未知主题：${onlyTheme}（可选 ${allThemes.map((t) => t.id).join(', ')}）`); process.exit(2) }
 const base = {
   fontSize: 18, lineHeight: 1.8, theme: 'paper', fontFamily: 'serif', contentWidth: 'medium',
   paragraphSpacing: 'normal', paragraphIndent: true, focusMode: 'off', readingMode: 'scroll', bookView: 'classic',
@@ -89,20 +93,42 @@ async function waitFor(cdp, expr, timeout) {
   return false
 }
 
-const library = await mkdtemp(join(tmpdir(), 'spbf-card-lib-'))
-await cp(join(realLibrary, fixtureBook), join(library, fixtureBook), { recursive: true })
-const index = JSON.parse(await readFile(join(realLibrary, 'index.json'), 'utf8'))
-const books = (index.books ?? index.items ?? []).filter((b) => (b.id ?? b.dirName) === fixtureBook)
-await writeFile(join(library, 'index.json'), JSON.stringify(index.books ? { ...index, books } : { ...index, items: books }, null, 2))
 await mkdir(evidenceDir, { recursive: true })
+let library = null
+const index = JSON.parse(await readFile(join(sourceLibrary, 'index.json'), 'utf8'))
+const entries = index.books ?? index.items ?? []
+const bookEntry = requestedBook
+  ? entries.find((b) => (b.id ?? b.dirName) === requestedBook)
+  : entries
+    .filter((b) => (b.status ?? 'ready') === 'ready' && (b.id ?? b.dirName))
+    .sort((a, b) => (a.chapterCount ?? 0) - (b.chapterCount ?? 0))[0]
+const bookId = bookEntry?.id ?? bookEntry?.dirName
+if (!bookEntry || !bookId) {
+  throw new Error(`${sourceLibrary} 里没有可用的书：先用 --library=<书库目录> --book=<书目录名> 指定`)
+}
 
 const rows = []
 let failures = 0
+try {
+  library = await mkdtemp(join(tmpdir(), 'spbf-card-lib-'))
+  await cp(join(sourceLibrary, bookId), join(library, bookId), { recursive: true })
+  const books = entries.filter((b) => (b.id ?? b.dirName) === bookId)
+  await writeFile(join(library, 'index.json'), JSON.stringify(index.books ? { ...index, books } : { ...index, items: books }, null, 2))
+  await runThemes()
+} finally {
+  // 临时书库只在本次运行里有效：正常结束或中途抛错都要删掉，否则每跑一次留一本书的拷贝。
+  if (library) await rm(library, { force: true, recursive: true }).catch(() => {})
+}
+
+async function runThemes() {
 for (const variant of themes) {
   const userData = await mkdtemp(join(tmpdir(), `spbf-card-${variant.id}-`))
   await writeFile(join(userData, 'settings.json'), JSON.stringify({ libraryPath: library, reader: { ...base, theme: variant.theme } }, null, 2))
   const port = 42000 + Math.floor(Math.random() * 2000)
   const child = spawn(electronPath, [root, '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let appLog = ''
+  child.stdout.on('data', (chunk) => { appLog += String(chunk) })
+  child.stderr.on('data', (chunk) => { appLog += String(chunk) })
   let socket = null
   try {
     let target = null
@@ -126,7 +152,7 @@ for (const variant of themes) {
       const btn = [...document.querySelectorAll('.nav-btn')].find((b) => b.querySelector('.nav-label')?.textContent === '书库');
       btn?.click(); return true;
     `)
-    if (!(await waitFor(cdp, `document.querySelector('.book-card:not(.skeleton-card) .book-open-area')`, 45000))) throw new Error('书库没出书卡')
+    if (!(await waitFor(cdp, `document.querySelector('.book-card:not(.skeleton-card) .book-open-area')`, 60000))) throw new Error('书库没出书卡：' + appLog.slice(-500))
     await cdp.ev(`document.querySelector('.book-card:not(.skeleton-card) .book-open-area').click(); return true;`)
     const bodyReady = `(() => { const el = document.querySelector('.reader-content'); return Boolean(el && (el.textContent || '').length > 200); })()`
     if (!(await waitFor(cdp, bodyReady, 45000))) throw new Error('阅读页没渲染出正文')
@@ -215,9 +241,10 @@ for (const variant of themes) {
     await sleep(600)
   }
 }
-const md = ['# 金句卡片样图', '', '| 主题 | 文件 | 大小 | 选中片段 |', '|---|---|---|---|', ...rows, '',
-  `生成时间：${new Date().toISOString()}`, '', failures ? `结论：${failures} 个主题失败` : '结论：两个主题都取到卡片'].join('\n')
-await writeFile(join(evidenceDir, 'quote-card.md'), md, 'utf8')
-console.log(md)
-await rm(library, { force: true, recursive: true }).catch(() => {})
-if (failures) process.exitCode = 1
+  const tail = failures ? `结论：${failures} 个主题失败` : '结论：两个主题都取到卡片'
+  const md = ['# 金句卡片样图', '', '| 主题 | 文件 | 大小 | 选中片段 |', '|---|---|---|---|', ...rows, '',
+    `生成时间：${new Date().toISOString()}`, '', tail].join(String.fromCharCode(10))
+  await writeFile(join(evidenceDir, 'quote-card.md'), md, 'utf8')
+  console.log(md)
+  if (failures) process.exitCode = 1
+}

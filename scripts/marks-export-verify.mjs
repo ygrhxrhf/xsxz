@@ -93,6 +93,9 @@ await writeFile(join(userData, 'settings.json'), JSON.stringify({ libraryPath: l
 
 const port = 40000 + Math.floor(Math.random() * 2000)
 const child = spawn(electronPath, [root, '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], { stdio: ['ignore', 'pipe', 'pipe'] })
+let appLog = ''
+child.stdout.on('data', (chunk) => { appLog += String(chunk) })
+child.stderr.on('data', (chunk) => { appLog += String(chunk) })
 let socket = null
 let failures = 0
 try {
@@ -108,7 +111,7 @@ try {
   await new Promise((res, rej) => { socket.onopen = res; socket.onerror = rej })
   const cdp = new Cdp(socket)
   await cdp.send('Runtime.enable')
-  if (!(await waitFor(cdp, `document.querySelector('.app-nav')`, 45000))) throw new Error('界面没渲染出来')
+  if (!(await waitFor(cdp, `document.querySelector('.app-nav')`, 45000))) throw new Error('界面没渲染出来：' + appLog.slice(-600))
 
   const added = await cdp.ev(`
     const bookId = ${JSON.stringify(fixtureBook)};
@@ -131,13 +134,15 @@ try {
 
   const file = exported.path ?? exported.file ?? ''
   const text = file ? await readFile(file, 'utf8').catch(() => '') : ''
+  // 断言要落在具体的条目行上：`验证` 在备注里也出现，`书签` 在文件头统计里也出现，
+  // 拿这两个词做 includes 会在「标签没导出」「书签没导出」时照样通过。
   const checks = [
-    ['导出文件已落盘', Boolean(text)],
-    ['含章节标题', text.includes(added.chapterTitle)],
-    ['含原文片段', text.includes(added.excerpt)],
-    ['含备注', text.includes('导出验证备注')],
-    ['含标签', text.includes('验证')],
-    ['含书签', /书签|bookmark/i.test(text)],
+    ['导出文件已落盘', text.length > 200],
+    ['含章节标题行', text.includes('## ' + added.chapterTitle)],
+    ['含原文片段', text.includes('「' + added.excerpt)],
+    ['含批注行', text.includes('- 批注：导出验证备注')],
+    ['含标签行', text.includes('- 标签：#验证')],
+    ['含书签条目', /^- 书签（/m.test(text)],
   ]
   const rows = checks.map(([label, ok]) => {
     if (!ok) failures += 1
