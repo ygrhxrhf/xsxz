@@ -102,9 +102,11 @@ try {
   //    单发一次 fetch 容易正好落在重启窗口里，所以这里轮询，给足 60 秒。
   let targets = null
   let endpointError = ''
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
     try {
-      const response = await fetch(`http://127.0.0.1:${PORT}/json/list`)
+      // 单次尝试最多等 2 秒：端口半开（TCP 接了但 HTTP 不回）时 undici 的
+      // headers 默认超时是 300 秒，会把整个轮询拖过 job 超时。
+      const response = await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })
       targets = await response.json()
       break
     } catch (error) {
