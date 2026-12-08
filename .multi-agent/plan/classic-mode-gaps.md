@@ -186,8 +186,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：P5 完成并合并（capy#43 → 95ec72e7，Greptile 3 条修复后通过）；P1/P2/P4/P4.5/P5 全部落地
-- 下一步第一条命令：按 P6.1（定时夜间 + 久坐提醒的契约补丁）开工，开工前 `git fetch origin master && git rebase origin/master`
+- 状态：P6 已实现并验证，capy/p6 待开 PR；P1/P2/P4/P4.5/P5 已合并
+- 下一步第一条命令：开 PR（capy/p6 → master，auto-merge squash）；随后 P7（听书分角色 + 媒体键，可选）
 - 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航、P4 四项排版扩展两视图、P4.5 外观包浅/夜截图）
 
 ## P2 开发记录
