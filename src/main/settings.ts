@@ -2,6 +2,7 @@ import { app, safeStorage } from 'electron'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteText } from './atomicFile'
+import { normalizeClockText } from '../shared/readerSchedule'
 import type {
   AiPrefs,
   AtlasVisionPrefs,
@@ -364,7 +365,29 @@ export function normalizeReaderPrefs(value: unknown): ReaderPrefs {
     letterSpacing: Math.round(readFiniteClamped(reader.letterSpacing, 0, 6, DEFAULT_READER_PREFS.letterSpacing!) * 2) / 2,
     customBackground: normalizeReaderBackground(reader.customBackground),
     customFontName: isSafeAssetName(reader.customFontName) ? reader.customFontName : undefined,
+    nightSchedule: normalizeNightSchedule(reader.nightSchedule),
+    restReminderMinutes: normalizeRestReminder(reader.restReminderMinutes),
   }
+}
+
+/** 定时夜间：缺字段或非对象时回落到「不启用 + 默认窗口」，单项非法只修那一项。 */
+function normalizeNightSchedule(value: unknown): ReaderPrefs['nightSchedule'] {
+  const fallback = DEFAULT_READER_PREFS.nightSchedule!
+  if (!value || typeof value !== 'object') return { ...fallback }
+  const plan = value as { enabled?: unknown; start?: unknown; end?: unknown }
+  return {
+    enabled: typeof plan.enabled === 'boolean' ? plan.enabled : fallback.enabled,
+    start: normalizeClockText(plan.start, fallback.start),
+    end: normalizeClockText(plan.end, fallback.end),
+  }
+}
+
+/** 久坐提醒：0 表示关闭，其余夹到 5–120 分钟。 */
+function normalizeRestReminder(value: unknown): number {
+  const fallback = DEFAULT_READER_PREFS.restReminderMinutes ?? 0
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  if (value <= 0) return 0
+  return Math.round(Math.min(120, Math.max(5, value)))
 }
 
 /** 书库资产文件名白名单：字体与背景图都按这个口径校验，防止路径穿越。 */

@@ -76,6 +76,39 @@ describe('Reader visual surface contract', () => {
     expect(source).not.toContain('weread-progress-line')
   })
 
+  it('drives night schedule and rest reminders from reader prefs', async () => {
+    const source = await readerSurface()
+    // 窗口判断用纯函数，跨零点在共享单测里覆盖；这里只锁接线。
+    expect(source).toContain("import { isNightNow, normalizeClockText } from '@shared/readerSchedule'")
+    expect(source).toContain('tickNightSchedule(new Date())')
+    expect(source).toContain('startReaderTicker()')
+    expect(source).toContain('stopReaderTicker()')
+    // 定时夜间不覆盖手动选择：记住手动主题，出窗还原，窗口内手动改浅色后本窗口不再抢。
+    expect(source).toContain('theme.value = manualTheme.value')
+    expect(source).toContain('nightAutoSuppressed.value = true')
+    // 久坐提醒只在可见状态累计，到点弹轻提示。
+    expect(source).toContain("document.visibilityState === 'hidden'")
+    expect(source).toContain('起来活动一下')
+    // 面板控件与持久化都在
+    expect(source).toContain('nightSchedule: { ...nightSchedule.value }')
+    expect(source).toContain('restReminderMinutes: restReminderMinutes.value')
+    // 自动赋值与用户操作要能区分：标记在赋值前后置位，否则手动选的夜间会被当成自动的丢掉。
+    expect(source).toContain('let applyingNightAuto = false')
+    expect(source).toContain("{ flush: 'sync' }")
+    // 时间输入走草稿，失焦才提交，逐字符输入不会被规范化回退。
+    // 关掉定时夜间要立刻还原；上次若停在自动夜间，手动主题取对应浅色。
+    expect(source).toContain('关掉开关时如果正是自动夜间')
+    // 落盘的是手动主题：自动夜间只是呈现覆盖，不写进设置，重启才不会变成用户没选过的夜间。
+    expect(source).toContain('theme: nightAutoApplied.value ? manualTheme.value : theme.value,')
+    expect(source).toContain('nightStartDraft')
+    expect(source).toContain('commitNightClock')
+    // KeepAlive 下切页保活：只在阅读器激活时累计久坐分钟。
+    expect(source).toContain('if (!readerActive.value) return')
+    // 时段字段改动也要触发保存（ref 本身没换）。
+    expect(source).toContain('${nightSchedule.value.enabled}|${nightSchedule.value.start}|${nightSchedule.value.end}')
+    expect(source).toContain('定时夜间')
+    expect(source).toContain('久坐提醒')
+  })
   it('preserves the reader interaction structure and motion safety rails', async () => {
     const source = await readerSurface()
     expect(source).toContain('class="reader-toolbar"')

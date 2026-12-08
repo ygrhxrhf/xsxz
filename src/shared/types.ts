@@ -645,6 +645,20 @@ export interface ReaderPrefs {
    * 存在时覆盖 `fontFamily` 的取值；删除/清空后回退四族。
    */
   customFontName?: string
+  /**
+   * 定时夜间：进入时间窗自动切到夜间主题，出窗还原手动主题。
+   * `start`/`end` 为 `"HH:mm"`，支持跨零点（22:00 → 07:00）；同值视为不启用。
+   */
+  nightSchedule?: ReaderNightSchedule
+  /** 久坐提醒间隔（分钟，0 = 关，5–120）；缺省 0。 */
+  restReminderMinutes?: number
+}
+
+/** 定时夜间的时间窗；`start`/`end` 用 `"HH:mm"`，允许跨零点。 */
+export interface ReaderNightSchedule {
+  enabled: boolean
+  start: string
+  end: string
 }
 
 /** 网页阅读模式的页边距档位。 */
@@ -1814,6 +1828,8 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   highlightOpacity: 35,
   pageMargin: 'normal',
   letterSpacing: 0,
+  nightSchedule: { enabled: false, start: '22:00', end: '07:00' },
+  restReminderMinutes: 0,
 }
 
 export const DEFAULT_WEB_READING_PREFS: WebReadingPrefs = {
