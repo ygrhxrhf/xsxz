@@ -97,14 +97,23 @@ try {
   check('弹窗按钮是「选择新目录…/退出」', Array.isArray(box?.buttons) && box.buttons.join('/') === '选择新目录…/退出', box?.buttons?.join('/'))
   check('目录选择框标题为「选择书库目录」', picker?.title === '选择书库目录', picker?.title)
 
-  // 4) 真的开了窗口：不用 GUI 自动化，问 Chromium 调试端点要 page target
+  // 4) 真的开了窗口：不用 GUI 自动化，问 Chromium 调试端点要 page target。
+  //    换目录后应用会重启自己，DevTools 端口会跟着断开重开：冷机器（CI runner 首跑）
+  //    单发一次 fetch 容易正好落在重启窗口里，所以这里轮询，给足 60 秒。
   let targets = null
-  try {
-    const response = await fetch(`http://127.0.0.1:${PORT}/json/list`)
-    targets = await response.json()
-  } catch (error) {
-    check('能连上 Chromium 调试端点', false, String(error))
+  let endpointError = ''
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${PORT}/json/list`)
+      targets = await response.json()
+      break
+    } catch (error) {
+      endpointError = String(error)
+      targets = null
+      await sleep(1000)
+    }
   }
+  check('能连上 Chromium 调试端点', targets !== null, endpointError)
   const page = Array.isArray(targets) ? targets.find((target) => target.type === 'page') : undefined
   check('恢复后确实开了应用窗口（调试端点里有 page target）', Boolean(page), page?.url)
 
