@@ -1,5 +1,13 @@
 # HANDOFF
 
+## 经典模式视觉验收（2026-12-08，已合并 d1c20040）
+
+- 三个真机脚本：`scripts/classic-visual-verify.mjs`（10 个变体：页边距窄/宽、字距、自定义背景浅/夜、自定义字体、外观包浅/夜、书页浅/夜）、`scripts/marks-export-verify.mjs`（导出 Markdown 六项断言）、`scripts/quote-card-verify.mjs`（金句卡片浅/夜）。
+- 用法：`npm run build` 之后逐变体跑（`--only=<变体>`），收尾 `--report` 汇总；源书库用 `--library/--book` 指定，默认挑章节最少的已下载书。
+- 证据：`.multi-agent/evidence/classic-visual.md` / `marks-export.md` / `quote-card.md`（截图 PNG 走仓库既有 gitignore）。
+- 计划 `classic-mode-gaps.md` 已无未完成项；P3 标 `[-]` 表示撤销。
+- 已知机器现象：同一进程里连续起多个 Electron，从第二个开始书库常常加载不出来（可拖到 20 分钟）——按「一个变体一次进程」跑就正常。
+
 ## 结构债第一期：index.ts / types.ts / IPC 域拆分（2026-12-09，分支 refactor/structure-debt）
 
 - 做了：index.ts 3242 → 约 856 行。新增 `src/main/ipc/{shelfIpc,downloadIpc,settingsIpc,mcpIpc,libraryMigrateIpc,proxyKernelIpc,aiIpc}.ts`、`src/main/browseRuntime.ts`（浏览 View 状态机 + browse.* 18 频道）、`src/main/aiRuntime.ts`（aiQueue/bookOverview/aiPendingSaves/aiReadingFollow + aiStart 等助手，渲染层推送经 `initAiRuntime` 注入的 send）。types.ts 1937 行按域拆成 `src/shared/types/` 10 个分文件，types.ts 变 `export *` barrel，import 路径不变。
