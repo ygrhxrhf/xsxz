@@ -5,7 +5,10 @@ import { describe, expect, it } from 'vitest'
 async function chatStreamBlock(): Promise<string> {
   const source = await readFile(new URL('./ipc/aiIpc.ts', import.meta.url), 'utf-8')
   const start = source.indexOf("register('ai.chatStream'")
-  return source.slice(start, source.indexOf("ipcMain.handle(\n    'ai.test'", start))
+  expect(start, 'aiIpc 没有注册 ai.chatStream').toBeGreaterThan(-1)
+  const end = source.indexOf("register(\n    'ai.test'", start)
+  expect(end, 'aiIpc 缺少 ai.chatStream 的结束边界').toBeGreaterThan(start)
+  return source.slice(start, end)
 }
 
 describe('evidence QA IPC contract', () => {

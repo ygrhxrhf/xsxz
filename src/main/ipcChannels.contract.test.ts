@@ -45,7 +45,7 @@ async function mainPushers(): Promise<Set<string>> {
       }
       if (!entry.name.endsWith('.ts')) continue
       const source = await readFile(child, 'utf-8')
-      for (const match of source.matchAll(/\.send\(\s*['"`]([^'"`]+)['"`]/g)) found.add(match[1]!)
+      for (const match of source.matchAll(/(?:\.send|(?<![\w.$])send)\(\s*(?:['"`])([^'"`]+)['"`]/g)) found.add(match[1]!)
     }
   }
   await walk(new URL('./', import.meta.url))

@@ -20,7 +20,8 @@ describe('assistant budget transparency IPC contract', () => {
     expect(source).toContain("'仅发送查询改写；0 条本地证据，未请求最终回答'")
     expect(source).toContain("memoryRequests.length ? undefined : '无模型请求'")
     expect(source).toContain('.sort((left, right) => left.index - right.index)')
-    expect(source).not.toMatch(/deps\.send\('ai\.budget'[^\n]*(?:prompt|apiKey)/)
+    // 真正发出 ai.budget 的是 aiRuntime 的 sendAiBudget：负断言要盯它，防提示词/Key 混进事件。
+    expect(runtime).not.toMatch(/(?<![\w.$])send\('ai\.budget'[^\n]*(?:prompt|apiKey)/)
   })
 
   it('exposes a typed additive event and renders the fixed range copy', async () => {
