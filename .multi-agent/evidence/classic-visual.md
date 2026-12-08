@@ -1,0 +1,16 @@
+# 经典模式视觉验证
+
+| 变体 | 截图 | 大小 | 正文 padding-left | letter-spacing | 纸面背景 | 字体族 | 背景链 |
+|---|---|---|---|---|---|---|---|
+| P4 页边距·窄 | `classic-margin-narrow.png` | 157 KB | 8px | normal | rgb(233, 227, 215) | STSong, "Songti SC", SimSun, serif | reader-content reader-pane classic-mark-wavy:rgb(247, 243, 232) < reader-body:rgb(233, 227, 215) < reader-stage:rgb(233, 227, 215) < reader-wrap is-classic:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |
+| P4 页边距·宽 | `classic-margin-wide.png` | 86 KB | 64px | normal | rgb(233, 227, 215) | STSong, "Songti SC", SimSun, serif | reader-content reader-pane classic-mark-wavy:rgb(247, 243, 232) < reader-body:rgb(233, 227, 215) < reader-stage:rgb(233, 227, 215) < reader-wrap is-classic:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |
+| P4 字距 3px | `classic-letter-spacing.png` | 92 KB | 32px | 3px | rgb(233, 227, 215) | STSong, "Songti SC", SimSun, serif | reader-content reader-pane classic-mark-wavy:rgb(247, 243, 232) < reader-body:rgb(233, 227, 215) < reader-stage:rgb(233, 227, 215) < reader-wrap is-classic:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |
+| P4 自定义背景·浅色 | `classic-background-light.png` | 110 KB | 32px | normal | rgb(233, 227, 215) | STSong, "Songti SC", SimSun, serif | reader-content reader-pane classic-mark-wavy:rgb(244, 236, 216) < reader-body:rgb(233, 227, 215) < reader-stage:rgb(233, 227, 215) < reader-wrap is-classic:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |
+| P4 自定义背景·夜间压暗 | `classic-background-night.png` | 79 KB | 32px | normal | rgb(17, 19, 22) | STSong, "Songti SC", SimSun, serif | reader-content reader-pane classic-mark-wavy:rgb(58, 47, 38) < reader-body:rgb(17, 19, 22) < reader-stage:rgb(17, 19, 22) < reader-wrap is-classic is-night:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |
+| P4 自定义字体（楷体） | `classic-custom-font.png` | 120 KB | 32px | normal | rgb(233, 227, 215) | spbf-custom, STSong, "Songti SC", SimSun, serif | reader-content reader-pane classic-mark-wavy:rgb(247, 243, 232) < reader-body:rgb(233, 227, 215) < reader-stage:rgb(233, 227, 215) < reader-wrap is-classic:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |
+| P4.5 外观包·浅色 | `classic-weread-light.png` | 118 KB | 56px | normal | rgb(236, 238, 240) | STSong, "Songti SC", SimSun, serif | reader-content reader-pane classic-mark-wavy:rgb(250, 251, 252) < reader-body:rgb(236, 238, 240) < reader-stage:rgb(236, 238, 240) < reader-wrap is-classic is-weread:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |
+| P4.5 外观包·夜间 | `classic-weread-night.png` | 156 KB | 56px | normal | rgb(15, 17, 18) | STSong, "Songti SC", SimSun, serif | reader-content reader-pane classic-mark-wavy:rgb(22, 24, 26) < reader-body:rgb(15, 17, 18) < reader-stage:rgb(15, 17, 18) < reader-wrap is-classic is-night is-weread:rgba(0, 0, 0, 0) < main:rgb(246, 246, 242) < app-shell app-shell-reader:rgb(246, 246, 242) |
+
+生成时间：2026-12-08T19:49:50.160Z
+
+结论：全部变体截到
