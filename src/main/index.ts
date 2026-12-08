@@ -3,7 +3,7 @@ import { generateChapterMindmap, MindmapError } from './aiMindmap'
 import { generateChapterTtsRoles } from './aiTtsRoles'
 import { join } from 'node:path'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
-import type { AiBookUsage, AiBudgetEstimate, AiChapterNote, AiCitation, AiJobStart, AiMaterialCoverage, AiPromptKind, AiRequestStage, AiUsage, BrowseReadingChapter, BrowseReadingPage, BrowseState, BrowseChapterLink, MirrorProgress, Settings, SiteRule } from '../shared/types'
+import type { AiBookUsage, AiBudgetEstimate, AiChapterNote, AiCitation, AiJobStart, AiMaterialCoverage, AiPromptKind, AiRequestStage, AiUsage, MirrorProgress, Settings } from '../shared/types'
 import { DEFAULT_AI_PREFS } from '../shared/types'
 import { resolveAiTaskInstruction } from '../shared/aiPrompts'
 import { canonicalizeUrl } from '../shared/urlHash'
@@ -89,6 +89,19 @@ import { registerLibraryMigrateIpc } from './ipc/libraryMigrateIpc'
 import { registerMcpIpc } from './ipc/mcpIpc'
 import { registerSettingsIpc } from './ipc/settingsIpc'
 import { registerShelfIpc } from './ipc/shelfIpc'
+import {
+  activeBrowseTarget,
+  applyBrowseBounds,
+  browseOnHttpPage,
+  createBrowseView,
+  currentBrowseUrl,
+  initBrowse,
+  inspectBrowsePage,
+  refreshBrowseAdCss,
+  registerBrowseIpc,
+  releaseBrowse,
+  stopReadingSessionIdle,
+} from './browseRuntime'
 import { installJobEventTap } from './agentJobs'
 import { registerProxyIpc } from './proxyIpc'
 import { registerProxyKernelIpc } from './ipc/proxyKernelIpc'
@@ -103,18 +116,8 @@ import { readMarketSubscriptions, removeMarketSubscription, saveMarketSubscripti
 import { beginLibraryRestore, isLibraryRestoring, runAsLibraryRestore } from './libraryMaintenance'
 import { listSiteRules, upsertSiteRule, removeSiteRule, findSiteRuleForUrl } from './siteRules'
 import { shutdownOcrEngine } from './ocrText'
-import { browserAdCss } from './browserAds'
-import { discoverChapterLinks, extractBrowseReadingPage } from './browseReading'
-import { getBrowseZoom, getLastBrowsePosition, getReadingPos, setBrowsePosition, setBrowseZoom, setReadingPos, clampZoom } from './browseState'
-import { appendReadingContinuations, destroyReadingSession, loadCatalog, loadReadingPage, prefetchReadingPage } from './readingSession'
-import { catalogDetect } from './extract'
-import {
-  getWebShelfChapters,
-  locateChapterInShelf,
-  setWebShelfChangeListener,
-  setWebShelfProgress,
-} from './webShelf'
-import { READ_SCROLL, restoreScrollScript, START_HIDE, STOP_HIDE, UNDO_HIDE, CLEAR_HIDE, COUNT_HIDE } from './browsePageScripts'
+import { destroyReadingSession } from './readingSession'
+import { setWebShelfChangeListener } from './webShelf'
 import { BrowserAdRequestFilter } from './adRequestFilter'
 import { exportBook } from './exportBook'
 import { searchInBook } from './search'
@@ -193,31 +196,9 @@ import { parseReplaceChatPayload } from './aiReplaceChat'
 import { disableTtsMediaKeys, enableTtsMediaKeys } from './mediaKeys'
 
 const PARTITION = 'persist:novel'
-const SIDEBAR_WIDTH = 200
 
 let mainWindow: BrowserWindow | null = null
-let browseView: WebContentsView | null = null
 let browserAdRequestFilter: BrowserAdRequestFilter | null = null
-let browseAdCssKey: string | null = null
-let browseAdApplySeq = 0
-let browseVisible = false
-let browseReadingMode = false
-/** 退出阅读模式后闲置多久回收阅读会话的隐藏视图与缓存。 */
-const READING_SESSION_IDLE_MS = 5 * 60 * 1000
-let readingSessionIdleTimer: ReturnType<typeof setTimeout> | null = null
-let browsePreviousChapter: BrowseChapterLink | undefined
-let browseNextChapter: BrowseChapterLink | undefined
-/** 上面两个链接属于哪个页面：同源跳转后它们就过期了，不能拿来当「下一章」。 */
-let browseLinksUrl = ''
-let browsePageSeq = 0
-let browseScrollTimer: ReturnType<typeof setInterval> | null = null
-let browseRestore: { url: string; ratio: number } | null = null
-/** 浏览页导航序号：连续 loadURL 时用来判断自己是否已被后一次取代，避免误报失败。 */
-let browseLoadSeq = 0
-let browseLastUrl = ''
-let browseLastSavedUrl = ''
-let browseLastSavedRatio = -1
-let lastBounds = { x: SIDEBAR_WIDTH, y: 52, width: 900, height: 700 }
 /**
  * AI 车道队列：用户点开的任务走 interactive，概览等自动任务走 background 且取活前必须让交互车道空闲。
  * 队列只排队不拒绝，所以「请先停止当前生成」只剩同一本书的写入冲突这一种触发场景。
@@ -472,171 +453,6 @@ async function applySavedProxy(options: { settleMs?: number } = {}): Promise<voi
   }
 }
 
-function emitBrowseState(): void {
-  if (!mainWindow || !browseView) return
-  const wc = browseView.webContents
-  const state: BrowseState = {
-    url: wc.getURL(),
-    title: wc.getTitle(),
-    canGoBack: wc.navigationHistory.canGoBack(),
-    canGoForward: wc.navigationHistory.canGoForward(),
-    loading: wc.isLoading(),
-    zoom: wc.getZoomFactor(),
-    previousChapter: browsePreviousChapter,
-    nextChapter: browseNextChapter,
-  }
-  mainWindow.webContents.send('browse.state', state)
-  mainWindow.webContents.send('browse.url', { url: state.url })
-}
-
-async function captureBrowsePosition(): Promise<void> {
-  const wc = browseView?.webContents
-  if (!wc || wc.isDestroyed()) return
-  const url = wc.getURL()
-  if (!/^https?:\/\//i.test(url) || wc.isLoading() || browseRestore?.url === url) return
-  try {
-    const ratio = await wc.executeJavaScript(READ_SCROLL)
-    if (wc.getURL() === url && typeof ratio === 'number' && (browseLastSavedUrl !== url || Math.abs(browseLastSavedRatio - ratio) >= 0.002)) {
-      browseLastSavedUrl = url
-      browseLastSavedRatio = ratio
-      await setBrowsePosition(url, ratio)
-    }
-  } catch { /* page may navigate while sampled */ }
-}
-
-async function inspectBrowsePage(): Promise<void> {
-  const wc = browseView?.webContents
-  if (!wc || wc.isDestroyed()) return
-  const url = wc.getURL()
-  const seq = ++browsePageSeq
-  browsePreviousChapter = undefined
-  browseNextChapter = undefined
-  browseLinksUrl = ''
-  emitBrowseState()
-  if (!/^https?:\/\//i.test(url)) return
-  try {
-    wc.setZoomFactor(await getBrowseZoom(url))
-    const [html, rule] = await Promise.all([
-      wc.executeJavaScript('document.documentElement.outerHTML'),
-      findSiteRuleForUrl(url),
-    ])
-    if (seq !== browsePageSeq || wc.isDestroyed() || wc.getURL() !== url) return
-    const links = discoverChapterLinks(html, url, rule)
-    browsePreviousChapter = links.previous
-    browseNextChapter = links.next
-    browseLinksUrl = url
-    emitBrowseState()
-    if (browseRestore?.url === url) {
-      const ratio = browseRestore.ratio
-      browseRestore = null
-      browseLastSavedUrl = url
-      browseLastSavedRatio = ratio
-      await wc.executeJavaScript(restoreScrollScript(ratio))
-      setTimeout(() => {
-        if (!wc.isDestroyed() && wc.getURL() === url) void wc.executeJavaScript(restoreScrollScript(ratio)).catch(() => {})
-      }, 350)
-    }
-  } catch { /* page remains browsable */ }
-}
-
-async function refreshBrowseAdCss(): Promise<void> {
-  const view = browseView
-  if (!view || view.webContents.isDestroyed()) return
-  const wc = view.webContents
-  const url = wc.getURL()
-  const seq = ++browseAdApplySeq
-  let rule: SiteRule | undefined
-  if (/^https?:\/\//i.test(url)) {
-    try { rule = await findSiteRuleForUrl(url) } catch { /* no site rule */ }
-  }
-  if (seq !== browseAdApplySeq || wc.isDestroyed() || wc.getURL() !== url) return
-  if (browseAdCssKey) {
-    try { await wc.removeInsertedCSS(browseAdCssKey) } catch { /* prior document navigated */ }
-    browseAdCssKey = null
-  }
-  const css = /^https?:\/\//i.test(url) ? browserAdCss(rule) : ''
-  if (!css || seq !== browseAdApplySeq || wc.isDestroyed()) return
-  try {
-    const key = await wc.insertCSS(css, { cssOrigin: 'user' })
-    if (seq === browseAdApplySeq && !wc.isDestroyed() && wc.getURL() === url) {
-      browseAdCssKey = key
-    } else {
-      await wc.removeInsertedCSS(key).catch(() => {})
-    }
-  } catch { /* browsing must continue if a site rejects injected CSS */ }
-}
-
-function attachBrowseListeners(view: WebContentsView): void {
-  const wc = view.webContents
-  const bump = () => emitBrowseState()
-  wc.on('did-start-loading', bump)
-  wc.on('did-stop-loading', bump)
-  wc.on('did-navigate', bump)
-  wc.on('did-navigate-in-page', bump)
-  wc.on('will-navigate', () => { void captureBrowsePosition() })
-  wc.on('did-navigate', () => {
-    const url = wc.getURL()
-    if (url !== browseLastUrl && /^https?:\/\//i.test(url) && browseRestore?.url !== url) void setBrowsePosition(url, 0)
-    browseLastUrl = url
-    void inspectBrowsePage()
-  })
-  wc.on('did-navigate-in-page', () => {
-    const url = wc.getURL()
-    if (url !== browseLastUrl && /^https?:\/\//i.test(url)) {
-      if (browseRestore?.url !== url) void setBrowsePosition(url, 0)
-      void wc.executeJavaScript(CLEAR_HIDE).catch(() => {})
-    }
-    browseLastUrl = url
-    void inspectBrowsePage()
-  })
-  wc.on('dom-ready', () => { void refreshBrowseAdCss() })
-  wc.on('did-finish-load', () => { void refreshBrowseAdCss(); void inspectBrowsePage() })
-  wc.on('did-navigate-in-page', () => { void refreshBrowseAdCss() })
-  wc.on('page-title-updated', bump)
-  wc.on('found-in-page', (_event, result) => {
-    mainWindow?.webContents.send('browse.findResult', { matches: result.matches, activeMatch: result.activeMatchOrdinal })
-  })
-  wc.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown') return
-    const direction = input.alt && input.key === 'ArrowUp' ? 'previous' : input.alt && input.key === 'ArrowDown' ? 'next' : null
-    const find = input.control && input.key.toLowerCase() === 'f'
-    if (!direction && !find) return
-    event.preventDefault()
-    void wc.executeJavaScript(`(() => { const el = document.activeElement; return !!el?.closest('input, textarea, select, [contenteditable="true"]'); })()`)
-      .then((editing) => { if (!editing) mainWindow?.webContents.send('browse.shortcut', direction ? { direction } : { find: true }) })
-      .catch(() => {})
-  })
-  wc.setWindowOpenHandler(({ url }) => {
-    // scheme 大小写不敏感（HTTP:// 也是合法 URL）：用小写比较，别把大写 scheme 的外链静默丢掉。
-    if (/^https?:\/\//i.test(url)) {
-      void wc.loadURL(url)
-    }
-    return { action: 'deny' }
-  })
-}
-
-function normalizeUrl(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  const withProto = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) ? trimmed : `https://${trimmed}`
-  try {
-    const u = new URL(withProto)
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
-    return u.toString()
-  } catch {
-    return null
-  }
-}
-
-function applyBrowseBounds(): void {
-  if (!browseView || !mainWindow) return
-  if (!browseVisible || browseReadingMode) {
-    browseView.setVisible(false)
-    return
-  }
-  browseView.setVisible(true)
-  browseView.setBounds(lastBounds)
-}
 
 /** 镜像状态文件：只保留最近一次任务，界面重开时能看到上次结果。 */
 function mirrorStatePath(): string {
@@ -786,29 +602,17 @@ function createWindow(): void {
     },
   })
 
-  browseView = new WebContentsView({
-    webPreferences: {
-      session: ses,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  })
-  mainWindow.contentView.addChildView(browseView)
-  browseView.setVisible(false)
-  attachBrowseListeners(browseView)
-  browseScrollTimer = setInterval(() => { if (browseVisible && !browseReadingMode) void captureBrowsePosition() }, 1500)
-  setBrowseView(browseView)
-  void browseView.webContents.loadURL('about:blank')
+  initBrowse(mainWindow)
+  const view = createBrowseView(ses)
+  mainWindow.contentView.addChildView(view)
+  view.setVisible(false)
+  setBrowseView(view)
+  void view.webContents.loadURL('about:blank')
 
   mainWindow.on('resize', () => applyBrowseBounds())
   mainWindow.on('closed', () => {
     mainWindow = null
-    browseView = null
-    browseAdCssKey = null
-    browseAdApplySeq++
-    if (browseScrollTimer) clearInterval(browseScrollTimer)
-    browseScrollTimer = null
+    releaseBrowse()
     disposeMirrorPrefetch()
   })
 
@@ -828,32 +632,6 @@ function createWindow(): void {
   }
 }
 
-/** 退出阅读模式后闲置一段时间回收阅读会话，避免隐藏视图长期占内存。 */
-function scheduleReadingSessionIdle(): void {
-  if (readingSessionIdleTimer) clearTimeout(readingSessionIdleTimer)
-  readingSessionIdleTimer = setTimeout(() => {
-    readingSessionIdleTimer = null
-    destroyReadingSession()
-  }, READING_SESSION_IDLE_MS)
-}
-
-/** 给阅读页补上「属于哪本网页书 + 目录位置」，并把章节上下文推给渲染进程。 */
-async function attachReadingChapter(page: BrowseReadingPage): Promise<BrowseReadingPage> {
-  let chapter: BrowseReadingChapter = page.chapter ?? { title: page.title, url: page.url }
-  try {
-    const located = await locateChapterInShelf(page.url)
-    if (located) {
-      chapter = {
-        ...chapter,
-        shelfBookId: located.bookId,
-        index: located.index >= 0 ? located.index : undefined,
-        total: located.total || undefined,
-      }
-    }
-  } catch { /* 书架读不到不影响阅读 */ }
-  mainWindow?.webContents.send('browse.readingChapter', chapter)
-  return { ...page, chapter }
-}
 
 function registerIpc(): void {
   setWebShelfChangeListener((reason) => {
@@ -861,201 +639,10 @@ function registerIpc(): void {
   })
   // 书架域（src/main/ipc/shelfIpc.ts）：业务本体在 ../webShelf，七个频道逐字未变。
   registerShelfIpc((channel, listener) => ipcMain.handle(channel, listener))
-  ipcMain.handle('browse.load', async (_e, payload: { url: string }) => {
-    const url = normalizeUrl(payload?.url ?? '')
-    if (!url || !browseView) return { ok: false, message: '无效地址' }
-    // 连点/连续导航时，后一次 loadURL 会 abort 前一次，前一次的 promise 以 ERR_ABORTED reject。
-    // 用序号判断自己是否已被取代：被取代就不报错（真正生效的是后一次），避免界面谎报「打开失败」。
-    const seq = ++browseLoadSeq
-    browseRestore = null
-    try {
-      await browseView.webContents.loadURL(url)
-      if (seq !== browseLoadSeq) return { ok: true }
-      await setBrowsePosition(url, 0).catch(() => {})
-      emitBrowseState()
-      return { ok: true }
-    } catch {
-      if (seq !== browseLoadSeq) return { ok: true }
-      return { ok: false, message: '网页打开失败，请检查网络或网址' }
-    }
-  })
-  ipcMain.handle('browse.back', async () => {
-    if (!browseView?.webContents.navigationHistory.canGoBack()) return { ok: false }
-    browseView.webContents.navigationHistory.goBack()
-    return { ok: true }
-  })
-  ipcMain.handle('browse.forward', async () => {
-    if (!browseView?.webContents.navigationHistory.canGoForward()) return { ok: false }
-    browseView.webContents.navigationHistory.goForward()
-    return { ok: true }
-  })
-  ipcMain.handle('browse.reload', async () => {
-    browseView?.webContents.reload()
-    return { ok: true }
-  })
-  ipcMain.handle('browse.stop', async () => {
-    browseView?.webContents.stop()
-    return { ok: true }
-  })
-  ipcMain.handle(
-    'browse.setBounds',
-    (_e, bounds: { x: number; y: number; width: number; height: number }) => {
-      // 渲染层传 NaN/缺字段会让 setBounds 抛错或把视图摆到看不见的地方：先校验形状。
-      const ok = bounds && [bounds.x, bounds.y, bounds.width, bounds.height]
-        .every((value) => typeof value === 'number' && Number.isFinite(value))
-      if (!ok) return { ok: false, message: '边界参数无效' }
-      lastBounds = bounds
-      applyBrowseBounds()
-      return { ok: true }
-    },
-  )
-  ipcMain.handle('browse.setVisible', (_e, payload: { visible: boolean }) => {
-    if (!payload?.visible) void captureBrowsePosition()
-    browseVisible = Boolean(payload?.visible)
-    applyBrowseBounds()
-    return { ok: true }
-  })
-  ipcMain.handle('browse.resume', async () => {
-    const wc = browseView?.webContents
-    if (!wc || wc.getURL() !== 'about:blank') return { ok: true, restored: false }
-    const last = await getLastBrowsePosition()
-    if (!last) return { ok: true, restored: false }
-    browseRestore = { url: last.url, ratio: last.ratio }
-    try {
-      await wc.loadURL(last.url)
-      return { ok: true, restored: true }
-    } catch {
-      browseRestore = null
-      return { ok: false, message: '上次网页无法打开，请检查网络或网址' }
-    }
-  })
-  ipcMain.handle('browse.zoom', async (_e, payload: { factor: number }) => {
-    const wc = browseView?.webContents
-    if (!wc || !/^https?:\/\//i.test(wc.getURL()) || typeof payload?.factor !== 'number' || !Number.isFinite(payload.factor)) return { ok: false, message: '请先打开网页' }
-    const factor = await setBrowseZoom(wc.getURL(), clampZoom(payload.factor))
-    wc.setZoomFactor(factor)
-    emitBrowseState()
-    return { ok: true, factor }
-  })
-  ipcMain.handle('browse.readingPage', async (_e, payload?: { url?: string }) => {
-    const requested = typeof payload?.url === 'string' ? payload.url.trim() : ''
-    // 指定地址：走阅读会话的隐藏视图，不改动可见网页（续章 / 目录跳章 / 书架续读）。
-    if (requested) {
-      const result = await loadReadingPage(requested)
-      if (!result.ok) return { ok: false, message: result.message }
-      return { ok: true, page: await attachReadingChapter(result.page) }
-    }
-    const wc = browseView?.webContents
-    const url = wc?.getURL() ?? ''
-    if (!wc || !/^https?:\/\//i.test(url)) return { ok: false, message: '请先打开章节网页' }
-    try {
-      const html = await wc.executeJavaScript('document.documentElement.outerHTML') as string
-      if (wc.getURL() !== url) return { ok: false, message: '网页已跳转，请重新开启阅读模式' }
-      if (html.length > 8_000_000) return { ok: false, message: '当前网页过大，无法开启阅读模式' }
-      const rule = await findSiteRuleForUrl(url)
-      const page = extractBrowseReadingPage(html, url, rule, catalogDetect)
-      // 书页（目录页）：给出标记，前端改成「从第一章开始」，而不是丢一句糊涂错误。
-      if (!page.ok) return { ok: false, message: page.message, isCatalog: Boolean(page.isCatalog) }
-      const links = discoverChapterLinks(html, url, rule)
-      // 站点分页章节只给当前页 HTML：补抓续页拼上，否则正文缺后半章。
-      const body = await appendReadingContinuations(page.page.body, html, url, rule)
-      const withChapter: BrowseReadingPage = {
-        ...page.page,
-        body,
-        chapter: { title: page.page.title, url, previous: links.previous, next: links.next },
-      }
-      return { ok: true, page: await attachReadingChapter(withChapter) }
-    } catch { return { ok: false, message: '读取当前网页失败' } }
-  })
-  ipcMain.handle('browse.prefetchChapter', async (_e, payload?: { url?: string }) => {
-    const url = typeof payload?.url === 'string' ? payload.url.trim() : ''
-    if (!url) return { ok: false, cached: false }
-    return prefetchReadingPage(url)
-  })
-  ipcMain.handle('browse.chapterCatalog', async (_e, payload?: { catalogUrl?: string; url?: string }) => {
-    const requested = typeof payload?.catalogUrl === 'string' ? payload.catalogUrl.trim() : ''
-    if (requested) {
-      const result = await loadCatalog(requested)
-      if (!result.ok) return { ok: false, message: result.message }
-      const current = typeof payload?.url === 'string' && payload.url ? payload.url : browseView?.webContents.getURL() ?? ''
-      return { ok: true, catalogUrl: result.catalogUrl, chapters: result.chapters, currentIndex: result.chapters.findIndex((chapter) => chapter.url === current) }
-    }
-    const chapterUrl = typeof payload?.url === 'string' && payload.url ? payload.url : browseView?.webContents.getURL() ?? ''
-    if (!/^https?:\/\//i.test(chapterUrl)) return { ok: false, message: '请先打开这本书的章节页' }
-    // 1) 书架快照优先：不打扰站点就能出目录
-    try {
-      const located = await locateChapterInShelf(chapterUrl)
-      if (located) {
-        const shelfChapters = await getWebShelfChapters(located.bookId)
-        if (shelfChapters.ok && shelfChapters.chapters.length) {
-          return { ok: true, catalogUrl: chapterUrl, chapters: shelfChapters.chapters, currentIndex: located.index }
-        }
-      }
-    } catch { /* 书架读不到继续抓站点 */ }
-    // 2) 该页本身就是目录页
-    const result = await loadCatalog(chapterUrl)
-    if (!result.ok) return { ok: false, message: result.message }
-    return { ok: true, catalogUrl: result.catalogUrl, chapters: result.chapters, currentIndex: result.chapters.findIndex((chapter) => chapter.url === chapterUrl) }
-  })
-  ipcMain.handle('browse.saveReadingPos', async (_e, payload?: { url?: string; title?: string; paragraphIndex?: number; scrollRatio?: number }) => {
-    const url = typeof payload?.url === 'string' ? payload.url.trim() : ''
-    if (!url) return { ok: false }
-    const position = await setReadingPos(url, Number(payload?.paragraphIndex), Number(payload?.scrollRatio))
-    if (!position) return { ok: false }
-    try {
-      const located = await locateChapterInShelf(url)
-      if (located) {
-        const title = typeof payload?.title === 'string' && payload.title.trim() ? payload.title.trim().slice(0, 200) : '未命名章节'
-        await setWebShelfProgress(located.bookId, { title, url }, position.paragraphIndex, position.scrollRatio)
-      }
-    } catch { /* 书架写失败不影响阅读位置 */ }
-    return { ok: true }
-  })
-  ipcMain.handle('browse.getReadingPos', async (_e, payload?: { url?: string }) => {
-    const url = typeof payload?.url === 'string' ? payload.url.trim() : ''
-    if (!url) return { ok: true, position: null }
-    return { ok: true, position: await getReadingPos(url) }
-  })
-  ipcMain.handle('browse.setReadingMode', (_e, payload: { enabled: boolean }) => {
-    browseReadingMode = Boolean(payload?.enabled)
-    if (browseReadingMode) {
-      if (readingSessionIdleTimer) {
-        clearTimeout(readingSessionIdleTimer)
-        readingSessionIdleTimer = null
-      }
-    } else {
-      scheduleReadingSessionIdle()
-    }
-    applyBrowseBounds()
-    return { ok: true }
-  })
-  ipcMain.handle('browse.chapter', async (_e, payload: { direction: 'previous' | 'next' }) => {
-    const wc = browseView?.webContents
-    const target = payload?.direction === 'previous' ? browsePreviousChapter : browseNextChapter
-    if (!wc || !target) return { ok: false, message: '未识别到可靠的章节链接' }
-    // 链接是在 browseLinksUrl 那一页发现的；页面同源跳转后（或 inspect 还没跑完）它们已过期，
-    // 继续用会加载错章。要求发现链接的页面就是当前页。
-    if (browseLinksUrl !== wc.getURL()) return { ok: false, message: '页面已变化，请重新识别章节链接' }
-    try { await wc.loadURL(target.url); return { ok: true } }
-    catch { return { ok: false, message: '章节打开失败' } }
-  })
-  ipcMain.handle('browse.find', (_e, payload: { query: string; forward: boolean; findNext: boolean }) => {
-    const wc = browseView?.webContents
-    const query = typeof payload?.query === 'string' ? payload.query.slice(0, 200).trim() : ''
-    if (!wc || !query) return { ok: false }
-    wc.findInPage(query, { forward: payload.forward !== false, findNext: Boolean(payload.findNext) })
-    return { ok: true }
-  })
-  ipcMain.handle('browse.stopFind', () => { browseView?.webContents.stopFindInPage('clearSelection'); return { ok: true } })
-  ipcMain.handle('browse.hide', async (_e, payload: { action: 'start' | 'stop' | 'undo' | 'count' }) => {
-    const wc = browseView?.webContents
-    if (!wc || !/^https?:\/\//i.test(wc.getURL())) return { ok: false, message: '请先打开网页' }
-    try {
-      const script = payload?.action === 'start' ? START_HIDE : payload?.action === 'stop' ? STOP_HIDE : payload?.action === 'undo' ? UNDO_HIDE : payload?.action === 'count' ? COUNT_HIDE : null
-      if (!script) return { ok: false, message: '无效操作' }
-      return { ok: true, remaining: await wc.executeJavaScript(script) as number }
-    } catch { return { ok: false, message: '网页已跳转，请重试' } }
-  })
+  // 浏览域（src/main/browseRuntime.ts）：十八个频道逐字未变；
+  // 浏览 View 的状态机（可见性 / 阅读模式 / 章节链接 / 广告 CSS / 恢复滚动）也整体搬了过去。
+  registerBrowseIpc((channel, listener) => ipcMain.handle(channel, listener))
+
 
   // 书库域注册已抽到 core 模块（src/main/ipc/libraryIpc.ts）：频道名、入参与返回结构不变。
   registerLibraryIpc((channel, listener) => ipcMain.handle(channel, listener), {
@@ -1159,7 +746,7 @@ function registerIpc(): void {
     onRuleRemoved: (host) => browserAdRequestFilter?.removeSiteRule(host),
     refreshBrowseAdCss: () => { void refreshBrowseAdCss() },
     inspectBrowsePage: () => { void inspectBrowsePage() },
-    browseOnHttpPage: () => Boolean(browseView?.webContents.getURL().startsWith('http')),
+    browseOnHttpPage: () => browseOnHttpPage(),
   })
 
   // Agent 调用审计（src/main/ipc/agentAuditIpc.ts）：只读、固定字段白名单。
@@ -1178,7 +765,7 @@ function registerIpc(): void {
 
   // 整站镜像（src/main/ipc/mirrorIpc.ts）：种子地址缺省取当前浏览页。
   registerMirrorIpc((channel, listener) => ipcMain.handle(channel, listener), {
-    currentBrowseUrl: () => browseView?.webContents.getURL() || '',
+    currentBrowseUrl: () => currentBrowseUrl(),
     resetMirrorPrefetch,
   })
 
@@ -2871,8 +2458,7 @@ app.whenReady().then(async () => {
   const purged = await purgeExpiredTrash().catch(() => 0)
   if (purged > 0) console.info(`已清理 ${purged} 本超过 30 天的回收站条目`)
   browserAdRequestFilter = new BrowserAdRequestFilter(app.getPath('userData'), () => {
-    const wc = browseView?.webContents
-    return wc && !wc.isDestroyed() ? { id: wc.id, url: wc.getURL() } : null
+    return activeBrowseTarget()
   })
   browserAdRequestFilter.setSiteRules(await listSiteRules())
   installProxyAuth()
@@ -2979,10 +2565,7 @@ app.on('before-quit', () => {
   // 中途被杀最多留一个 .tmp，不会写坏 follow.json；启动时的 recoverInterruptedStatus 兜底。
   void aiReadingFollow.stop()
   stopEvidenceIndex()
-  if (readingSessionIdleTimer) {
-    clearTimeout(readingSessionIdleTimer)
-    readingSessionIdleTimer = null
-  }
+  stopReadingSessionIdle()
   // 阅读会话的隐藏视图与正文缓存不跨进程保留
   destroyReadingSession()
   // 下载用的隐藏视图同样释放，别把渲染进程留到进程退出
