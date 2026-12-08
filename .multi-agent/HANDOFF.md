@@ -1,12 +1,13 @@
 # HANDOFF
 
-## 经典模式差距 P7b：全局媒体键 + 浮动控制条（2026-12-08，已开 PR capy#50）
+## 经典模式差距 P7b：全局媒体键 + 浮动控制条（2026-12-08，已合并 b83e96c9）
 
 - 契约：新推送事件 `tts.mediaKey`（`playPause | next | previous`）；推送事件不进 agent 能力清单，只同步 `docs/ipc-contract.md` 与 preload 白名单。`src/shared/ttsMediaKey.ts` 放类型与校验。
 - 主进程 `src/main/mediaKeys.ts`（globalShortcut 三条键，before-quit 收回）；渲染端 `src/renderer/pages/ttsBridge.ts` + `src/renderer/components/TtsFloatBar.vue`（App 层，离开阅读页且在播时显示）。
 - 已验证证据：typecheck 0；全量 252 文件 / 2660 条全绿；build 0。
 - 踩坑：Reader 里订阅必须 `window.api.tts?.onMediaKey?.(...)`；少一层 `?.` 会让没有 tts 桩的测试挂载时抛错，一次带崩 122 条。
-- 下一步第一条命令：`gh pr checks 50`；全绿且 Greptile 无未解决 finding 后按长期授权 `gh pr merge 50 --auto --squash`（已挂 auto-merge）。
+- 评审修复：媒体键改按听书会话占/还（新频道 `tts.setMediaKeys`；启动不再注册）、`toggle` 在错误态走 `ttsRetry()`、Browse 听书时让出底部 `TTS_BAR_INSET`。
+- 下一步：P1~P7 全部合并，剩真机手测（累积项见下）；先在设备上 `npm run dev` 手测听书浮层与媒体键，再决定是否补截图。
 - 未验证项：真机媒体键（本机键盘无媒体键）、浮层视觉；P7a 真机音色切换仍未验证。
 
 ## 经典模式差距 P7a：听书分角色朗读（2026-12-08，已合并 b6ea664f）

@@ -252,6 +252,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 踩坑：订阅写成 window.api.tts.onMediaKey?.() 会让没有 tts 桩的测试在挂载时抛错，一次带崩 122 条用例；必须 window.api.tts?.onMediaKey?.()。
 - 测试：mediaKeys.test.ts 3 条、ttsBridge.test.ts 3 条、TtsFloatBar.ui.test.ts 2 条、Reader.ttsStart.contract.test.ts 扩展、Reader.pagination.contract.test.ts 白名单。
 - 验证：typecheck 0；全量 252 文件 / 2660 条全绿；build 0。
+- 评审：Greptile 三条（媒体键空闲占用、出错后「继续」死键、原生视图盖住浮层）全修——媒体键改按会话占/还（新频道 `tts.setMediaKeys`）、`toggle` 在错误态走 `ttsRetry()`、Browse 听书时让出底部 76px。
+- 合并：capy#50 已合并 b83e96c9。
 - 遗留：真机媒体键（本机无带媒体键的键盘）与浮层视觉未验证。
 ## P6 开发记录
 
