@@ -1,5 +1,18 @@
 # HANDOFF
 
+## 结构债第一期：index.ts / types.ts / IPC 域拆分（2026-12-09，分支 refactor/structure-debt）
+
+- 做了：index.ts 3242 → 约 856 行。新增 `src/main/ipc/{shelfIpc,downloadIpc,settingsIpc,mcpIpc,libraryMigrateIpc,proxyKernelIpc,aiIpc}.ts`、`src/main/browseRuntime.ts`（浏览 View 状态机 + browse.* 18 频道）、`src/main/aiRuntime.ts`（aiQueue/bookOverview/aiPendingSaves/aiReadingFollow + aiStart 等助手，渲染层推送经 `initAiRuntime` 注入的 send）。types.ts 1937 行按域拆成 `src/shared/types/` 10 个分文件，types.ts 变 `export *` barrel，import 路径不变。
+- 契约：所有频道名、入参、返回结构与 `docs/ipc-contract.md` 逐字未变；deps 注入只搬「接线」，不搬业务。
+- 测试同步：7 个读 index.ts 源码的契约测试改为读新模块（aiFollowIpc / aiChapterNote / aiEvidenceQa / aiMemoryIpc / aiQueueIpc / aiRecapIpc / aiAssistantBudget）；ipcChannels 的推送侧改为全 src/main 目录收集；preload ipcContract 的 SEND 正则兼容裸 `send(`。
+- 已验证证据：typecheck 0；全量 252 文件 / 2660 条全绿；`npm run build` 通过。
+- SFC 拆分决策：本期不动 Reader.vue / Browse.vue（7206 / 4366 行）——内联函数全闭包组件 ref，需要真机 e2e 兜底；路径是随功能渐进抽 composable（下一个动听书的功能顺手抽 readerTts.ts 承接 Reader.vue 564–950 行）。
+- 下一步第一条命令：`gh pr checks <结构债 PR 号>`；全绿且 Greptile 无未解决 finding 后 `gh pr merge <n> --auto --squash`（本仓库长期授权）。
+- 未验证项：Electron 真机启动、浏览/下载/AI 手测（纯搬迁，单测+build 已兜底）。
+- plan:status 口径：本计划（structure-debt-2026-12-09）无未勾项、工作区干净；全仓 gate 仍为红，但红项全部来自三个历史计划遗留的「后续/可选」项（classic-mode-gaps 9、ui-unified-style 2、split-giant-files 1），在分支起点 HEAD 就未勾，与本期无关，不由本期代勾。
+- 呼应：`.multi-agent/plan/split-giant-files.md` 是上一期拆分（32 个频道，65d920c…0678e7a），本期接着把它剩下的 ~111 个 inline 频道清完；它唯一未勾的「Reader.vue 组合式函数抽离」与本期「SFC 拆分决策」是同一件事，路径一致。
+
+
 ## 经典模式差距 P7b：全局媒体键 + 浮动控制条（2026-12-08，已开 PR capy#50）
 
 - 契约：新推送事件 `tts.mediaKey`（`playPause | next | previous`）；推送事件不进 agent 能力清单，只同步 `docs/ipc-contract.md` 与 preload 白名单。`src/shared/ttsMediaKey.ts` 放类型与校验。
