@@ -7,7 +7,7 @@
 // 用法：npm run build 之后 `node scripts/quote-card-verify.mjs`
 // 产出：.multi-agent/evidence/quote-card-<theme>.png 与 .multi-agent/evidence/quote-card.md
 import { execFileSync, spawn } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -25,8 +25,10 @@ const allThemes = [
   { id: 'night', theme: 'night', label: '深色（夜）' },
 ]
 const onlyTheme = arg('theme', null)
-const themes = onlyTheme ? allThemes.filter((t) => t.id === onlyTheme) : allThemes
-if (!themes.length) { console.error(`未知主题：${onlyTheme}（可选 ${allThemes.map((t) => t.id).join(', ')}）`); process.exit(2) }
+const wanted2 = () => (onlyTheme ? allThemes.filter((t) => t.id === onlyTheme) : allThemes)
+const reportOnly = process.argv.includes('--report')
+const themes = reportOnly ? [] : wanted2()
+if (!reportOnly && !themes.length) { console.error(`未知主题：${onlyTheme}（可选 ${allThemes.map((t) => t.id).join(', ')}）`); process.exit(2) }
 const base = {
   fontSize: 18, lineHeight: 1.8, theme: 'paper', fontFamily: 'serif', contentWidth: 'medium',
   paragraphSpacing: 'normal', paragraphIndent: true, focusMode: 'off', readingMode: 'scroll', bookView: 'classic',
@@ -109,11 +111,17 @@ if (!bookEntry || !bookId) {
 
 const rows = []
 let failures = 0
+const checked = []
+async function recordCard(record) {
+  await appendFile(join(evidenceDir, 'quote-card-rows.jsonl'), JSON.stringify(record) + String.fromCharCode(10), 'utf8')
+}
 try {
-  library = await mkdtemp(join(tmpdir(), 'spbf-card-lib-'))
-  await cp(join(sourceLibrary, bookId), join(library, bookId), { recursive: true })
-  const books = entries.filter((b) => (b.id ?? b.dirName) === bookId)
-  await writeFile(join(library, 'index.json'), JSON.stringify(index.books ? { ...index, books } : { ...index, items: books }, null, 2))
+  if (!reportOnly) library = await mkdtemp(join(tmpdir(), 'spbf-card-lib-'))
+  if (!reportOnly) await cp(join(sourceLibrary, bookId), join(library, bookId), { recursive: true })
+  if (!reportOnly) {
+    const books = entries.filter((b) => (b.id ?? b.dirName) === bookId)
+    await writeFile(join(library, 'index.json'), JSON.stringify(index.books ? { ...index, books } : { ...index, items: books }, null, 2))
+  }
   await runThemes()
 } finally {
   // 临时书库只在本次运行里有效：正常结束或中途抛错都要删掉，否则每跑一次留一本书的拷贝。
@@ -228,11 +236,14 @@ for (const variant of themes) {
     if (png.length < 5000) throw new Error(`卡片仅 ${png.length} 字节，疑似空白`)
     const path = join(evidenceDir, `quote-card-${variant.id}.png`)
     await writeFile(path, png)
+    checked.push(variant.label)
     rows.push(`| ${variant.label} | \`quote-card-${variant.id}.png\` | ${Math.round(png.length / 1024)} KB | ${capture.quote} |`)
+    await recordCard({ id: variant.id, label: variant.label, ok: true, bytes: png.length, quote: capture.quote, at: new Date().toISOString() })
     console.log(`PASS  ${variant.label}  — ${path}`)
   } catch (error) {
     failures += 1
     rows.push(`| ${variant.label} | 失败 | — | ${error instanceof Error ? error.message : String(error)} |`)
+    await recordCard({ id: variant.id, label: variant.label, ok: false, error: error instanceof Error ? error.message : String(error), at: new Date().toISOString() })
     console.log(`FAIL  ${variant.label}  — ${error instanceof Error ? error.message : String(error)}`)
   } finally {
     try { socket?.close() } catch { /* ignore */ }
@@ -241,8 +252,21 @@ for (const variant of themes) {
     await sleep(600)
   }
 }
-  const tail = failures ? `结论：${failures} 个主题失败` : '结论：两个主题都取到卡片'
-  const md = ['# 金句卡片样图', '', '| 主题 | 文件 | 大小 | 选中片段 |', '|---|---|---|---|', ...rows, '',
+  // 报告按「每个主题最近一次尝试」汇总：只跑了 --theme=night 就不再声称两个主题都通过。
+  const recorded = await readFile(join(evidenceDir, 'quote-card-rows.jsonl'), 'utf8')
+    .then((raw) => raw.split(String.fromCharCode(10)).filter(Boolean).map((line) => { try { return JSON.parse(line) } catch { return null } }).filter(Boolean))
+    .catch(() => [])
+  const latest = new Map(recorded.map((record) => [record.id, record]))
+  const merged = allThemes.filter((theme) => latest.has(theme.id)).map((theme) => {
+    const record = latest.get(theme.id)
+    return record.ok
+      ? `| ${record.label} | \`quote-card-${record.id}.png\` | ${Math.round(record.bytes / 1024)} KB | ${record.quote} |`
+      : `| ${record.label} | 失败 | — | ${record.error} |`
+  })
+  const scope = reportOnly ? allThemes : wanted2()
+  const passedNow = scope.filter((theme) => latest.get(theme.id)?.ok).length
+  const tail = `结论：${reportOnly ? '全部' : '本次'} ${scope.length} 个主题中 ${passedNow} 个拿到卡片`
+  const md = ['# 金句卡片样图', '', '| 主题 | 文件 | 大小 | 选中片段 |', '|---|---|---|---|', ...(merged.length ? merged : rows), '',
     `生成时间：${new Date().toISOString()}`, '', tail].join(String.fromCharCode(10))
   await writeFile(join(evidenceDir, 'quote-card.md'), md, 'utf8')
   console.log(md)

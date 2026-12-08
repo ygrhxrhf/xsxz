@@ -7,6 +7,7 @@
 //   node scripts/classic-visual-verify.mjs                        # 全部变体
 //   node scripts/classic-visual-verify.mjs --only=custom-font     # 只跑某几个变体（逗号分隔）
 //   node scripts/classic-visual-verify.mjs --library=D:/my/library --book=<书目录名>
+//   node scripts/classic-visual-verify.mjs --report                  # 只按已有记录重建报告
 //
 // 夹具书来源：默认从 --library（缺省 ~/spbf/library）的 index.json 里挑第一本已下载完成的书，
 // 用 --book 指定书目录名可换一本。脚本只把这**一本书**拷进临时书库，不动真实书库。
@@ -59,7 +60,8 @@ const variants = [
   { id: 'sheet-night', label: 'P4 书页·夜间', reader: { readingMode: 'screen', bookView: 'sheet', theme: 'night' }, paged: true },
 ]
 const only = arg('only', null)
-const wanted = only ? variants.filter((v) => only.split(',').includes(v.id)) : variants
+const reportOnly = process.argv.includes('--report')
+const wanted = reportOnly ? variants : only ? variants.filter((v) => only.split(',').includes(v.id)) : variants
 if (!wanted.length) { console.error(`没有匹配的变体：${only}`); process.exit(2) }
 
 const NEWLINE = String.fromCharCode(10)
@@ -109,10 +111,13 @@ async function prepareFixtureLibrary() {
   await mkdir(join(fixtureLibrary, 'fonts'), { recursive: true })
   await mkdir(join(fixtureLibrary, 'backgrounds'), { recursive: true })
   // 自定义字体这一档必须真的有字体文件：缺了就明确失败，别让「字体族字符串里有 spbf-custom」冒充生效。
-  await stat(fontSource).then(
-    () => copyFile(fontSource, join(fixtureLibrary, 'fonts', 'verify-kai.ttf')),
-    () => { throw new Error(`找不到测试字体 ${fontSource}：换个本机楷体文件路径，或先跳过 custom-font 变体`) },
-  )
+  // 其它变体用不到它时不做要求，免得只跑外观包也要先装个楷体。
+  if (wanted.some((variant) => variant.reader.customFontName)) {
+    await stat(fontSource).then(
+      () => copyFile(fontSource, join(fixtureLibrary, 'fonts', 'verify-kai.ttf')),
+      () => { throw new Error(`找不到测试字体 ${fontSource}：用 --font=<楷体文件路径> 指定，或先跳过 custom-font 变体`) },
+    )
+  }
   const background = await stat(backgroundSource).catch(() => null)
   if (background) await copyFile(backgroundSource, join(fixtureLibrary, 'backgrounds', 'verify-bg.png'))
   const books = (index.books ?? index.items ?? []).filter((b) => (b.id ?? b.dirName) === bookId)
@@ -283,16 +288,19 @@ function rowFor(label, shot) {
   return `| ${label} | \`classic-${shot.id}.png\` | ${Math.round(shot.bytes / 1024)} KB | ${m.paddingLeft ?? ''} | ${m.letterSpacing ?? ''} | ${m.surface ?? ''} | ${m.fontFamily ?? ''} | ${(m.chain ?? []).join(' < ')} |`
 }
 
-async function recordRow(variant, shot, note) {
-  const line = JSON.stringify({ id: variant.id, label: variant.label, bytes: shot?.bytes ?? 0,
-    metrics: shot?.metrics ?? null, note: note ?? '', at: new Date().toISOString() })
+async function recordRow(variant, shot, note, error) {
+  // 失败也记录：否则重跑失败时报告会拿上一次成功的那一行冒充本次结果。
+  const line = JSON.stringify({ id: variant.id, label: variant.label, ok: Boolean(shot), bytes: shot?.bytes ?? 0,
+    metrics: shot?.metrics ?? null, note: note ?? '', error: error ? String(error) : '', at: new Date().toISOString() })
   await appendFile(join(evidenceDir, 'classic-visual-rows.jsonl'), line + NEWLINE, 'utf8')
 }
 
 function rowFromRecord(record) {
   const m = record.metrics ?? {}
   const size = record.bytes ? `${Math.round(record.bytes / 1024)} KB` : '—'
-  return `| ${record.label} | \`classic-${record.id}.png\` | ${size} | ${m.paddingLeft ?? ''} | ${m.letterSpacing ?? ''} | ${m.surface ?? ''} | ${m.fontFamily ?? ''} | ${(m.chain ?? []).join(' < ')} |${record.note ? ' ' + record.note : ''} |`
+  const cell = (value) => (record.ok ? value ?? '' : '—')
+  const last = record.ok ? (record.note ?? '') : `失败：${record.error ?? ''}`
+  return `| ${record.label} | ${record.ok ? '`classic-' + record.id + '.png`' : '截图失败'} | ${size} | ${cell(m.paddingLeft)} | ${cell(m.letterSpacing)} | ${cell(m.surface)} | ${cell(m.fontFamily)} | ${cell((m.chain ?? []).join(' < '))} | ${last} |`
 }
 
 async function runVariants() {
@@ -318,6 +326,7 @@ async function runVariants() {
       }
       failures += 1
       rows.push(`| ${variant.label} | 截图失败 | — | — | — | — | — | ${last instanceof Error ? last.message : String(last)} |`)
+      await recordRow(variant, null, '', last instanceof Error ? last.message : String(last))
       console.log(`FAIL  ${variant.label}  — ${last instanceof Error ? last.message : String(last)}`)
     }
   }
@@ -325,8 +334,11 @@ async function runVariants() {
 
 async function main() {
   try {
-    await prepareFixtureLibrary()
-    await runVariants()
+    // --report：只把已有记录汇总成报告（一次运行只截一个变体时用它收尾），不再起 Electron。
+    if (!reportOnly) {
+      await prepareFixtureLibrary()
+      await runVariants()
+    }
   } finally {
     // 每次运行都往临时目录拷一本书：跑完（含中途失败）必须删掉，否则越跑越占盘。
     if (fixtureLibrary) await rm(fixtureLibrary, { force: true, recursive: true }).catch(() => {})
@@ -337,8 +349,12 @@ async function main() {
     .catch(() => [])
   const latest = new Map(recorded.map((record) => [record.id, record]))
   const merged = variants.filter((variant) => latest.has(variant.id)).map((variant) => rowFromRecord(latest.get(variant.id)))
-  const missing = variants.filter((variant) => !latest.has(variant.id)).map((variant) => variant.label)
-  const tail = missing.length === 0 ? '全部变体截到' : `缺 ${missing.join('、')}`
+  const failedNow = wanted.filter((variant) => latest.get(variant.id)?.ok === false).map((variant) => variant.label)
+  const missing = wanted.filter((variant) => !latest.has(variant.id)).map((variant) => variant.label)
+  const okCount = wanted.filter((variant) => latest.get(variant.id)?.ok).length
+  const tail = failedNow.length || missing.length
+    ? `本次 ${okCount}/${wanted.length} 通过${failedNow.length ? '；失败：' + failedNow.join('、') : ''}${missing.length ? '；未跑：' + missing.join('、') : ''}`
+    : `本次选中 ${wanted.length} 个变体全部截到`
   const md = [
     '# 经典模式视觉验证',
     '',
