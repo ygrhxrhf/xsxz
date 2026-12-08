@@ -355,6 +355,7 @@
 | `tts.setPosition` | invoke | `{ bookId, position: TtsPosition }` | `{ ok: true }`，无效位置抛错 |
 | `tts.synthesize` | invoke | `{ requestId, text, voice? }`（文本最多 500 字符） | MP3 `Uint8Array`，失败抛错 |
 | `tts.cancel` | invoke | `{ requestId }` | `{ ok: true }` |
+| `tts.setMediaKeys` | invoke | `{ enabled: boolean }` | `{ ok: true }`；`true` 只在听书（含暂停）期间占住系统媒体键，停播立刻还给系统 |
 | `tts.mediaKey` | 主→渲染 | — | `TtsMediaKeyAction`（`playPause` / `next` / `previous`；全局媒体键按下时推送，没有书在播时渲染层直接忽略） |
 
 在线语音由主进程读取已保存接口和密钥发起请求；渲染进程不能覆盖请求地址或获取密钥。缓存位于 `userData/tts-cache`，限额 500 MB。
@@ -679,7 +680,7 @@ A1.1 只冻结以上类型、频道与白名单形状；handler 与 preload 方�
 window.api = {
   agentAudit: { list },
   dialog: { openFile, openDirectory, openZip, saveImage },
-  tts: { getPosition, setPosition, synthesize, cancel, onMediaKey },
+  tts: { getPosition, setPosition, synthesize, cancel, onMediaKey, setMediaKeys },
   browse: { load, back, forward, reload, stop, setBounds, setVisible, resume, zoom, readingPage, setReadingMode, chapter, prefetchChapter, chapterCatalog, saveReadingPos, getReadingPos, find, stopFind, hide, onFindResult, onShortcut, onUrl, onState, onReadingChapter },
   shelf: { list, add, remove, refresh, refreshAll, setProgress, chapters, onChanged },
   library: { list, get, readBookStats, readChapter, delete, import, setProgress, getReadFrontier, markReadFrontier, confirmLegacyReadRange, updateMeta, setCover, generateCover, pickCoverFile, updateChapterBody, repairChapterBody, audit, migrate, export, searchInBook, getReadingStats, pickReaderAsset, listTrash, restoreTrash, purgeTrash },

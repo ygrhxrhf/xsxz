@@ -200,7 +200,7 @@ import {
   parseMemorySummaryPayload,
 } from './aiMemoryIpcValidation'
 import { parseReplaceChatPayload } from './aiReplaceChat'
-import { registerTtsMediaKeys, unregisterTtsMediaKeys } from './mediaKeys'
+import { disableTtsMediaKeys, enableTtsMediaKeys } from './mediaKeys'
 
 const PARTITION = 'persist:novel'
 const SIDEBAR_WIDTH = 200
@@ -1177,7 +1177,13 @@ function registerIpc(): void {
   ipcMain.handle('settings.get', async () => getSettings())
   // 听书与 OCR 兜底（src/main/ipc/ttsIpc.ts、ocrIpc.ts）：五个频道的形状与
   // docs/ipc-contract.md 逐字一致。
-  registerTtsIpc((channel, listener) => ipcMain.handle(channel, listener))
+  registerTtsIpc((channel, listener) => ipcMain.handle(channel, listener), {
+    // 媒体键按听书会话占/还：渲染层在开播与停播时各发一次，这里只负责系统级的登记。
+    setMediaKeys: (enabled) => {
+      if (enabled) enableTtsMediaKeys((action) => mainWindow?.webContents.send('tts.mediaKey', action))
+      else disableTtsMediaKeys()
+    },
+  })
   registerOcrIpc((channel, listener) => ipcMain.handle(channel, listener))
 
   // 书中地图（src/main/ipc/mapIpc.ts）：十一个频道与 docs/ipc-contract.md「书中地图」一节逐字一致。
@@ -3139,8 +3145,6 @@ app.whenReady().then(async () => {
   })
   registerIpc()
   createWindow()
-  // 媒体键跟窗口无关：窗口不在前台也要能暂停/切段，所以按应用级注册。
-  registerTtsMediaKeys((action) => mainWindow?.webContents.send('tts.mediaKey', action))
   void startAgentBridge()
   bookOverview.start()
   aiReadingFollow.start()
@@ -3202,7 +3206,7 @@ app.whenReady().then(async () => {
 // 退出前停掉后台任务：取消下载与批量检查、中断当前 AI 生成、关掉全书概览队列。
 // 取消后的状态落盘不保证赶得上进程退出，所以启动时还有一次 recoverInterruptedStatus 兜底。
 app.on('before-quit', () => {
-  unregisterTtsMediaKeys()
+  disableTtsMediaKeys()
   cancelDownload()
   cancelCheckAll()
   // 镜像循环自己也有 cancelled 标志：不显式取消，退出窗口里它还会接着开下一本。

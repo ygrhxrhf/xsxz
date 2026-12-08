@@ -897,6 +897,8 @@ function ttsStartBeginning() {
 const ttsCommands: TtsBridgeCommands = {
   toggle: () => {
     if (!ttsSpeaking.value) void ttsStartCurrent()
+    // 朗读出错后 resume 会直接返回：这个状态下「继续」其实是重试当前段，和面板里的按钮一致。
+    else if (ttsPaused.value && ttsError.value) ttsRetry()
     else if (ttsPaused.value) ttsResume()
     else ttsPause()
   },
@@ -904,15 +906,22 @@ const ttsCommands: TtsBridgeCommands = {
   previous: () => ttsPrevious(),
   stop: () => stopTts(),
 }
+let ttsMediaKeysHeld = false
 function publishTtsBridge() {
+  const active = ttsSpeaking.value
   ttsBridge.publish({
-    active: ttsSpeaking.value,
+    active,
     bookTitle: book.value?.title ?? '',
     chapterTitle: currentChapter.value?.title ?? '',
-    playing: ttsSpeaking.value && !ttsPaused.value,
+    playing: active && !ttsPaused.value,
     paused: ttsPaused.value,
     error: ttsError.value,
   })
+  // 只在真正开播/停播时动系统媒体键：暂停仍算在听，别来回抢键。
+  if (active !== ttsMediaKeysHeld) {
+    ttsMediaKeysHeld = active
+    void window.api.tts?.setMediaKeys?.(active)
+  }
 }
 watch([ttsSpeaking, ttsPaused, ttsError, () => book.value?.title, () => currentChapter.value?.title], publishTtsBridge, { immediate: true })
 async function ttsContinueSaved() {
@@ -5269,6 +5278,8 @@ onUnmounted(() => {
   stopTts()
   unsubTtsMediaKeys?.()
   unsubTtsMediaKeys = null
+  ttsMediaKeysHeld = false
+  void window.api.tts?.setMediaKeys?.(false)
   ttsBridge.unregister(ttsCommands)
   ttsBridge.reset()
   if (renderTimer) clearTimeout(renderTimer)

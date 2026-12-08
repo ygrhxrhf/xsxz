@@ -1585,6 +1585,17 @@ const SPECS: readonly CapabilitySpec[] = [
     description: '取消一个进行中的语音合成请求。',
     coreToolset: false,
   },
+  {
+    channel: 'tts.setMediaKeys',
+    title: '占用或释放媒体键',
+    tier: 'write',
+    confirm: 'none',
+    deps: [],
+    params: obj({ enabled: bool('true = 听书期间占住播放/暂停、上一段、下一段媒体键；false = 还给系统') }),
+    result: '{ ok: true }',
+    description: '听书开始与停止时切换全局媒体键的归属。只影响本机的系统级快捷键登记，不读写任何数据。',
+    coreToolset: false,
+  },
 
   // ── 代理 ────────────────────────────────────────────────────────────────
   {

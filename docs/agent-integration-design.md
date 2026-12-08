@@ -393,6 +393,7 @@ export interface AgentCapability {
 | `tts.setPosition` | `tts_set_position` | 写 | — | disk | |
 | `tts.synthesize` | `tts_synthesize` | 网 | — | key | 输入 ≤ 500 字；返回本地 MP3 缓存路径，不返回字节流 |
 | `tts.cancel` | `tts_cancel` | 写 | — | 无 | |
+| `tts.setMediaKeys` | `tts_set_media_keys` | 写 | — | 无 | 听书期间占住系统媒体键，停播还给系统；只改本机快捷键登记 |
 
 ### 4.11 代理（12）
 

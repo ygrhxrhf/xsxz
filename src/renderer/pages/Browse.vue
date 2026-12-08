@@ -10,6 +10,7 @@ import { approximateBookRatioFromIndex, clampRatio, paragraphIndexAtViewportCent
 import { createAutoScroll } from './readingAutoScroll'
 import { selectionRangeOffsets } from './selectionOffsets'
 import { useTts } from './useTts'
+import { ttsBridge } from './ttsBridge'
 import WebReadingPanel from './browse/WebReadingPanel.vue'
 import { useWebReading } from './browse/useWebReading'
 import WebReadingMarksDrawer from './browse/WebReadingMarksDrawer.vue'
@@ -105,6 +106,8 @@ let hideCountTimer: ReturnType<typeof setInterval> | null = null
  * 窗口窄到每栏可读宽度低于下限时双栏临时回单栏（不改偏好），恢复宽了自动回双栏。
  */
 const MIN_COLUMN_WIDTH = 300
+/** 听书浮层的占位高度：浮层贴底 22px + 自身高度，留够不压住按钮。 */
+const TTS_BAR_INSET = 76
 function measureColumnsFit(): void {
   if (!readingPaged.value || webReading.value.columns !== 2) {
     columnsFallback.value = false
@@ -587,7 +590,10 @@ function reportBounds() {
   const slotHeight = Math.round(r.height)
   // Native persist:novel view sits above Vue; inset by the 240px drawer so
   // 打开这本书 / 取消下载 receive the real pointer. ResizeObserver will not fire.
-  const inset = showPreview.value ? 430 : showProgress.value ? 240 : 0
+  // 听书浮层是普通 Vue 元素，压不过原生 WebContentsView：听书时把网页视图让出底部一条，
+  // 否则浏览器页签下浮层的按钮点不到。
+  const ttsInset = ttsBridge.state.active ? TTS_BAR_INSET : 0
+  const inset = (showPreview.value ? 430 : showProgress.value ? 240 : 0) + ttsInset
   const height = Math.max(1, slotHeight - inset)
   void window.api.browse.setBounds({
     x: Math.round(r.x),
@@ -599,6 +605,8 @@ function reportBounds() {
 
 watch(showProgress, reportBounds)
 watch(showPreview, reportBounds)
+// 听书开始/结束会改变网页视图高度，ResizeObserver 不会因此触发。
+watch(() => ttsBridge.state.active, reportBounds)
 watch(() => props.active, (active) => {
   if (active) {
     void refreshAdSetting(currentHost())

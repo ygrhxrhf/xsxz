@@ -75,6 +75,7 @@ const EXISTING_API_CHANNELS = new Set([
   'window.api.tts.synthesize',
   'window.api.tts.cancel',
   'window.api.tts.onMediaKey',
+  'window.api.tts.setMediaKeys',
 ])
 
 describe('Reader P3.3 visual pagination wrap-up', () => {

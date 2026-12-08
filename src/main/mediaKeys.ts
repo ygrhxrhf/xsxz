@@ -11,7 +11,11 @@ const MEDIA_KEYS: ReadonlyArray<readonly [string, TtsMediaKeyAction]> = [
   ['MediaPreviousTrack', 'previous'],
 ]
 
-export function registerTtsMediaKeys(send: (action: TtsMediaKeyAction) => void): void {
+/**
+ * 只在真在听书时才占住系统媒体键：开个浏览器就把别人音乐播放器的媒体键吃掉，
+ * 是比「暂停时释放」更严重的打扰。暂停仍算在听，所以由渲染层按「在播或暂停」发开关。
+ */
+export function enableTtsMediaKeys(send: (action: TtsMediaKeyAction) => void): void {
   for (const [accelerator, action] of MEDIA_KEYS) {
     try {
       globalShortcut.register(accelerator, () => send(action))
@@ -21,7 +25,7 @@ export function registerTtsMediaKeys(send: (action: TtsMediaKeyAction) => void):
   }
 }
 
-export function unregisterTtsMediaKeys(): void {
+export function disableTtsMediaKeys(): void {
   for (const [accelerator] of MEDIA_KEYS) {
     try {
       globalShortcut.unregister(accelerator)

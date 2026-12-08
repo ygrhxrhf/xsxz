@@ -9,7 +9,12 @@
 import { cancelTts, readTtsPosition, synthesizeTts, writeTtsPosition } from '../tts'
 import type { IpcRegistrar } from './libraryIpc'
 
-export function registerTtsIpc(register: IpcRegistrar): void {
+export interface TtsIpcDeps {
+  /** 听书要占/还全局媒体键：开播占住，停播还给系统。 */
+  setMediaKeys: (enabled: boolean) => void
+}
+
+export function registerTtsIpc(register: IpcRegistrar, deps?: TtsIpcDeps): void {
   register('tts.getPosition', async (_e, { bookId }: { bookId: string }) => readTtsPosition(bookId))
   register('tts.setPosition', async (_e, args: { bookId: string; position: unknown }) => {
     await writeTtsPosition(args.bookId, args.position)
@@ -17,4 +22,8 @@ export function registerTtsIpc(register: IpcRegistrar): void {
   })
   register('tts.synthesize', async (_e, args: { requestId: string; text: string; voice?: string }) => synthesizeTts(args.requestId, args.text, args.voice))
   register('tts.cancel', (_e, { requestId }: { requestId: string }) => { cancelTts(requestId); return { ok: true } })
+  register('tts.setMediaKeys', (_e, { enabled }: { enabled: boolean }) => {
+    deps?.setMediaKeys(enabled === true)
+    return { ok: true }
+  })
 }

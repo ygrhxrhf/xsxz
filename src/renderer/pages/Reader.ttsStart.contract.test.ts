@@ -37,6 +37,11 @@ describe('Reader paragraph TTS wiring', () => {
     // 浮层状态与命令走同一个桥
     expect(source).toContain('ttsBridge.register(ttsCommands)')
     expect(source).toContain('ttsBridge.unregister(ttsCommands)')
+    // 媒体键只按听书会话占/还：开播占住，停播还系统，暂停不动
+    expect(source).toContain('if (active !== ttsMediaKeysHeld) {')
+    expect(source).toContain('void window.api.tts?.setMediaKeys?.(active)')
+    // 出错后「继续」是重试当前段，不是 resume（resume 在错误态直接返回）
+    expect(source).toContain('else if (ttsPaused.value && ttsError.value) ttsRetry()')
     expect(source).toContain('synthesize: (requestId, text, voice) => window.api.tts.synthesize(requestId, text, voice)')
   })
 })

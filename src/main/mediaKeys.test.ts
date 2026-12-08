@@ -10,13 +10,13 @@ vi.mock('electron', () => ({
   },
 }))
 
-const { registerTtsMediaKeys, unregisterTtsMediaKeys } = await import('./mediaKeys')
+const { disableTtsMediaKeys, enableTtsMediaKeys } = await import('./mediaKeys')
 
 describe('听书媒体键', () => {
-  it('把三个媒体键翻成播放命令', () => {
+  it('开始听书时占住三个键，并把它们翻成播放命令', () => {
     const send = vi.fn()
     registered.clear()
-    registerTtsMediaKeys(send)
+    enableTtsMediaKeys(send)
     expect([...registered.keys()].sort()).toEqual(['MediaNextTrack', 'MediaPlayPause', 'MediaPreviousTrack'])
     registered.get('MediaPlayPause')?.()
     registered.get('MediaNextTrack')?.()
@@ -24,10 +24,9 @@ describe('听书媒体键', () => {
     expect(send.mock.calls.map(([action]) => action)).toEqual(['playPause', 'next', 'previous'])
   })
 
-  it('退出时把注册过的键收回', () => {
-    const send = vi.fn()
-    registerTtsMediaKeys(send)
-    unregisterTtsMediaKeys()
+  it('停播时把键还给系统，别的播放器能重新收到', () => {
+    enableTtsMediaKeys(vi.fn())
+    disableTtsMediaKeys()
     expect(registered.size).toBe(0)
   })
 
