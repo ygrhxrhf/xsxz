@@ -37,6 +37,12 @@ CI 不再只跑 typecheck + vitest：把本机验证过 0 失败的 e2e 烟囱�
 - 被否：一次把五条锈蚀脚本全修好——每条都要先定位「界面/盘面漂移点」，属于独立工作单元，立 SWO-1 逐条消化；本期先让「应用能启动 + 自动追更闭环」这两条最会静默坏的链路有人盯。
 - 卫生口径：untrack evidence/、test-reports/、e2e-artifacts/、archive/logs-2026-11-20 与全部 .log；plan/、HANDOFF、决策日志、dev-report 等 md 记录保留（断点协议要靠它们）。
 
+## CI 实验补充（2026-12-09 首跑后）
+
+- runner 上 CDP 的 HTTP 端点整体不回包（端口 LISTENING、TCP 可连、/json/list 挂起；netstat 证据在 SWO-1），本机从不复现。startup-fallback 已改为不依赖 CDP（窗口检查走进程表），在 runner 上 10/0；auto-update 因 CDP 超时移出 e2e:ci。
+- e2e:ci 当前 = startup-fallback 一条。其余 GUI e2e 在 runner 上的解锁路径记在 SWO-1（首选 --remote-debugging-pipe）。
+- 另：本计划与 structure-debt 计划曾被写进仓库根下误建的 xsxz/ 嵌套目录（write 工具相对路径口径），plan:status 一直没看到它们；本期一并归位到 .multi-agent/plan/。
+
 ## 断点记录（每次停下前更新）
 
 - 状态：已完成（待 PR 合并）
