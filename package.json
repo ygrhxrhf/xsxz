@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test:live-ai": "node scripts/ai-live-smoke.mjs",
     "e2e:startup": "node scripts/startup-fallback-e2e.mjs",
+    "e2e:ci": "node scripts/startup-fallback-e2e.mjs && node scripts/auto-update-e2e.mjs",
     "e2e:ocr": "node scripts/ocr-download-e2e.mjs",
     "e2e:reader": "node scripts/reader-features-e2e.mjs",
     "e2e:mirror": "node scripts/mirror-e2e.mjs",

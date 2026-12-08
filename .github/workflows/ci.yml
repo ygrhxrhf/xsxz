@@ -28,3 +28,27 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+
+  # 端到端烟囱：真起 Electron，验「应用能启动、自动追更闭环」这两条最会静默坏掉的链路。
+  # 只收本机验证过 0 失败的脚本（见 .multi-agent/plan/test-ci-gap-2026-12-09.md）；
+  # 其余 e2e 脚本在 master 上已锈蚀，修好一条收一条，别把红的不加门槛地挂上去。
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run e2e:ci
+      - name: upload e2e artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: .multi-agent/e2e-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
