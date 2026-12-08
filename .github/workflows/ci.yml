@@ -29,9 +29,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-  # 端到端烟囱：真起 Electron，验「应用能启动、自动追更闭环」这两条最会静默坏掉的链路。
-  # 只收本机验证过 0 失败的脚本（见 .multi-agent/plan/test-ci-gap-2026-12-09.md）；
-  # 其余 e2e 脚本在 master 上已锈蚀，修好一条收一条，别把红的不加门槛地挂上去。
+  # 端到端烟囱：真起 Electron，验「应用能启动 + 启动兜底换库」这条最会静默坏掉的链路。
+  # 只收本机与 CI runner 双验证 0 失败的脚本；其余 e2e 依赖 CDP HTTP，而 runner 上
+  # DevTools 的 /json/list 整体不回包（端口 LISTENING、TCP 能连，HTTP 挂起，本机不复现），
+  # 证据与修复路径见 issue SWO-1——根因清除前不把依赖 CDP 的脚本挂上去。
   e2e:
     runs-on: windows-latest
     timeout-minutes: 20
