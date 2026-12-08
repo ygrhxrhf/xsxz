@@ -144,6 +144,36 @@ function columnButtons(): HTMLElement[] {
 }
 
 describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍）', () => {
+  it('applies reading aids in scroll and screen, without mounting them in the real book view', async () => {
+    const { settingsWrites } = installReaderApi('classic')
+    const app = await mountReader()
+    try {
+      await openFontPanel()
+      expect(document.querySelector('.reading-line-aid')).toBeNull()
+      const before = document.querySelector('p[data-p="0"]')?.firstChild?.textContent
+      document.querySelector<HTMLElement>('[aria-label="当前行引导"] button:nth-child(2)')!.click()
+      document.querySelector<HTMLElement>('[aria-label="专注模式"] button:nth-child(2)')!.click()
+      document.querySelector<HTMLElement>('[role="switch"][aria-label="段落边缘色条"]')!.click()
+      await nextTick()
+      expect(document.querySelector('.reader-content .reading-line-band.is-guide.is-focus')).not.toBeNull()
+      const decorated = document.querySelector('p.reading-aid-gutter-0[data-p="0"]')
+      expect(decorated).not.toBeNull()
+      expect(decorated?.firstChild?.textContent).toBe(before)
+      expect(document.querySelector('p.para-unfocused')).toBeNull()
+      document.querySelector<HTMLElement>('[aria-label="阅读方式"] button:nth-child(2)')!.click()
+      await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(document.querySelector('.rb-sheet .reading-line-band.is-guide.is-focus')).not.toBeNull()
+      expect(document.querySelector('.rb-sheet .reading-aid-gutter-0[data-p="0"]')).not.toBeNull()
+      modeButtons()[1]!.click()
+      await nextTick(); await new Promise((resolve) => setTimeout(resolve, 350))
+      expect(document.querySelector('.reading-line-aid')).toBeNull()
+      expect(document.querySelector('[aria-label="当前行引导"]')).toBeNull()
+      expect(settingsWrites.at(-1)?.reader).toMatchObject({ lineGuide: 'pointer', gutterBar: true, focusMode: 'line' })
+    } finally {
+      app.unmount()
+    }
+  })
+
   it('KeepAlive 切走时暂停自动滚屏，切回保留阅读器实例', async () => {
     installReaderApi('classic', 'none', LONG_BODY)
     const getBook = vi.spyOn(window.api.library, 'get')

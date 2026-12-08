@@ -20,7 +20,8 @@ export type ReaderContentWidth = 'narrow' | 'medium' | 'wide'
 
 export type ReaderParagraphSpacing = 'compact' | 'normal' | 'relaxed'
 
-export type ReaderFocusMode = 'off' | 'one' | 'three' | 'five'
+export type ReaderFocusMode = 'off' | 'line' | 'one' | 'three' | 'five'
+export type ReaderLineGuide = 'off' | 'pointer' | 'center'
 
 export type ReaderReadingMode = 'scroll' | 'screen'
 
@@ -37,6 +38,8 @@ export type ReaderSheetColumns = 'single' | 'double'
 /** 批注手写字体：只影响批注呈现，不改正文字体与分页量测。 */
 export type ReaderHandwritingFont = 'none' | 'kai' | 'xingshu'
 
+export type ReaderTextOrientation = 'horizontal' | 'vertical'
+
 export interface ReaderPrefs {
   fontSize: number
   lineHeight: number
@@ -52,6 +55,8 @@ export interface ReaderPrefs {
    * 与经典模式的 `fontSize` 独立存储，切换模式时不互相覆盖。
    */
   realBookFontSize?: number
+  /** 真实书籍的版式方向；与经典阅读的 textOrientation 独立。 */
+  realBookTextOrientation?: ReaderTextOrientation
   /**
    * 真实书籍模式的行距（倍数，1.2–2.5）；缺省 1.5。
    * 与经典模式的 `lineHeight` 独立存储，切换模式时不互相覆盖。
@@ -61,6 +66,12 @@ export interface ReaderPrefs {
   paragraphSpacing: ReaderParagraphSpacing
   paragraphIndent: boolean
   focusMode: ReaderFocusMode
+  /** 经典阅读的当前行提示；缺省关闭。 */
+  lineGuide?: ReaderLineGuide
+  /** 经典阅读的段落边缘色条；缺省关闭。 */
+  gutterBar?: boolean
+  /** 经典阅读的排版方向；缺省 `horizontal`（横排），旧设置文件缺字段即横排。 */
+  textOrientation?: ReaderTextOrientation
   readingMode: ReaderReadingMode
   /** 阅读界面；缺省 `classic`（连续滚动），旧设置文件缺字段同样落到经典模式。 */
   bookView?: ReaderBookView
@@ -170,11 +181,15 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   fontSize: 18,
   lineHeight: 1.8,
   realBookFontSize: 22,
+  realBookTextOrientation: 'horizontal',
   realBookLineHeight: 1.5,
   contentWidth: 'medium',
   paragraphSpacing: 'normal',
   paragraphIndent: true,
   focusMode: 'off',
+  lineGuide: 'off',
+  gutterBar: false,
+  textOrientation: 'horizontal',
   readingMode: 'screen',
   bookView: 'classic',
   sheetColumns: 'double',

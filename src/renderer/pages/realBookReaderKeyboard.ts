@@ -3,6 +3,7 @@
  * web/src/engine/readerKeyboard.ts，Apache-2.0。已修改：文件改名，接入 spbf 的真实书籍场景。
  * 许可文本见 third_party/infinite-reader/LICENSE，署名见 third_party/infinite-reader/NOTICE。
  */
+import { pageTurnFromSide } from './realBookBinding'
 
 /** Controls that own navigation keys must keep them (editing, sliders, menus, etc.). */
 export function canPageFrom(target: EventTarget | null, key: string): boolean {
@@ -19,9 +20,11 @@ export function canPageFrom(target: EventTarget | null, key: string): boolean {
   return !!target.closest('.reader-dock:not([data-menu]) button, .footnote-hit, .inline-note-hit, .inline-note-tag-hit, .inline-note-link-hit')
 }
 
-export function pageKeyDirection(key: string, shift: boolean): 1 | -1 | null {
-  if (key === 'ArrowRight' || key === 'PageDown') return 1
-  if (key === 'ArrowLeft' || key === 'PageUp') return -1
+export function pageKeyDirection(key: string, shift: boolean, rightBound = false): 1 | -1 | null {
+  if (key === 'ArrowRight') return pageTurnFromSide('right', rightBound)
+  if (key === 'ArrowLeft') return pageTurnFromSide('left', rightBound)
+  if (key === 'PageDown') return 1
+  if (key === 'PageUp') return -1
   if (key === ' ') return shift ? -1 : 1
   return null
 }

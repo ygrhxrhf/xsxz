@@ -44,6 +44,11 @@ export interface ChapterMeta {
   unlockedBy?: UnlockMethod
 }
 
+export type ChapterBodyField = 'body' | 'bodyRaw'
+export type ChapterBodyOpenResult = { ok: true; sessionId: string; bodyLength: number | null; bodyRawLength: number | null } | { ok: false; message: string }
+export type ChapterBodyChunkResult = { ok: true; text: string; offset: number; nextOffset: number; totalLength: number } | { ok: false; message: string }
+export type ChapterBodyCloseResult = { ok: true } | { ok: false; message: string }
+
 export interface ChapterFile {
   title: string
   url?: string

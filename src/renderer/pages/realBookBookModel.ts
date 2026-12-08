@@ -15,6 +15,7 @@ import { StackBlock } from './realBookStack'
 import type { CoverSet } from './realBookCover'
 import { BOARD_THICKNESS, BOOK_HEIGHT, BOOK_WIDTH, COVER_OVERHANG, ENDPAPER_PALETTES, type RealBookEndpaper } from './realBookWebGLModel'
 import { PHONE_CURL_TRAVEL, phoneTurnCommits } from './realBookPhoneCurl'
+import { bindingSign } from './realBookBinding'
 
 const BOOK = { W: BOOK_WIDTH, H: BOOK_HEIGHT, OH: COVER_OVERHANG, TB: BOARD_THICKNESS }
 
@@ -54,6 +55,7 @@ interface Flyer {
 }
 
 interface BookOptions {
+  rightBound?: boolean
   singlePage?: boolean
   pageHeight?: number
   leafCount: number
@@ -96,6 +98,7 @@ export class BookModel {
   readonly W = BOOK.W
   readonly H: number
   readonly singlePage: boolean
+  readonly rightBound: boolean
   readonly OH = BOOK.OH
   readonly tb = BOOK.TB
   readonly N: number
@@ -144,6 +147,9 @@ export class BookModel {
   constructor(opts: BookOptions) {
     this.H = opts.pageHeight ?? BOOK.H
     this.singlePage = opts.singlePage ?? false
+    this.rightBound = opts.rightBound ?? false
+    // Three 用世界矩阵的行列式补偿面绕序；正背叶与法线仍由原书模定义。
+    this.group.scale.x = bindingSign(this.rightBound)
     const { W, H, OH, tb } = this
     this.N = opts.leafCount
     this.getTexture = opts.getTexture
@@ -239,8 +245,8 @@ export class BookModel {
         const y = pos.getY(i)
         const du = (x + width / 2) / width // 0 at outer edge, 1 at spine edge
         const dv = (y + Hb / 2) / Hb
-        if (nz < 0) uv.setXY(i, 1 - du, dv)
-        else uv.setXY(i, du, dv)
+        const u = nz < 0 ? 1 - du : du
+        uv.setXY(i, this.rightBound ? 1 - u : u, dv)
       }
     }
     uv.needsUpdate = true
@@ -291,10 +297,27 @@ export class BookModel {
 
   /* -------------------------------- leaves -------------------------------- */
 
+  private createLeafMesh(): LeafMesh {
+    const leaf = new LeafMesh(this.W, this.H)
+    if (this.rightBound) {
+      // uv 本身仍从书脊增长到外口；只反转墨迹采样，不能移动中缝阴影。
+      const compile = leaf.material.onBeforeCompile
+      const paperKey = leaf.material.customProgramCacheKey()
+      leaf.material.onBeforeCompile = (shader, renderer) => {
+        compile.call(leaf.material, shader, renderer)
+        shader.fragmentShader = shader.fragmentShader
+          .replace('vec2 uvF = vec2(vPUv.x, vPUv.y);', 'vec2 uvF = vec2(1.0 - vPUv.x, vPUv.y);')
+          .replace('exp(-uvF.x * 14.0)', 'exp(-vPUv.x * 14.0)')
+      }
+      leaf.material.customProgramCacheKey = () => `${paperKey}-right-bound`
+    }
+    return leaf
+  }
+
   private acquire(k: number): LeafMesh {
     let lm = this.used.get(k)
     if (lm) return lm
-    lm = this.pool.pop() || new LeafMesh(this.W, this.H)
+    lm = this.pool.pop() || this.createLeafMesh()
     lm.mesh.visible = true
     lm.key = k
     lm.uniforms.uLightDirV.value.copy(this.lightDirV)
@@ -388,7 +411,7 @@ export class BookModel {
     this.lastPsi = this.psi
     const theta = Math.PI - this.psi
     this.leftPivot.rotation.y = theta
-    this.group.position.x = -(this.W / 2 + this.zh * 0.1) * (1 - this.open01) * 1
+    this.group.position.x = -bindingSign(this.rightBound) * (this.W / 2 + this.zh * 0.1) * (1 - this.open01)
     this.restDirty = true
   }
 
@@ -607,7 +630,8 @@ export class BookModel {
     const progress = forward ? f.pointerPhi : Math.PI - f.pointerPhi
     if (this.singlePage) {
       f.phi = f.pointerPhi; f.v = f.pointerV
-      const commit = phoneTurnCommits(progress / Math.PI * PHONE_CURL_TRAVEL, -vx * f.fromSide / 12)
+      const commit = (this.rightBound && !moved) ||
+        phoneTurnCommits(progress / Math.PI * PHONE_CURL_TRAVEL, -vx * f.fromSide / 12)
       f.targetPhi = commit ? (forward ? Math.PI : 0) : forward ? 0 : Math.PI
       return
     }

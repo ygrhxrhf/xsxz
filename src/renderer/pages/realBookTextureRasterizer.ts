@@ -10,7 +10,8 @@
  * 实际常见只有几页在飞）。纹理就绪后通过 `onReady(key)` 让场景重新贴一次。
  */
 import * as THREE from 'three'
-import { drawPageTexture, type PageTexturePlan, type RealBookTextureStyle } from './realBookTexture'
+import { drawPageTexture, textureImageFiles, type PageTexturePlan, type RealBookTextureStyle } from './realBookTexture'
+import { hasVerticalPaintGeometry } from './referenceBook/verticalPaperCanvas'
 import { collectFontFaces, type FontFaceSpec } from './realBookFontFaces'
 
 interface RenderJob {
@@ -59,6 +60,7 @@ export class RealBookTextureRasterizer {
         worker.onmessage = (event: MessageEvent<WorkerResponse>) => this.handleMessage(event.data)
         worker.onerror = () => {
           this.worker = null
+          worker.terminate()
           // Worker 崩了：把在途的几次光栅化全部落到主线程，页面不会停在占位纸。
           for (const job of this.jobsById.values()) this.fallback(job)
           this.jobsById.clear()
@@ -78,7 +80,9 @@ export class RealBookTextureRasterizer {
     scale: number,
     placeholder: THREE.Texture,
   ): THREE.Texture {
-    const existing = this.cache.get(key)
+    // 同一页可能用于不同纹理倍率；回调仍用调用方的键。
+    const cacheKey = `${scale}:${key}`
+    const existing = this.cache.get(cacheKey)
     if (existing) {
       existing.lastUsed = performance.now()
       return existing.texture
@@ -94,48 +98,59 @@ export class RealBookTextureRasterizer {
       pending: true,
       lastUsed: performance.now(),
     }
-    this.cache.set(key, job)
-    this.evict()
+    this.cache.set(cacheKey, job)
+    this.evict(cacheKey)
     void this.enqueue(job)
     return placeholder
   }
 
   private async enqueue(job: RenderJob): Promise<void> {
     if (this.disposed) return
-    if (!this.worker) {
+    const vertical = job.plan.vertical
+    const worker = this.worker
+    // Reader 通过 JS 注册 spbf-custom，CSS 清单拿不到；保持主线程量字与绘制同字面。
+    if (!worker || (vertical && (!hasVerticalPaintGeometry(vertical.page) || /\bspbf-custom\b/i.test(vertical.family)))) {
       this.fallback(job)
       return
     }
     const id = this.nextId++
+    let images: Record<string, ImageBitmap> = {}
     try {
-      const images = await this.collectImages(job)
+      images = await this.collectImages(job)
+      if (this.disposed || this.worker !== worker) {
+        for (const image of Object.values(images)) image.close()
+        if (!this.disposed) this.fallback(job)
+        return
+      }
       if (!this.faces.length) this.faces = collectFontFaces()
       // Chromium Worker 的 OffscreenCanvas 在首次使用某字号绘制某字体族后会锁定当时的分片表，
       // 翻页后再增量 self.fonts.add 新分片不会刷新同字号缓存，未在首帧前就绪的字会回退到系统宋体。
       // 因此在首帧绘制前把尚未发给 Worker 的全部字体分片一次性带过去加载。
       const fonts = this.faces.filter((face) => !this.sentFontUrls.has(face.url))
-      for (const face of fonts) this.sentFontUrls.add(face.url)
       this.jobsById.set(id, job)
       // style 里的 images（Map）不传：图片单独走 ImageBitmap 记录。
       const style = { ...job.style, images: undefined } as RealBookTextureStyle
-      this.worker.postMessage({ t: 'render', id, plan: job.plan, style, scale: job.scale, fonts, images })
+      const families = vertical?.family.split(',').map((family) => family.trim().replace(/^['"]|['"]$/g, '').toLowerCase())
+      const requiredVerticalFontUrls = families ? this.faces.filter((face) => families.includes(face.family.toLowerCase())).map((face) => face.url) : undefined
+      worker.postMessage({ t: 'render', id, plan: job.plan, style, scale: job.scale, fonts, images, requiredVerticalFontUrls }, Object.values(images))
+      for (const face of fonts) this.sentFontUrls.add(face.url)
     } catch {
+      for (const image of Object.values(images)) image.close()
       this.jobsById.delete(id)
       this.fallback(job)
     }
   }
 
   private async collectImages(job: RenderJob): Promise<Record<string, ImageBitmap>> {
-    const out: Record<string, ImageBitmap> = {}
+    const out: Record<string, ImageBitmap> = Object.create(null)
     const source = job.style.images
-    if (!source) return out
-    for (const box of job.plan.images) {
-      if (out[box.file]) continue
-      const image = source.get(box.file)
+    if (!source || job.style.omitBodyText) return out
+    for (const file of textureImageFiles(job.plan)) {
+      const image = source.get(file)
       if (!image) continue
       try {
         // 统一重新生成一份再传输：ImageBitmap 转移后原对象会失效，场景的 map 还要继续用。
-        out[box.file] = await createImageBitmap(image as CanvasImageSource)
+        out[file] = await createImageBitmap(image as CanvasImageSource)
       } catch {
         // 图还没解码好：这一页先按占位框画，等图片轮次变化再重画。
       }
@@ -157,6 +172,7 @@ export class RealBookTextureRasterizer {
     if (message.t === 'done') {
       const texture = this.textureFromBitmap(message.bitmap)
       this.replaceTexture(job, texture, message.bitmap)
+      this.evict(`${job.scale}:${job.key}`)
       this.notify(job.key)
       return
     }
@@ -187,6 +203,7 @@ export class RealBookTextureRasterizer {
       texture.magFilter = THREE.LinearFilter
       texture.anisotropy = Math.min(8, this.maxAnisotropy)
       this.replaceTexture(job, texture, null)
+      this.evict(`${job.scale}:${job.key}`)
       this.notify(job.key)
       return
     }
@@ -209,17 +226,19 @@ export class RealBookTextureRasterizer {
     })
   }
 
-  private evict(): void {
-    if (this.cache.size <= this.limit) return
-    let victim: RenderJob | null = null
-    for (const job of this.cache.values()) {
-      if (job.pending) continue
-      if (!victim || job.lastUsed < victim.lastUsed) victim = job
+  private evict(keep: string): void {
+    while (this.cache.size > this.limit) {
+      let victim: [string, RenderJob] | null = null
+      for (const entry of this.cache) {
+        if (entry[0] === keep || entry[1].pending) continue
+        if (!victim || entry[1].lastUsed < victim[1].lastUsed) victim = entry
+      }
+      if (!victim) return
+      const [key, job] = victim
+      this.cache.delete(key)
+      if (job.texture !== job.placeholder) job.texture.dispose()
+      job.bitmap?.close()
     }
-    if (!victim) return
-    this.cache.delete(victim.key)
-    if (victim.texture !== victim.placeholder) victim.texture.dispose()
-    victim.bitmap?.close()
   }
 
   dispose(): void {

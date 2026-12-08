@@ -34,6 +34,7 @@ import {
 import { RealBookFramePump } from './realBookFramePump'
 import type { PageScreenQuad } from './realBookTextLayer'
 import { BookModel } from './realBookBookModel'
+import { bindingSign, paperSide, pageTurnFromSide, type PaperSide, type SideSign } from './realBookBinding'
 import { makeCover, type CoverSet } from './realBookCover'
 import { createDesk, type DeskHandle } from './realBookDesk'
 import { DEFAULT_INK_SHOW_THROUGH, shadowRig } from './realBookPaperMaterial'
@@ -63,8 +64,9 @@ interface RealBookSceneOptions {
   pages: RealBookScenePages
   /** 任意页的纹理页对象：BookModel 会按需取 2k / 2k+1。 */
   pageAt?: (index: number) => RealBookTexturePage | null
-  /** 当前摊开的叶序号（左页数）。 */
+  /** 逻辑已翻叶数；不因为装订方向改变。 */
   turned?: number
+  rightBound?: boolean
   desk: RealBookDesk
   endpaper: RealBookEndpaper
   /** 透墨强度（0 = 关），缺省用材质默认。 */
@@ -95,6 +97,56 @@ interface BookZone {
 
 const COVER_FONT = '"LXGW WenKai Screen", "Noto Serif SC", "EB Garamond", serif'
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value))
+
+/** 沿用布面和烫金底图，把书槽移到右边，再在未镜像的纸面落字。 */
+function makeRightBoundCover(title: string, author: string): CoverSet {
+  const cover = makeCover('', '', null, COVER_FONT)
+  const titleGlyphs = [...new Intl.Segmenter('zh-CN', { granularity: 'grapheme' }).segment(title)]
+    .map(glyph => glyph.segment)
+  for (const [texture, bump] of [[cover.outer, false], [cover.outerBump, true]] as const) {
+    const canvas = texture.image as HTMLCanvasElement
+    const ctx = canvas.getContext('2d')!
+    const copy = document.createElement('canvas')
+    const { width, height } = canvas
+    copy.width = width
+    copy.height = height
+    copy.getContext('2d')!.drawImage(canvas, 0, 0)
+    ctx.save()
+    ctx.translate(width, 0)
+    ctx.scale(-1, 1)
+    ctx.drawImage(copy, 0, 0)
+    ctx.restore()
+
+    const titleWidth = width * 0.64
+    const titleHeight = height * 0.50
+    let size = 86
+    let cap = 1
+    let columns = 1
+    for (;;) {
+      cap = Math.floor(titleHeight / (size * 1.14))
+      columns = Math.ceil(titleGlyphs.length / cap)
+      if (columns * size * 1.26 <= titleWidth || size <= 42) break
+      size -= 4
+    }
+    const maxColumns = Math.max(1, Math.floor(titleWidth / (size * 1.26)))
+    if (columns > maxColumns) titleGlyphs.splice(maxColumns * cap - 1, Infinity, '…')
+    columns = Math.min(columns, maxColumns)
+    const rows = Math.min(cap, titleGlyphs.length)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = `540 ${size}px ${COVER_FONT}`
+    ctx.fillStyle = bump ? '#fff' : '#e7c378'
+    titleGlyphs.forEach((glyph, i) => {
+      const x = width * 0.48 + ((columns - 1) / 2 - Math.floor(i / cap)) * size * 1.26
+      const y = height * 0.40 + ((i % cap) - (rows - 1) / 2) * size * 1.14
+      ctx.fillText(glyph, x, y, size)
+    })
+    ctx.font = `italic 440 40px ${COVER_FONT}`
+    ctx.fillText(author, width * 0.48, height * 0.76, titleWidth)
+    texture.needsUpdate = true
+  }
+  return cover
+}
 
 /*
  * 台灯下的大半径投影需要比 three 默认更密的采样。
@@ -138,6 +190,7 @@ export class RealBookWebGLScene {
   private deskId: RealBookDesk
   private endpaperId: RealBookEndpaper
   private singlePage: boolean
+  private rightBound: boolean
   private pageHeightWorld: number
   private pageCount: number
   private openState: boolean
@@ -151,6 +204,7 @@ export class RealBookWebGLScene {
   private disposed = false
   private resizeObserver: ResizeObserver | null = null
   private hover: { side: 1 | -1; target: number; amount: number; v: number } | null = null
+  private dragStartX: number | null = null
   private readonly solidPapers = new Map<string, THREE.Texture>()
   private showThrough = DEFAULT_INK_SHOW_THROUGH
 
@@ -166,6 +220,7 @@ export class RealBookWebGLScene {
     this.endpaperId = options.endpaper
     this.showThrough = options.showThrough ?? DEFAULT_INK_SHOW_THROUGH
     this.singlePage = options.singlePage ?? false
+    this.rightBound = options.rightBound ?? false
     this.pageHeightWorld = BOOK_WIDTH * (options.style.pageHeight ?? PAGE_TEXTURE_HEIGHT) / (options.style.pageWidth ?? PAGE_TEXTURE_WIDTH)
     this.pageCount = Math.max(1, options.pageCount)
     this.openState = options.open
@@ -294,16 +349,24 @@ export class RealBookWebGLScene {
     return Math.max(1, this.singlePage ? this.pageCount : Math.ceil(this.pageCount / 2))
   }
 
+  private lastTurned(): number {
+    if (!this.rightBound) return this.leafCount()
+    return this.singlePage ? this.pageCount - 1 : Math.floor(this.pageCount / 2)
+  }
+
   private createBook(): void {
     if (this.cover) {
       for (const texture of [this.cover.outer, this.cover.outerBump, this.cover.inner]) texture.dispose()
     }
-    this.cover = makeCover(this.title || '未命名', this.author || '', null, COVER_FONT)
+    this.cover = this.rightBound
+      ? makeRightBoundCover(this.title || '未命名', this.author || '')
+      : makeCover(this.title || '未命名', this.author || '', null, COVER_FONT)
     const book = new BookModel({
+      rightBound: this.rightBound,
       singlePage: this.singlePage,
       pageHeight: this.singlePage ? this.pageHeightWorld : undefined,
       leafCount: this.leafCount(),
-      turned: clamp(Math.round(this.turned), 0, this.leafCount()),
+      turned: clamp(Math.round(this.turned), 0, this.lastTurned()),
       open: this.openState,
       getTexture: (page) => this.pageTexture(page),
       cover: this.cover,
@@ -312,6 +375,7 @@ export class RealBookWebGLScene {
     })
     book.onSettle = (turned, open) => {
       this.turned = turned
+      this.openState = open
       this.onSettle?.(turned, open)
     }
     this.scene.add(book.group)
@@ -327,6 +391,8 @@ export class RealBookWebGLScene {
   }
 
   private rebuildBook(turned = this.book?.settledTurned ?? this.turned): void {
+    this.hover = null
+    this.dragStartX = null
     this.disposeBook()
     this.turned = turned
     this.createBook()
@@ -336,8 +402,8 @@ export class RealBookWebGLScene {
   private pageTexture(pageIndex: number): THREE.Texture {
     const index = this.singlePage ? Math.floor(pageIndex / 2) : pageIndex
     const page = this.pageAt?.(index) ?? null
-    const side: 'left' | 'right' = this.singlePage || index % 2 === 0 ? 'right' : 'left'
-    return this.textureFor(page, side, false) ?? this.solidPaperTexture(this.style.paper)
+    const logicalSide = this.singlePage || index % 2 === 0 ? 'right' : 'left'
+    return this.textureFor(page, paperSide(logicalSide, this.rightBound), false) ?? this.solidPaperTexture(this.style.paper)
   }
 
   private textureFor(
@@ -377,14 +443,24 @@ export class RealBookWebGLScene {
     pageCount: number,
     singlePage: boolean,
     turned: number,
+    rightBound = this.rightBound,
   ): void {
+    const directionChanged = rightBound !== this.rightBound
     const countChanged = pageCount !== this.pageCount || singlePage !== this.singlePage
+    this.rightBound = rightBound
     this.pageAt = pageAt
     this.pageCount = Math.max(1, pageCount)
     if (singlePage !== this.singlePage) {
       this.singlePage = singlePage
       this.scene.background = new THREE.Color(singlePage ? '#f7f3e8' : '#0b0705')
       this.desk.mesh.visible = !singlePage
+    }
+    if (directionChanged) {
+      // 换方向伴随换页表；新页表的原文定位优先，不能套用旧飞页的目标叶序。
+      this.rebuildBook(turned)
+      this.updateCamera()
+      this.wake()
+      return
     }
     if (countChanged) {
       // 页表重排不能吞掉正在进行的翻页：按飞页的目标叶序号重建，
@@ -472,7 +548,7 @@ export class RealBookWebGLScene {
 
   canTurn(dir: 1 | -1): boolean {
     if (!this.book || !this.book.fullyOpen) return false
-    if (dir === 1) return this.book.settledTurned < this.leafCount()
+    if (dir === 1) return this.book.settledTurned < this.lastTurned()
     return this.book.settledTurned > 0
   }
 
@@ -483,13 +559,17 @@ export class RealBookWebGLScene {
       return true
     }
     if (!this.canTurn(dir) && !this.book.busy) return false
+    if (this.rightBound && dir === 1) {
+      count = Math.min(count, this.lastTurned() - this.book.targetTurned)
+      if (count <= 0) return false
+    }
     const started = this.book.turn(dir, count, quick ? 'quick' : 'natural') > 0
     this.wake()
     return started
   }
 
   jumpTo(turned: number): void {
-    const target = clamp(Math.round(turned), 0, this.leafCount())
+    const target = clamp(Math.round(turned), 0, this.lastTurned())
     if (this.book) this.book.jumpTo(target)
     this.turned = target
     this.wake()
@@ -514,13 +594,25 @@ export class RealBookWebGLScene {
   /** 书本地坐标（与参考站 localPoint 同一套，扣掉合上时的 group 偏移）。 */
   bookPoint(clientX: number, clientY: number, z = 0.8): { x: number; y: number } {
     const p = this.unproject(clientX, clientY, z)
-    return { x: p.x - (this.book?.group.position.x ?? 0), y: p.y }
+    return { x: bindingSign(this.rightBound) * (p.x - (this.book?.group.position.x ?? 0)), y: p.y }
   }
 
   zoneAt(clientX: number, clientY: number): BookZone | null {
     if (!this.book) return null
     const p = this.bookPoint(clientX, clientY)
-    return this.book.zoneAt(p.x, p.y) as BookZone | null
+    const zone = this.book.zoneAt(p.x, p.y)
+    if (!zone) return null
+    // 窄屏只画一张纸：物理左右外口依然可分别前进／后退。
+    if (this.rightBound && this.singlePage && zone.zone === 'page') {
+      if (zone.side < 0) return null
+      const side = zone.u >= 0.5 ? -1 : 1
+      return { ...zone, side, u: side === -1 ? zone.u : 1 - zone.u }
+    }
+    return { ...zone, side: this.logicalSign(zone.side) }
+  }
+
+  private logicalSign(side: SideSign): SideSign {
+    return pageTurnFromSide(side === 1 ? 'right' : 'left', this.rightBound)
   }
 
   /** 参考站 scene.ts 的 inGrabZone：只有外缘（非正文版心）才起拖，正文区留给选字。 */
@@ -544,37 +636,57 @@ export class RealBookWebGLScene {
     const zone = this.zoneAt(clientX, clientY)
     if (!zone || zone.zone !== 'page' || !this.inGrabZone(zone)) return null
     if (!this.book || this.book.busy) return null
-    const turnable = zone.side === 1 ? this.book.turned < this.leafCount() : this.book.settledTurned > 0
+    const turnable = this.canTurn(this.logicalSign(zone.side))
     return turnable ? { side: zone.side, v: zone.v } : null
   }
 
   beginDragAt(clientX: number, clientY: number): boolean {
     const zone = this.zoneAt(clientX, clientY)
-    if (!zone || zone.zone !== 'page' || !this.inGrabZone(zone)) return false
-    const started = this.book?.beginDrag(zone.side, zone.u, zone.v) ?? false
-    if (started) this.wake()
+    if (!zone || !this.book) return false
+    if (zone.zone === 'cover') {
+      if (!this.rightBound || zone.u <= 0.5) return false
+      this.book.beginCoverDrag()
+      this.wake()
+      return true
+    }
+    if (!this.inGrabZone(zone)) return false
+    const direction = this.logicalSign(zone.side)
+    if (this.rightBound && !this.canTurn(direction)) return false
+    const started = this.book.beginDrag(direction, zone.u, zone.v)
+    if (started) {
+      this.dragStartX = this.bookPoint(clientX, clientY).x
+      this.wake()
+    }
     return started
   }
 
   moveDragAt(clientX: number, clientY: number): void {
     const p = this.bookPoint(clientX, clientY)
-    this.book?.moveDrag(p.x, p.y)
+    if (this.book?.coverHeld) this.book.moveCoverDrag(p.x)
+    else if (this.rightBound && this.singlePage && this.book && this.dragStartX !== null) {
+      this.book.movePhoneDrag((p.x - this.dragStartX) / this.book.W, p.y / this.book.H + 0.5)
+    } else this.book?.moveDrag(p.x, p.y)
     this.wake()
   }
 
   endDrag(velocity: number, moved: boolean, quick: boolean): void {
-    this.book?.endDrag(velocity, moved, quick ? 'quick' : 'natural')
+    const vx = bindingSign(this.rightBound) * velocity
+    if (this.book?.coverHeld) this.book.endCoverDrag(vx, moved)
+    else this.book?.endDrag(vx, moved, quick ? 'quick' : 'natural')
+    this.dragStartX = null
     this.wake()
   }
 
   cancelDrag(): void {
-    this.book?.cancelDrag()
+    if (this.book?.coverHeld) this.book.abortCoverDrag()
+    else this.book?.cancelDrag()
+    this.dragStartX = null
     this.wake()
   }
 
   noteInteraction(): void {}
 
-  setHoverPeel(side: 'left' | 'right' | null, amount: number, corner: 1 | -1, v = 0.5): void {
+  setHoverPeel(side: PaperSide | null, amount: number, corner: 1 | -1, v = 0.5): void {
     void corner
     if (!side) {
       const wasPeeling = this.hover !== null
@@ -584,7 +696,7 @@ export class RealBookWebGLScene {
       if (wasPeeling) this.wake()
       return
     }
-    const signed: 1 | -1 = side === 'right' ? 1 : -1
+    const signed = pageTurnFromSide(side, this.rightBound)
     const targetV = clamp(v, 0, 1)
     this.hover = { side: signed, target: clamp(amount, 0, 1), amount: this.hover?.amount ?? 0, v: targetV }
     this.wake()
@@ -601,19 +713,22 @@ export class RealBookWebGLScene {
       surface.pointAt(u, v, this.point).applyMatrix4(surface.mesh.matrixWorld).project(this.camera)
       return { x: (this.point.x + 1) / 2 * rect.width, y: (1 - this.point.y) / 2 * rect.height }
     }
-    return side === 1
+    return this.logicalSign(side) === 1
       ? [toScreen(0, 1), toScreen(1, 1), toScreen(1, 0), toScreen(0, 0)]
       : [toScreen(1, 1), toScreen(0, 1), toScreen(0, 0), toScreen(1, 0)]
   }
 
-  getPageScreenQuad(side: 'left' | 'right'): PageScreenQuad {
+  /** 参数是逻辑纹理槽；页角按真实纸面的左上、右上、右下、左下返回。 */
+  getPageScreenQuad(side: PaperSide): PageScreenQuad {
     this.updateCamera()
     const quad = this.pageQuad(side === 'right' ? 1 : -1)
     if (quad) return quad
     const rect = this.host.getBoundingClientRect()
     const z = this.book?.stackTop(side === 'right' ? 1 : -1) ?? 0.3
-    const x0 = side === 'right' ? 0 : -BOOK_WIDTH
-    const x1 = side === 'right' ? BOOK_WIDTH : 0
+    const physicalSide = paperSide(side, this.rightBound)
+    const spineX = this.book?.group.position.x ?? 0
+    const x0 = spineX + (physicalSide === 'right' ? 0 : -BOOK_WIDTH)
+    const x1 = spineX + (physicalSide === 'right' ? BOOK_WIDTH : 0)
     const y0 = -this.pageHeightWorld / 2
     const y1 = this.pageHeightWorld / 2
     const project = (x: number, y: number) => {
@@ -676,8 +791,9 @@ export class RealBookWebGLScene {
     if (this.singlePage && this.book) {
       const distance = Math.max(this.book.H / 2, this.book.W / this.camera.aspect / 2) / Math.tan(CAMERA_FOV * Math.PI / 360)
         + this.book.stackTop(1) + 0.006
-      this.camera.position.set(this.book.W / 2, 0, distance)
-      this.camera.lookAt(this.book.W / 2, 0, 0)
+      const centerX = bindingSign(this.rightBound) * this.book.W / 2
+      this.camera.position.set(centerX, 0, distance)
+      this.camera.lookAt(centerX, 0, 0)
       this.camera.near = Math.max(1, distance * 0.3)
       this.camera.far = distance * 4 + 200
     } else {

@@ -91,10 +91,10 @@ describe('Reader P3.3 visual pagination wrap-up', () => {
     expect(source).toContain('realBookStageRef')
     expect(source).toContain("readingMode.value === 'screen'")
     expect(source).toContain('el.scrollTo({ top: scrollTopForVisualPage')
-    expect(source).toContain('el.clientHeight * 0.9')
+    expect(source).toContain('direction * axis.viewport * 0.9')
     expect(source).toContain('reader-page-indicator')
     expect(source).toContain('@update:page="onRealBookPage"')
-    expect(source).toContain('chapterScrollRatio(el.scrollTop, el.scrollHeight, el.clientHeight)')
+    expect(source).toContain('chapterScrollRatio(axis.position, axis.extent, axis.viewport)')
   })
 
   it('does not use html, css columns, ipcRenderer, or unlisted window.api channels', async () => {

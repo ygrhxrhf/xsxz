@@ -173,6 +173,14 @@ const api = {
       ipcRenderer.invoke('library.readBookStats', { bookId }) as Promise<{ stats?: Array<{ chapterId: string; chars: number }>; ok?: false; message?: string }>,
     readChapter: (bookId: string, chapterId: string) =>
       ipcRenderer.invoke('library.readChapter', { bookId, chapterId }) as Promise<{ chapter?: ChapterFile; ok?: false; message?: string }>,
+    openChapterBody: (bookId: string, chapterId: string, requestId?: string) =>
+      ipcRenderer.invoke('library.openChapterBody', { bookId, chapterId, requestId }) as Promise<import('../shared/types').ChapterBodyOpenResult>,
+    cancelChapterBodyOpen: (requestId: string) =>
+      ipcRenderer.invoke('library.cancelChapterBodyOpen', { requestId }) as Promise<import('../shared/types').ChapterBodyCloseResult>,
+    readChapterBodyChunk: (sessionId: string, field: import('../shared/types').ChapterBodyField, offset: number, length: number) =>
+      ipcRenderer.invoke('library.readChapterBodyChunk', { sessionId, field, offset, length }) as Promise<import('../shared/types').ChapterBodyChunkResult>,
+    closeChapterBody: (sessionId: string) =>
+      ipcRenderer.invoke('library.closeChapterBody', { sessionId }) as Promise<import('../shared/types').ChapterBodyCloseResult>,
     delete: (bookId: string) => ipcRenderer.invoke('library.delete', { bookId }),
     import: (filePath: string) => ipcRenderer.invoke('library.import', { filePath }) as Promise<{ ok: boolean; bookId?: string; message?: string }>,
     setProgress: (bookId: string, progress: ReadingProgress) =>

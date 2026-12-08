@@ -17,11 +17,13 @@ import type {
   ReaderBookView,
   ReaderContentWidth,
   ReaderFocusMode,
+  ReaderLineGuide,
   ReaderFontFamily,
   ReaderHandwritingFont,
   ReaderReadingMode,
   ReaderParagraphSpacing,
   ReaderSheetColumns,
+  ReaderTextOrientation,
   ReaderPrefs,
   ReaderTheme,
   Settings,
@@ -55,7 +57,9 @@ const READER_THEMES: readonly ReaderTheme[] = ['paper', 'sepia', 'gray', 'night'
 const READER_FONT_FAMILIES: readonly ReaderFontFamily[] = ['serif', 'system', 'mono', 'wenkai']
 const READER_CONTENT_WIDTHS: readonly ReaderContentWidth[] = ['narrow', 'medium', 'wide']
 const READER_PARAGRAPH_SPACINGS: readonly ReaderParagraphSpacing[] = ['compact', 'normal', 'relaxed']
-const READER_FOCUS_MODES: readonly ReaderFocusMode[] = ['off', 'one', 'three', 'five']
+const READER_FOCUS_MODES: readonly ReaderFocusMode[] = ['off', 'line', 'one', 'three', 'five']
+const READER_LINE_GUIDES: readonly ReaderLineGuide[] = ['off', 'pointer', 'center']
+const READER_TEXT_ORIENTATIONS: readonly ReaderTextOrientation[] = ['horizontal', 'vertical']
 const READER_READING_MODES: readonly ReaderReadingMode[] = ['scroll', 'screen']
 const WEB_READING_PAGE_MARGINS: readonly WebReadingPageMargin[] = ['narrow', 'normal', 'wide']
 const READER_BOOK_VIEWS: readonly ReaderBookView[] = ['classic', 'sheet', 'realbook']
@@ -309,6 +313,11 @@ export function normalizeReaderPrefs(value: unknown): ReaderPrefs {
     realBookFontSize: Math.round(
       readFiniteClamped(reader.realBookFontSize, 12, 40, DEFAULT_READER_PREFS.realBookFontSize ?? 22),
     ),
+    realBookTextOrientation: readEnum(
+      reader.realBookTextOrientation,
+      READER_TEXT_ORIENTATIONS,
+      DEFAULT_READER_PREFS.realBookTextOrientation ?? 'horizontal',
+    ),
     realBookLineHeight: readFiniteClamped(
       reader.realBookLineHeight,
       1.2,
@@ -330,6 +339,13 @@ export function normalizeReaderPrefs(value: unknown): ReaderPrefs {
         ? reader.paragraphIndent
         : DEFAULT_READER_PREFS.paragraphIndent,
     focusMode: readEnum(reader.focusMode, READER_FOCUS_MODES, DEFAULT_READER_PREFS.focusMode),
+    lineGuide: readEnum(reader.lineGuide, READER_LINE_GUIDES, DEFAULT_READER_PREFS.lineGuide ?? 'off'),
+    gutterBar: typeof reader.gutterBar === 'boolean' ? reader.gutterBar : DEFAULT_READER_PREFS.gutterBar ?? false,
+    textOrientation: readEnum(
+      reader.textOrientation,
+      READER_TEXT_ORIENTATIONS,
+      DEFAULT_READER_PREFS.textOrientation ?? 'horizontal',
+    ),
     readingMode: readEnum(reader.readingMode, READER_READING_MODES, DEFAULT_READER_PREFS.readingMode),
     bookView: readEnum(reader.bookView, READER_BOOK_VIEWS, DEFAULT_READER_PREFS.bookView ?? 'classic'),
     sheetColumns: readEnum(

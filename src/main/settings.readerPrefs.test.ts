@@ -13,7 +13,7 @@ vi.mock('electron', () => ({
 }))
 
 import { DEFAULT_READER_PREFS } from '../shared/types'
-import { getSettings, normalizeReaderPrefs, resetSettingsCacheForTests } from './settings'
+import { getSettings, normalizeReaderPrefs, resetSettingsCacheForTests, updateSettings } from './settings'
 
 const TEST_DIR = '/tmp/spbf-settings-readerprefs-test'
 const SETTINGS_FILE = `${TEST_DIR}/settings.json`
@@ -22,6 +22,23 @@ beforeEach(async () => {
   ss.available = true
   resetSettingsCacheForTests()
   await rm(TEST_DIR, { recursive: true, force: true })
+})
+
+describe('经典阅读辅助偏好', () => {
+  it('defaults to off and rejects invalid values without dropping valid preferences', () => {
+    const off = { lineGuide: 'off', gutterBar: false, focusMode: 'off' }
+    expect(normalizeReaderPrefs({})).toMatchObject(off)
+    expect(normalizeReaderPrefs({ lineGuide: 'mouse', gutterBar: 'true', focusMode: 1, fontSize: 23 })).toMatchObject({ ...off, fontSize: 23 })
+    expect(normalizeReaderPrefs({ lineGuide: 'center' }).lineGuide).toBe('center')
+  })
+
+  it('round-trips each preference and preserves it during unrelated updates', async () => {
+    const reader = { lineGuide: 'pointer', gutterBar: true, focusMode: 'line' } as const
+    await updateSettings({ reader })
+    await updateSettings({ reader: { fontSize: 22 } })
+    resetSettingsCacheForTests()
+    expect((await getSettings()).reader).toMatchObject({ ...reader, fontSize: 22 })
+  })
 })
 
 describe('U1.6 净化与工具常显两个偏好字段', () => {
@@ -83,5 +100,20 @@ describe('U1.6 净化与工具常显两个偏好字段', () => {
     const stored = await getSettings()
     expect(stored.reader.hideSiteTail).toBe(false)
     expect(stored.reader.hideReaderChrome).toBe(false)
+  })
+})
+
+
+describe('真实书籍排版方向', () => {
+  it('defaults independently of classic orientation and ignores invalid values', () => {
+    expect(normalizeReaderPrefs({ textOrientation: 'vertical' })).toMatchObject({ textOrientation: 'vertical', realBookTextOrientation: 'horizontal' })
+    expect(normalizeReaderPrefs({ realBookTextOrientation: 'rtl' }).realBookTextOrientation).toBe('horizontal')
+  })
+
+  it('persists vertical real-book layout without changing the classic layout', async () => {
+    await updateSettings({ reader: { realBookTextOrientation: 'vertical', textOrientation: 'horizontal' } })
+    await updateSettings({ reader: { fontSize: 25 } })
+    resetSettingsCacheForTests()
+    expect((await getSettings()).reader).toMatchObject({ realBookTextOrientation: 'vertical', textOrientation: 'horizontal', fontSize: 25 })
   })
 })

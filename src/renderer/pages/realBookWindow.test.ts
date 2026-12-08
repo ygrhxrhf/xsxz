@@ -32,6 +32,19 @@ describe('realBookWindow（整本连排窗口）', () => {
     expect(win.length).toBe(9)
   })
 
+  it('近前章放不下时不跳过它装入更早章节', () => {
+    const chapters = [ch(0), ch(1), ch(2)]
+    const input = (meta: ChapterMeta) => {
+      const count = [1, 10, 2][meta.index]!
+      return { paragraphs: Array(count).fill('字'), paragraphIndexes: Array.from({ length: count }, (_, i) => i) }
+    }
+    expect(buildRealBookWindow(chapters, { id: 'c2' }, input, { maxParagraphs: 3 })!.chapters.map(c => c.meta.id)).toEqual(['c2'])
+  })
+
+  it('章节上限为一时不加入后续章节', () => {
+    expect(buildRealBookWindow([ch(0), ch(1)], { id: 'c0' }, inputOf, { maxChapters: 1 })!.chapters.map(c => c.meta.id)).toEqual(['c0'])
+  })
+
   it('当前章未 ready 就没有窗口', () => {
     const chapters = [ch(0), ch(1, 'pending'), ch(2)]
     expect(buildRealBookWindow(chapters, { id: 'c1' }, inputOf)).toBeNull()
