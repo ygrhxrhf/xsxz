@@ -63,19 +63,21 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ### P3 翻屏对齐行/段边界（G4 第一步；多栏真分页单列评估）
 
+> 2026-12-08 撤销：复核证明「翻屏切行」（G4）在实现后的翻屏路径不成立（`capy#37` 已关闭、代码已 revert），以下五项不再执行，勾选状态改为 `[-]` 表示已撤销。
+
 现状：翻屏按视口整数倍吸附，行被切两半。目标：每次翻页落到不切行的边界；行永远完整可见。
 
-- [ ] 1. 设计：候选方案——(A) 翻页时测量当前视口底边所在行/段边界（用已有 `collectParagraphSpans` / 段落 offset 数据，吸附到「最后一行完整可见」的 scrollTop），向上翻对称；(B) CSS 多栏真分页。**选 A**：不动坐标体系、不动选区/标注/TTS/进度恢复，风险与改动范围都小一个量级；B 被否的原因：`Reader.pagination.contract.test.ts` 明确禁 `column-count`，且选区/标注/预读/进度全要重写，收益（排版级页码）在经典滚动为主的形态下不成正比。方案 A 只在翻屏（`readingMode === 'screen'`）路径生效，连续滚动零改动
+- [-] 1. 设计：候选方案——(A) 翻页时测量当前视口底边所在行/段边界（用已有 `collectParagraphSpans` / 段落 offset 数据，吸附到「最后一行完整可见」的 scrollTop），向上翻对称；(B) CSS 多栏真分页。**选 A**：不动坐标体系、不动选区/标注/TTS/进度恢复，风险与改动范围都小一个量级；B 被否的原因：`Reader.pagination.contract.test.ts` 明确禁 `column-count`，且选区/标注/预读/进度全要重写，收益（排版级页码）在经典滚动为主的形态下不成正比。方案 A 只在翻屏（`readingMode === 'screen'`）路径生效，连续滚动零改动
       - 验：设计结论与 A/B 取舍写入本文件 P3 开发记录
-- [ ] 2. 实现：`readerPager.ts` 新增边界吸附纯函数（入参：段落/行 offset 表 + 当前 scrollTop + clientHeight），`Reader.vue` 翻屏接线；窗口 resize 后重新对齐当前页
+- [-] 2. 实现：`readerPager.ts` 新增边界吸附纯函数（入参：段落/行 offset 表 + 当前 scrollTop + clientHeight），`Reader.vue` 翻屏接线；窗口 resize 后重新对齐当前页
       - 验：`npm run typecheck`
-- [ ] 3. 测试：吸附函数单测（段首对齐、末行截断回收、末页）；`Reader.pageTurn.test.ts` 扩展「翻页后首行完整」断言；既有 `Reader.pagination.contract.test.ts` 不动且通过
+- [-] 3. 测试：吸附函数单测（段首对齐、末行截断回收、末页）；`Reader.pageTurn.test.ts` 扩展「翻页后首行完整」断言；既有 `Reader.pagination.contract.test.ts` 不动且通过
       - 验：`npx vitest run src/renderer/pages/readerPager.test.ts src/renderer/pages/Reader.pageTurn.test.ts src/renderer/pages/Reader.pagination.contract.test.ts`
-- [ ] 4. 性能复核：大章翻屏耗时对比吸附前后（复用 `docs/reader-perf-2026-09-30.md` 口径），超过既定门槛回退实现策略
+- [-] 4. 性能复核：大章翻屏耗时对比吸附前后（复用 `docs/reader-perf-2026-09-30.md` 口径），超过既定门槛回退实现策略
       - 验：数据落 `.multi-agent/evidence/` 或 P3 开发记录
-- [ ] 5. 提交 + PR：`feat(reader): 翻屏对齐行边界，翻页不切行` → auto-merge squash
+- [-] 5. 提交 + PR：`feat(reader): 翻屏对齐行边界，翻页不切行` → auto-merge squash
       - 验：PR 必需检查全绿
-- [ ] （可选，独立评估）6. 多栏真分页：仅当 P3.5 合并后实测仍有明确不足时立项，立项时必须先解除 `column-count` 契约（协调者补丁）并覆盖窗口缩放/选区/标注/搜索/TTS/进度全链路；未立项则此项保持不勾
+- [-] （可选，独立评估）6. 多栏真分页：仅当 P3.5 合并后实测仍有明确不足时立项，立项时必须先解除 `column-count` 契约（协调者补丁）并覆盖窗口缩放/选区/标注/搜索/TTS/进度全链路；未立项则此项保持不勾
       - 验：评估结论写入本文件 P3 开发记录
 
 ### P4 排版扩展：页边距、文字间距、自定义背景、自定义字体导入（G5）
