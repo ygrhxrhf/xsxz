@@ -92,6 +92,16 @@ describe('Reader visual surface contract', () => {
     // 面板控件与持久化都在
     expect(source).toContain('nightSchedule: { ...nightSchedule.value }')
     expect(source).toContain('restReminderMinutes: restReminderMinutes.value')
+    // 自动赋值与用户操作要能区分：标记在赋值前后置位，否则手动选的夜间会被当成自动的丢掉。
+    expect(source).toContain('let applyingNightAuto = false')
+    expect(source).toContain("{ flush: 'sync' }")
+    // 时间输入走草稿，失焦才提交，逐字符输入不会被规范化回退。
+    expect(source).toContain('nightStartDraft')
+    expect(source).toContain('commitNightClock')
+    // KeepAlive 下切页保活：只在阅读器激活时累计久坐分钟。
+    expect(source).toContain('if (!readerActive.value) return')
+    // 时段字段改动也要触发保存（ref 本身没换）。
+    expect(source).toContain('${nightSchedule.value.enabled}|${nightSchedule.value.start}|${nightSchedule.value.end}')
     expect(source).toContain('定时夜间')
     expect(source).toContain('久坐提醒')
   })

@@ -35,6 +35,7 @@ import type {
   ReadingProgress,
   TtsPosition,
   ReaderTheme,
+  ReaderNightSchedule,
 } from '@shared/types'
 import {
   approximateBookRatio,
@@ -415,6 +416,16 @@ const restReminderMinutes = ref(DEFAULT_READER_PREFS.restReminderMinutes ?? 0)
 /** 定时夜间是否已经接管过主题；窗口内用户手动改回浅色后本窗口不再抢。 */
 const nightAutoApplied = ref(false)
 const nightAutoSuppressed = ref(false)
+/** 时间输入的草稿：逐字符输入时不能拿上一次的值去规范化，否则永远改不动。 */
+const nightStartDraft = ref(nightSchedule.value.start)
+const nightEndDraft = ref(nightSchedule.value.end)
+
+function commitNightClock(field: 'start' | 'end'): void {
+  const draft = field === 'start' ? nightStartDraft : nightEndDraft
+  const committed = normalizeClockText(draft.value, nightSchedule.value[field])
+  nightSchedule.value[field] = committed
+  draft.value = committed
+}
 /** 已注册到 document.fonts 的自定义字体；换字体或清空时撤下旧的。 */
 let loadedCustomFont: FontFace | null = null
 const alwaysShowTools = computed({
@@ -4760,7 +4771,7 @@ watch(
 )
 
 watch(
-  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, realBookFontSize, realBookLineHeight, contentWidth, paragraphSpacing, paragraphIndent, focusMode, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity, pageMargin, letterSpacing, customBackground, customFontName, nightSchedule, restReminderMinutes],
+  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, realBookFontSize, realBookLineHeight, contentWidth, paragraphSpacing, paragraphIndent, focusMode, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity, pageMargin, letterSpacing, customBackground, customFontName, () => `${nightSchedule.value.enabled}|${nightSchedule.value.start}|${nightSchedule.value.end}`, restReminderMinutes],
   () => {
     if (!prefsReady.value) return
     scheduleReaderPrefsSave()
@@ -4857,7 +4868,9 @@ function tickNightSchedule(now: Date): void {
     nightAutoSuppressed.value = false
     if (nightAutoApplied.value) {
       nightAutoApplied.value = false
+      applyingNightAuto = true
       theme.value = manualTheme.value
+      applyingNightAuto = false
     }
     return
   }
@@ -4868,7 +4881,9 @@ function tickNightSchedule(now: Date): void {
     return
   }
   nightAutoApplied.value = true
+  applyingNightAuto = true
   theme.value = manualTheme.value === 'weread-light' ? 'weread-night' : 'night'
+  applyingNightAuto = false
 }
 
 function tickRestReminder(): void {
@@ -4876,7 +4891,9 @@ function tickRestReminder(): void {
     restAccumulatedMinutes = 0
     return
   }
-  // 后台窗口不算阅读时间：看不见正文时不计分钟。
+  // 切到书库 / 设置页时 KeepAlive 保活，正文不在屏幕上：不算阅读时间。
+  if (!readerActive.value) return
+  // 后台窗口同理。
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
   restAccumulatedMinutes += 1
   if (restAccumulatedMinutes < restReminderMinutes.value) return
@@ -4901,19 +4918,21 @@ function stopReaderTicker(): void {
 }
 
 // 用户手动改主题：记成手动主题；定时夜间已接管而用户又改回浅色时，本窗口不再抢。
+// sync：自动赋值与用户操作要在同一个 tick 里区分，否则标记已经复位就分不清了。
+let applyingNightAuto = false
 watch(theme, (value) => {
-  const byNightAuto = nightAutoApplied.value && isDarkReadingTheme.value
-  if (!byNightAuto) {
-    manualTheme.value = value
-    if (nightAutoApplied.value && !isDarkReadingTheme.value) {
-      nightAutoApplied.value = false
-      nightAutoSuppressed.value = true
-    }
+  if (applyingNightAuto) return
+  manualTheme.value = value
+  if (nightAutoApplied.value && !isDarkReadingTheme.value) {
+    nightAutoApplied.value = false
+    nightAutoSuppressed.value = true
   }
-})
+}, { flush: 'sync' })
 
 // 定时设置改动后立即对一次表，不用等到下一分钟。
 watch(nightSchedule, () => {
+  nightStartDraft.value = nightSchedule.value.start
+  nightEndDraft.value = nightSchedule.value.end
   nightAutoSuppressed.value = false
   tickNightSchedule(new Date())
 }, { deep: true })
@@ -5525,10 +5544,10 @@ onUnmounted(() => {
               <div class="control-label"><n-switch v-model:value="nightSchedule.enabled" /> 到点自动切夜间</div>
               <div v-if="nightSchedule.enabled" class="option-grid two" role="group" aria-label="定时夜间时段">
                 <label class="control-label" style="display:flex;align-items:center;gap:6px">开始
-                  <n-input :value="nightSchedule.start" size="small" placeholder="22:00" aria-label="夜间开始时间" style="width:84px" @update:value="(v: string) => { nightSchedule.start = normalizeClockText(v, nightSchedule.start) }" />
+                  <n-input v-model:value="nightStartDraft" size="small" placeholder="22:00" aria-label="夜间开始时间" style="width:84px" @blur="commitNightClock('start')" @keyup.enter="commitNightClock('start')" />
                 </label>
                 <label class="control-label" style="display:flex;align-items:center;gap:6px">结束
-                  <n-input :value="nightSchedule.end" size="small" placeholder="07:00" aria-label="夜间结束时间" style="width:84px" @update:value="(v: string) => { nightSchedule.end = normalizeClockText(v, nightSchedule.end) }" />
+                  <n-input v-model:value="nightEndDraft" size="small" placeholder="07:00" aria-label="夜间结束时间" style="width:84px" @blur="commitNightClock('end')" @keyup.enter="commitNightClock('end')" />
                 </label>
               </div>
               <div class="control-label">时间写 24 小时制 HH:mm，可跨零点（22:00 → 07:00）；时段内手动切回浅色，本时段不再自动切</div>
