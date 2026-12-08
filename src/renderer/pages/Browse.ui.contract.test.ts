@@ -62,6 +62,9 @@ describe('Browse toolbar and drawer contract', () => {
     expect(source).toContain(':height="240"')
     expect(source).toContain('showPreview.value ? 430 : showProgress.value ? 240 : 0')
     expect(source).toContain('watch(showProgress, reportBounds)')
+    // 听书浮层压不过原生视图：听书时网页视图要让出底部一条，否则按钮点不到
+    expect(source).toContain('ttsBridge.state.active ? TTS_BAR_INSET : 0')
+    expect(source).toContain('watch(() => ttsBridge.state.active, reportBounds)')
     expect(source).toContain('if (r.width < 8 || r.height < 8) return')
     expect(source).toContain('window.api.browse.setBounds({')
     expect(source).toContain('v-if="downloading"')

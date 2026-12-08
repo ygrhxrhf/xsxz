@@ -10,6 +10,8 @@ const LibraryPage = defineAsyncComponent(() => import('./pages/Library.vue'))
 const ReaderPage = defineAsyncComponent(() => import('./pages/Reader.vue'))
 const SettingsPage = defineAsyncComponent(() => import('./pages/Settings.vue'))
 import type { DownloadProgress } from '@shared/types'
+import TtsFloatBar from './components/TtsFloatBar.vue'
+import { ttsBridge } from './pages/ttsBridge'
 
 type Tab = 'browse' | 'library' | 'reader' | 'settings'
 
@@ -21,6 +23,8 @@ const browsePrefillUrl = ref('')
 const browsePrefillNonce = ref(0)
 const browsePrefillReading = ref(false)
 const dlRunning = ref<DownloadProgress | null>(null)
+// 只在离开阅读页时挂浮层：停在阅读页时工具面板自己就有完整控制。
+const ttsBarVisible = computed(() => ttsBridge.state.active && tab.value !== 'reader')
 let unsubProgress: (() => void) | null = null
 
 const tabs: { id: Tab; label: string; iconPaths: string[] }[] = [
@@ -318,6 +322,7 @@ onUnmounted(() => {
             @change-skin="onChangeSkin"
           />
           </KeepAlive>
+          <TtsFloatBar v-if="ttsBarVisible" @open="tab = 'reader'" />
         </section>
       </div>
     </n-message-provider>

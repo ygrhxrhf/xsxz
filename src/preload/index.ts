@@ -113,6 +113,11 @@ const api = {
     synthesize: (requestId: string, text: string, voice?: string) =>
       ipcRenderer.invoke('tts.synthesize', { requestId, text, voice }) as Promise<Uint8Array>,
     cancel: (requestId: string) => ipcRenderer.invoke('tts.cancel', { requestId }) as Promise<{ ok: true }>,
+    /** 全局媒体键（播放/暂停、上一段、下一段）。返回退订函数，页面卸载时用。 */
+    onMediaKey: (handler: (action: import('../shared/ttsMediaKey').TtsMediaKeyAction) => void) =>
+      on('tts.mediaKey', handler),
+    /** 开播占住系统媒体键，停播还回去；暂停仍算在听，别调这里。 */
+    setMediaKeys: (enabled: boolean) => ipcRenderer.invoke('tts.setMediaKeys', { enabled }) as Promise<{ ok: true }>,
   },
   browse: {
     load: (url: string) => ipcRenderer.invoke('browse.load', { url }),
