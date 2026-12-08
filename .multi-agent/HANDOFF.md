@@ -1,5 +1,15 @@
 # HANDOFF
 
+## 经典模式差距 P6：定时夜间与久坐提醒（2026-12-02 实现，2026-12-08 推送）
+
+- 契约：`ReaderPrefs.nightSchedule`（`"HH:mm"`，跨零点、起止同值 = 空窗口）与 `restReminderMinutes`（0 关、5–120）；`DEFAULT_READER_PREFS` 与 `normalizeReaderPrefs` 逐项修复，`docs/disk-schema.md` 同步。
+- 纯逻辑：`src/shared/readerSchedule.ts`（解析 / 规范化 / 窗口判断 / 是否该夜间）。
+- 接线：Reader 分钟级心跳（挂载启动、卸载清理）；进窗切夜间并记住手动主题、出窗还原、窗口内手动改浅色则本窗口不再抢；久坐提醒只在可见时累计分钟，到点轻提示。
+- 面板：背景面板「定时夜间」（开关 + 起止时间）与「久坐提醒」（0–120 分钟滑块）。
+- 已验证证据：typecheck 0；全量 248 文件 / 2641 条全绿；build 0。
+- 下一步第一条命令：开 PR（capy/p6 → master，auto-merge squash）；随后 P7（听书分角色 + 媒体键，可选）。
+- 未验证项：Electron 真机手测（跨零点切换、提醒弹出）与 P1/P2/P4/P4.5/P5 累积手测未做。
+
 ## 经典模式差距 P5：标注导出 Markdown 与金句卡片（2026-12-02，已合并 95ec72e7）
 
 - 新增两个 IPC（协调者补丁）：`annotations.exportMarkdown({ bookId, destDir })`（write/dry-run）与 `dialog.saveImage({ dataUrl, defaultName })`（不暴露，只收 PNG data URL）。preload、`docs/ipc-contract.md`、`agentCapabilities`、`docs/agent-integration-design.md` §4 四处已同步。
