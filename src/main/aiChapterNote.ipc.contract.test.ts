@@ -127,7 +127,7 @@ describe('本章笔记的类型与 preload 表面', () => {
   })
 
   it('过期判定只出现在 current 上，列表条目不带 stale', async () => {
-    const types = await readFile(new URL('../shared/types.ts', import.meta.url), 'utf-8')
+    const types = await readFile(new URL('../shared/types/ai.ts', import.meta.url), 'utf-8')
     const start = types.indexOf('export type AiChapterNotesResult')
     expect(start).toBeGreaterThanOrEqual(0)
     const block = types.slice(start, types.indexOf('\nexport ', start + 1))

@@ -27,7 +27,7 @@ describe('assistant budget transparency IPC contract', () => {
     const [preload, reader, types] = await Promise.all([
       readFile(new URL('../preload/index.ts', import.meta.url), 'utf-8'),
       readFile(new URL('../renderer/pages/Reader.vue', import.meta.url), 'utf-8').then((s) => s.replace(/\r\n/g, '\n')),
-      readFile(new URL('../shared/types.ts', import.meta.url), 'utf-8'),
+      readFile(new URL('../shared/types/ai.ts', import.meta.url), 'utf-8'),
     ])
     expect(types).toContain('export interface AiBudgetEvent')
     expect(preload).toContain("onBudget: (handler: (payload: AiBudgetEvent) => void) => on('ai.budget', handler)")
