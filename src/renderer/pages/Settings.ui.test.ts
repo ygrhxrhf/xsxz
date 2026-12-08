@@ -31,8 +31,14 @@ function settingsHarness(active = ref(true)) {
   })
 }
 
+/**
+ * 提示词编辑框：设置页现在不止一个 textarea（听书还带「角色音色」多行框），
+ * 所以按卡片定位 AI 配置里那个，而不是抓 DOM 里第一个。
+ */
 function textarea(): HTMLTextAreaElement {
-  const match = document.querySelector('textarea')
+  const card = [...document.querySelectorAll('.settings-card')]
+    .find((item) => (item.textContent ?? '').includes('AI 配置'))
+  const match = card?.querySelector('textarea')
   if (!match) throw new Error('textarea not found')
   return match
 }

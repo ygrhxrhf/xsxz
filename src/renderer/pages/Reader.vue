@@ -147,6 +147,7 @@ import {
 import { SEL_ACTION_ICON, useReaderSelection } from './readerSelection'
 import { renderQuoteCardPng } from './quoteCard'
 import { isNightNow, normalizeClockText } from '@shared/readerSchedule'
+import { voiceForSpeaker } from '@shared/ttsRoles'
 import { useReaderAssistant, fetchCachedChapterMindmap, requestChapterAiMindmap } from './readerAssistant'
 import { selectionRangeOffsets } from './selectionOffsets'
 import type { Annotation, BookSearchHit } from '@shared/types'
@@ -546,6 +547,12 @@ let prefsFailureNotified = false
 const ttsRate = ref(1)
 const ttsAutoNext = ref(true)
 const ttsSource = ref<'system' | 'online'>('system')
+/** 分角色音色表：角色名 → 在线音色；空表等于不分角色。 */
+const ttsRoleVoices = ref<Record<string, string>>({})
+/** 本章的段落下标 → 说话人；只在在线语音且配了角色音色时才标。 */
+const ttsRoleMap = ref<Record<number, string>>({})
+const ttsRoleChapterId = ref('')
+const ttsRoleCount = computed(() => new Set(Object.values(ttsRoleMap.value)).size)
 const ttsVoiceURI = ref('')
 const ttsVoices = ref<SpeechSynthesisVoice[]>([])
 const ttsSavedPosition = ref<TtsPosition | null>(null)
@@ -789,7 +796,12 @@ const {
   onChapterEnd: () => continueTtsChapter(),
   source: () => ttsSource.value,
   voiceURI: () => ttsVoiceURI.value,
-  synthesize: (requestId, text) => window.api.tts.synthesize(requestId, text),
+  synthesize: (requestId, text, voice) => window.api.tts.synthesize(requestId, text, voice),
+  voiceForParagraph: (index) => {
+    const speaker = ttsRoleMap.value[index]
+    if (!speaker) return undefined
+    return voiceForSpeaker(speaker, ttsRoleVoices.value, '') || undefined
+  },
   cancelSynthesis: (requestId) => { void window.api.tts.cancel(requestId) },
   onParagraphStart: saveTtsParagraph,
 })
@@ -800,6 +812,7 @@ async function continueTtsChapter() {
   try {
     await openChapter(next, 0, undefined, true)
     if (!chapterReady.value) { message.warning('下一章尚不可读，已停止听书'); ttsStop(); return }
+    if (needsTtsRoles()) await ensureTtsRoles()
     ttsStart(0, true)
   } catch {
     message.error('下一章加载失败，已停止听书')
@@ -807,8 +820,48 @@ async function continueTtsChapter() {
   }
 }
 
-function ttsStartCurrent() { if (chapterReady.value) ttsStart(Math.max(0, viewportCenterPara.value)) }
-function ttsStartBeginning() { if (chapterReady.value) ttsStart(0) }
+/**
+ * 分角色只在两条都满足时才做：在线语音（系统语音没有多音色）、且用户配了角色音色。
+ * 标注失败不打断听书——整章按旁白读仍然是可用体验。
+ */
+async function ensureTtsRoles(): Promise<void> {
+  const bookId = book.value?.id
+  const chapter = currentChapter.value
+  ttsRoleMap.value = {}
+  ttsRoleChapterId.value = ''
+  if (!bookId || !chapter) return
+  if (ttsSource.value !== 'online' || !Object.keys(ttsRoleVoices.value).length) return
+  // 通道缺失（旧版主进程 / 测试桩）与请求失败都按「不标角色」处理，绝不阻断朗读。
+  let res: Awaited<ReturnType<typeof window.api.ai.ttsRoles>> | null = null
+  try {
+    res = await window.api.ai.ttsRoles(bookId, chapter.id)
+  } catch {
+    res = null
+  }
+  if (!res?.ok) return
+  if (currentChapter.value?.id !== chapter.id) return
+  if (ttsSource.value !== 'online') return
+  const map: Record<number, string> = {}
+  for (const item of res.roles) map[item.paragraphIndex] = item.speaker
+  ttsRoleMap.value = map
+  ttsRoleChapterId.value = chapter.id
+}
+
+/** 需不需要先标角色：只有在线语音 + 配了角色音色才要。不需要时保持同步启动，别给播放加一次微任务延迟。 */
+function needsTtsRoles(): boolean {
+  return ttsSource.value === 'online' && Object.keys(ttsRoleVoices.value).length > 0
+}
+
+async function ttsStartCurrent() {
+  if (!chapterReady.value) return
+  if (needsTtsRoles()) await ensureTtsRoles()
+  ttsStart(Math.max(0, viewportCenterPara.value))
+}
+async function ttsStartBeginning() {
+  if (!chapterReady.value) return
+  if (needsTtsRoles()) await ensureTtsRoles()
+  ttsStart(0)
+}
 async function ttsContinueSaved() {
   const position = ttsSavedPosition.value
   if (!book.value || !position) { ttsStartCurrent(); return }
@@ -4124,6 +4177,7 @@ async function loadPrefs() {
   ttsAutoNext.value = s.tts?.autoNextChapter ?? true
   ttsSource.value = s.tts?.source === 'online' ? 'online' : 'system'
   ttsVoiceURI.value = s.tts?.systemVoiceURI ?? ''
+  ttsRoleVoices.value = { ...(s.tts?.roleVoices ?? {}) }
   recapLength.value = s.ai?.recapLength ?? 'standard'
   autoFollowEnabled.value = s.ai?.autoReadingFollow ?? false
   aiServiceOrigin.value = displayAiServiceOrigin(s.baseUrl)

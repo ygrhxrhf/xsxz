@@ -15,6 +15,6 @@ export function registerTtsIpc(register: IpcRegistrar): void {
     await writeTtsPosition(args.bookId, args.position)
     return { ok: true }
   })
-  register('tts.synthesize', async (_e, args: { requestId: string; text: string }) => synthesizeTts(args.requestId, args.text))
+  register('tts.synthesize', async (_e, args: { requestId: string; text: string; voice?: string }) => synthesizeTts(args.requestId, args.text, args.voice))
   register('tts.cancel', (_e, { requestId }: { requestId: string }) => { cancelTts(requestId); return { ok: true } })
 }

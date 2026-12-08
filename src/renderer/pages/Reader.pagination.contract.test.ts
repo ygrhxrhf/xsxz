@@ -65,6 +65,7 @@ const EXISTING_API_CHANNELS = new Set([
   'window.api.library.searchInBook',
   'window.api.library.setProgress',
   'window.api.library.updateChapterBody',
+  'window.api.ai.ttsRoles',
   'window.api.settings.get',
   'window.api.dialog.openDirectory',
   'window.api.dialog.saveImage',

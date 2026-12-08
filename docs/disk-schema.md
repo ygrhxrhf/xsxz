@@ -547,7 +547,8 @@
     "systemVoiceURI": "",
     "onlineEndpoint": "",
     "onlineModel": "",
-    "onlineVoice": ""
+    "onlineVoice": "",
+    "roleVoices": { "林月如": "verse" }
   },
   "appearance": {
     "skin": "light"
@@ -596,7 +597,8 @@
 - `coverGen` 保存 AI 封面生成偏好：`enabled`（默认 `true`）与 `autoOnImport`（默认 `true`）只接受布尔值；`baseUrl` 只接受 http(s) 并去掉尾部斜杠，留空或非法即「沿用 AI 的地址」；`model` 为非空字符串（默认 `gpt-image-1`，超长截断到 100 字符）；`size` 只接受 `1024x1536` / `1024x1024` / `768x1024`（默认 `1024x1536`）；`style` 默认给一段竖版构图说明，超长截断到 200 字符。保存时逐字段合并，非法值回退**当前有效值**而不是默认值。图片 Key 可选 `coverGenApiKeyEnc`（`coverGenApiKey` 提交后加密落盘，空串清除），未配置时回退 AI 的 `apiKeyEnc`；两者都只在主进程解密，`getSettings` 只回 `coverGenKeyConfigured` 布尔。图片请求只发提示词（书名/题材/梗概），不带正文全文；本字段只影响封面，不影响其他 AI 功能。
 - `appearance.skin` 取值 `light`（浅色，默认）/ `dark`（深色）。旧 `paper`、`white`、`sakura`、`minimal` 读入为 `light`，旧 `night` 读入为 `dark`；非法值回退 `light`。读取迁移不改动其他设置，下一次保存外观时写入正式值。
 - `reader.fontSize` 为 12–36 的有限数值，默认 18；`reader.lineHeight` 为 1.2–3.0 的有限数值，默认 1.8。越界值夹紧，NaN/Infinity 或非数值回退默认。
-- `reader.theme` 取值 `paper`（默认）/ `sepia` / `gray` / `night` / `weread-light` / `weread-night`（后两个为微信读书风格外观包）；`reader.fontFamily` 取值 `serif`（默认）/ `system` / `mono`；`reader.contentWidth` 取值 `narrow` / `medium`（默认）/ `wide`；`reader.paragraphSpacing` 取值 `compact` / `normal`（默认）/ `relaxed`；`reader.paragraphIndent` 为布尔值，默认 `true`；`reader.focusMode` 取值 `off`（默认）/ `one` / `three` / `five`；`reader.readingMode` 取值 `scroll`（默认）/ `screen`；`reader.bookView` 取值 `classic`（默认）/ `sheet` / `realbook`；`reader.sheetColumns` 取值 `single` / `double`（默认 `double`，只影响 `bookView === 'sheet'`）。`reader.nightSchedule` 为 `{ enabled: boolean; start: "HH:mm"; end: "HH:mm" }`，缺省 `{ enabled: false, start: "22:00", end: "07:00" }`，时间非法逐项回退缺省，支持跨零点、起止同值视为空窗口；`reader.restReminderMinutes` 为久坐提醒间隔（`0` 关闭，其余夹到 5–120 分钟），缺省 `0`。非法字段逐项回退，不影响其他合法设置。缺失或非法的 `focusMode` 回退 `off`。缺失或非法的 `readingMode` 回退 `scroll`。缺失或非法的 `bookView` 回退 `classic`（旧设置文件无此字段即经典模式）。缺失或非法的 `sheetColumns` 回退 `double`（旧设置文件无此字段即双栏）。
+- `reader.theme` 取值 `paper`（默认）/ `sepia` / `gray` / `night` / `weread-light` / `weread-night`（后两个为微信读书风格外观包）；`reader.fontFamily` 取值 `serif`（默认）/ `system` / `mono`；`reader.contentWidth` 取值 `narrow` / `medium`（默认）/ `wide`；`reader.paragraphSpacing` 取值 `compact` / `normal`（默认）/ `relaxed`；`reader.paragraphIndent` 为布尔值，默认 `true`；`reader.focusMode` 取值 `off`（默认）/ `one` / `three` / `five`；`reader.readingMode` 取值 `scroll`（默认）/ `screen`；`reader.bookView` 取值 `classic`（默认）/ `sheet` / `realbook`；`reader.sheetColumns` 取值 `single` / `double`（默认 `double`，只影响 `bookView === 'sheet'`）。`tts.roleVoices` 为分角色听书的「角色名 → 在线音色」映射（键 ≤12 字、值 ≤120 字符、最多 40 条，坏项逐条丢弃）；旁白固定用 `onlineVoice`，未配置的角色回落到旁白音色，缺省无此字段即不分角色。
+`reader.nightSchedule` 为 `{ enabled: boolean; start: "HH:mm"; end: "HH:mm" }`，缺省 `{ enabled: false, start: "22:00", end: "07:00" }`，时间非法逐项回退缺省，支持跨零点、起止同值视为空窗口；`reader.restReminderMinutes` 为久坐提醒间隔（`0` 关闭，其余夹到 5–120 分钟），缺省 `0`。非法字段逐项回退，不影响其他合法设置。缺失或非法的 `focusMode` 回退 `off`。缺失或非法的 `readingMode` 回退 `scroll`。缺失或非法的 `bookView` 回退 `classic`（旧设置文件无此字段即经典模式）。缺失或非法的 `sheetColumns` 回退 `double`（旧设置文件无此字段即双栏）。
 - `reader.handwritingFont` 取值 `none`（默认，批注与正文同体）/ `kai` / `xingshu`，只影响批注呈现，不参与正文字体与分页量测；缺失或非法回退 `none`。
 - `reader.showInlineNotes` 为布尔值，默认 `true`：控制真实书籍页面上带 `note` 的划线是否以批注卡片进入正文流；缺失或非法回退 `true`。关闭只隐藏批注卡片，`annotations.json` 里的 `highlight.note` 与划线底色原样保留，不新增磁盘字段。
 - `reader.dim` 为护眼压暗百分比（正文区黑色遮罩的不透明度），有限数值四舍五入并夹紧到 0–70，默认 `0`（关）；缺失/非数值回退 `0`。旧设置无此字段时按 `0` 启动，不改变其他偏好。

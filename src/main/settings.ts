@@ -408,6 +408,24 @@ function normalizeReaderBackground(value: unknown): ReaderPrefs['customBackgroun
   return undefined
 }
 
+
+/** 分角色音色：只收「短角色名 → 音色 id」，坏键坏值整条丢弃，最多 40 条。 */
+export function normalizeRoleVoices(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const out: Record<string, string> = {}
+  let count = 0
+  for (const [speaker, voice] of Object.entries(value as Record<string, unknown>)) {
+    if (count >= 40) break
+    const name = speaker.trim()
+    if (!name || name.length > 12 || typeof voice !== 'string') continue
+    const id = voice.trim()
+    if (!id || id.length > 120) continue
+    out[name] = id
+    count += 1
+  }
+  return count ? out : undefined
+}
+
 /** 网页阅读模式偏好：只做夹紧与默认，不因为单项非法丢弃其他设置。 */
 export function normalizeWebReadingPrefs(value: unknown): WebReadingPrefs {  const prefs = readRecord(value)
   return {
@@ -595,6 +613,7 @@ export async function getSettings(): Promise<Settings> {
       onlineEndpoint: typeof tts.onlineEndpoint === 'string' ? tts.onlineEndpoint : '',
       onlineModel: typeof tts.onlineModel === 'string' ? tts.onlineModel : '',
       onlineVoice: typeof tts.onlineVoice === 'string' ? tts.onlineVoice : '',
+      roleVoices: normalizeRoleVoices(tts.roleVoices),
       onlineKeyConfigured: ttsKeyUsable,
     },
     appearance: {
@@ -732,6 +751,7 @@ export async function updateSettings(update: SettingsUpdate | null | undefined):
     for (const field of ['systemVoiceURI', 'onlineEndpoint', 'onlineModel', 'onlineVoice'] as const) {
       if (typeof incoming[field] === 'string') next[field] = incoming[field].trim()
     }
+    if (incoming.roleVoices !== undefined) next.roleVoices = normalizeRoleVoices(incoming.roleVoices)
     raw.tts = next
   }
   if (typeof patch.ttsApiKey === 'string') {

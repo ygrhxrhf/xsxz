@@ -934,6 +934,11 @@ export interface TtsPrefs {
   onlineVoice: string
   /** 在线密钥只存在主进程；此字段不含明文。 */
   onlineKeyConfigured: boolean
+  /**
+   * 分角色音色：角色名 → 在线音色 id。旁白固定用 `onlineVoice`；
+   * 没配的角色回落到旁白音色。缺省无（等于不分角色）。
+   */
+  roleVoices?: Record<string, string>
 }
 
 /** 应用界面外观：浅色 / 深色；阅读正文主题独立保存。 */

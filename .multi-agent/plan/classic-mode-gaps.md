@@ -138,9 +138,9 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ### P7 听书升级：对白分角色 + 离开阅读页的控制（G8，规模最大，标「可选」）
 
-- [ ] 1. 设计：对白分角色只在**在线 TTS** 路径启用——AI 管道（复用 `src/main/ai.ts` 现有频道模式）按已读边界内当前章正文标注说话人（引号对白 → 旁白/角色名），渲染端把段拆成角色片段、按角色映射到用户配置的多组在线音色；用户未配置多音色时整体回退现状。媒体键与离开阅读页：Electron `globalShortcut` 注册播放/暂停/上一段/下一段（Windows 可行、无 native 模块），TTS 播放时最小化到其他页面保留浮动控制条
+- [x] 1. 设计：对白分角色只在**在线 TTS** 路径启用——AI 管道（复用 `src/main/ai.ts` 现有频道模式）按已读边界内当前章正文标注说话人（引号对白 → 旁白/角色名），渲染端把段拆成角色片段、按角色映射到用户配置的多组在线音色；用户未配置多音色时整体回退现状。媒体键与离开阅读页：Electron `globalShortcut` 注册播放/暂停/上一段/下一段（Windows 可行、无 native 模块），TTS 播放时最小化到其他页面保留浮动控制条
       - 验：设计结论（含否掉的系统级 MediaSession 方案原因：Electron webContents 支持度不稳）写入本文件 P7 开发记录
-- [ ] 2. 契约补丁：新增 AI 角色标注频道 + 设置页多音色配置字段（`types.ts` / `docs/` 同步，协调者执行）
+- [x] 2. 契约补丁：新增 AI 角色标注频道 + 设置页多音色配置字段（`types.ts` / `docs/` 同步，协调者执行）
       - 验：`npm run typecheck`；契约测试通过
 - [ ] 3. 实现：AI 频道 + TTS 管道分段 + 浮动控制条 + 媒体键注册（生命周期绑定 TTS 启停）
       - 验：`npm run typecheck`
@@ -186,8 +186,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：P6 完成并合并（capy#46 → 13013ca2，三轮共 8 条评审修复后通过）；P1/P2/P4/P4.5/P5/P6 全部落地
-- 下一步第一条命令：按 P7.1（听书分角色与媒体键设计）开工——P7 在计划里标「可选」，开工前先与用户确认是否要做
+- 状态：P7a（分角色朗读）已实现并验证，capy/p7 待开 PR；P7b（媒体键 + 浮动控制条）未开工
+- 下一步第一条命令：开 PR（capy/p7 → master，auto-merge squash）；随后按 P7b 做媒体键
 - 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航、P4 四项排版扩展两视图、P4.5 外观包浅/夜截图）
 
 ## P2 开发记录
@@ -226,6 +226,19 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 6. Esc 收导航抢在 marks/目录/工具面板之前 → hitNav 分支移到 closeTopReaderOverlay 弹层链末位，无弹层时的 Esc 收浮层走 onOverlayEscapeCapture。
 - 验证：typecheck 0；定向 14 条过；2 条线程 resolved。
 
+## P7 开发记录
+
+**2026-12-08（P7a 分角色朗读，capy/p7 → master）**
+
+- 范围拆分：P7 原计划一次包含「分角色 + 媒体键 + 浮动控制条」。本轮先落**分角色朗读**（P7a），媒体键与浮层单列 P7b；浮层另需把播放状态提到 App 层，工作量与风险都和分角色不同量级。
+- 契约补丁（协调者通道）：`TtsPrefs` 新增 `roleVoices?: Record<string, string>`（角色名 → 在线音色，键 ≤12 字、值 ≤120 字符、最多 40 条）；`tts.synthesize` 请求加可选 `voice`（音色进缓存键，换角色不复用旁白音频）；新增频道 `ai.ttsRoles({ bookId, chapterId })`。preload、`docs/ipc-contract.md`、`agentCapabilities`、`docs/agent-integration-design.md` §4、`docs/disk-schema.md` 五处同步。
+- 纯逻辑：`src/shared/ttsRoles.ts`——`parseTtsRoleAssignments`（收 `{roles:[...]}` 与裸数组，越界/空名/超长名整条丢弃，去引号书名号）、`voiceForSpeaker`（旁白与未配置角色回落 `onlineVoice`）、`parseRoleVoicesText` / `formatRoleVoicesText`（设置页多行「角色=音色」往返）。
+- 主进程：`src/main/aiTtsRoles.ts` 用 `runAiTaskCompletion`（新 task `ttsRoles`，fast + 4k 输出）把本章编号段落交给模型，只回收说话人；解析失败不报错，按旁白朗读。频道读章节正文后调用并累计用量。
+- 渲染端：只在「在线语音 + 配了角色音色」时才在开播前标注（`needsTtsRoles()`），系统语音保持同步启动、不加微任务延迟；标注失败静默回退；换章继续听书时重新标注。`useTts` 增加 `voiceForParagraph`，按段把音色透传给 `synthesize`。
+- 设置页：在线听书卡片新增「角色音色」多行输入，保存时解析成映射，回填时格式化。
+- 测试：`src/shared/ttsRoles.test.ts` 8 条；`src/main/settings.test.ts` +1 条（`normalizeRoleVoices` 去坏行、限长、限 40 条）；`Reader.ttsStart.contract.test.ts` +1 条（仅在线+配了音色才标注、失败不阻断、按段音色接线）。
+- 验证：typecheck 0；全量 249 文件 / 2651 条全绿（`aiEvidenceIndex` 八百章用例在满并发下超时一次，单跑 6.4 秒通过，属已知机器超订）；build 0。
+- 遗留：媒体键与浮动控制条（P7b 未开工）；Electron 真机未验证分角色实际音色切换。
 ## P6 开发记录
 
 **2026-12-02 实现 / 2026-12-08 合并（PR capy#46，capy/p6 → master，已合并 13013ca2）**

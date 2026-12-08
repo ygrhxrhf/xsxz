@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, session, WebContentsView } from 'electron'
 import { generateChapterMindmap, MindmapError } from './aiMindmap'
+import { generateChapterTtsRoles } from './aiTtsRoles'
 import { join } from 'node:path'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import type { AiBookUsage, AiBudgetEstimate, AiChapterNote, AiCitation, AiJobStart, AiMaterialCoverage, AiPromptKind, AiRequestStage, AiUsage, BrowseReadingChapter, BrowseReadingPage, BrowseState, BrowseChapterLink, MirrorProgress, Settings, SiteRule } from '../shared/types'
@@ -2271,6 +2272,27 @@ function registerIpc(): void {
     }
   })
 
+  // 听书分角色：只标「第几段是谁」，不缓存（一次听书只调一次，换章重标）。
+  ipcMain.handle('ai.ttsRoles', async (_e, args: { bookId?: string; chapterId?: string }) => {
+    try {
+      if (typeof args?.bookId !== 'string' || typeof args?.chapterId !== 'string') {
+        return { ok: false, message: '参数无效' }
+      }
+      const chapter = await readChapter(args.bookId, args.chapterId)
+      if (!chapter.body.trim()) return { ok: false, message: '当前章节没有可标注的正文' }
+      const settings = await getSettings()
+      const apiKey = await getApiKey()
+      if (!apiKey) return { ok: false, message: '请先在设置中配置 API Key' }
+      const { result, usage } = await generateChapterTtsRoles(
+        trustedAiConfig(settings, apiKey),
+        { title: chapter.title, text: chapter.body },
+      )
+      await persistAiUsage(args.bookId, usage)
+      return { ok: true, roles: result.roles, speakerCount: result.speakerCount }
+    } catch (e: unknown) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+  })
   ipcMain.handle('ai.generateMindmap', async (_e, args: {
     bookId: string
     chapterId: string

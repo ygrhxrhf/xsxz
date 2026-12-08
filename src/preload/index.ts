@@ -110,7 +110,8 @@ const api = {
   tts: {
     getPosition: (bookId: string) => ipcRenderer.invoke('tts.getPosition', { bookId }) as Promise<TtsPosition | null>,
     setPosition: (bookId: string, position: TtsPosition) => ipcRenderer.invoke('tts.setPosition', { bookId, position }) as Promise<{ ok: true }>,
-    synthesize: (requestId: string, text: string) => ipcRenderer.invoke('tts.synthesize', { requestId, text }) as Promise<Uint8Array>,
+    synthesize: (requestId: string, text: string, voice?: string) =>
+      ipcRenderer.invoke('tts.synthesize', { requestId, text, voice }) as Promise<Uint8Array>,
     cancel: (requestId: string) => ipcRenderer.invoke('tts.cancel', { requestId }) as Promise<{ ok: true }>,
   },
   browse: {
@@ -558,6 +559,10 @@ const api = {
       ipcRenderer.invoke('ai.test', opts) as Promise<{ ok: boolean; text?: string; message?: string }>,
     listModels: (baseUrl?: string) =>
       ipcRenderer.invoke('ai.listModels', { baseUrl }) as Promise<AiModelsResult>,
+    ttsRoles: (bookId: string, chapterId: string) =>
+      ipcRenderer.invoke('ai.ttsRoles', { bookId, chapterId }) as Promise<
+        { ok: true; roles: Array<{ paragraphIndex: number; speaker: string }>; speakerCount: number } | { ok: false; message: string }
+      >,
     summarizeChapter: (bookId: string, chapterId: string, confirmOverBudget = false) =>
       ipcRenderer.invoke('ai.summarizeChapter', { bookId, chapterId, confirmOverBudget }) as Promise<
         AiJobStart | { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate }

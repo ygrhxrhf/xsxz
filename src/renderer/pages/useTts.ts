@@ -33,7 +33,9 @@ export interface UseTtsOptions {
   onChapterEnd: () => void | Promise<void>
   source?: () => 'system' | 'online'
   voiceURI?: () => string
-  synthesize?: (requestId: string, text: string) => Promise<Uint8Array>
+  synthesize?: (requestId: string, text: string, voice?: string) => Promise<Uint8Array>
+  /** 分角色：按段给在线音色；没配或系统语音时忽略。 */
+  voiceForParagraph?: (index: number) => string | undefined
   cancelSynthesis?: (requestId: string) => void
   onParagraphStart?: (index: number) => void
 }
@@ -134,12 +136,12 @@ export function useTts(opts: UseTtsOptions) {
     catch { fail('系统语音启动失败', token) }
   }
 
-  async function playOnline(text: string, token: number, next: () => void): Promise<void> {
+  async function playOnline(text: string, token: number, next: () => void, voice?: string): Promise<void> {
     if (!opts.synthesize) { fail('在线语音不可用', token); return }
     const requestId = `${Date.now()}_${token}_${Math.random().toString(36).slice(2)}`
     currentRequest = requestId
     try {
-      const bytes = await opts.synthesize(requestId, text)
+      const bytes = await opts.synthesize(requestId, text, voice)
       if (token !== generation) return
       currentRequest = ''
       audioUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'audio/mpeg' }))
@@ -175,7 +177,7 @@ export function useTts(opts: UseTtsOptions) {
         return
       }
       const chunk = chunks[chunkIndex++]!
-      if ((opts.source?.() ?? 'system') === 'online') void playOnline(chunk, token, nextChunk)
+      if ((opts.source?.() ?? 'system') === 'online') void playOnline(chunk, token, nextChunk, opts.voiceForParagraph?.(index))
       else playSystem(chunk, token, nextChunk)
     }
     nextChunk()
