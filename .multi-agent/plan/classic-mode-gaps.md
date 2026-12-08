@@ -133,7 +133,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
       - 验：`npm run typecheck`
 - [x] 3. 测试：跨零点窗口判断纯函数单测；`Reader.visual.contract.test.ts` 扩展
       - 验：`npx vitest run`（相关文件）
-- [ ] 4. 提交 + PR：`feat(reader): 定时夜间与久坐提醒` → auto-merge squash
+- [x] 4. 提交 + PR：`feat(reader): 定时夜间与久坐提醒` → auto-merge squash
       - 验：PR 必需检查全绿
 
 ### P7 听书升级：对白分角色 + 离开阅读页的控制（G8，规模最大，标「可选」）
@@ -186,8 +186,8 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## 断点记录（每次停下前更新）
 
-- 状态：P6 已实现并验证，capy/p6 待开 PR；P1/P2/P4/P4.5/P5 已合并
-- 下一步第一条命令：开 PR（capy/p6 → master，auto-merge squash）；随后 P7（听书分角色 + 媒体键，可选）
+- 状态：P6 完成并合并（capy#46 → 13013ca2，三轮共 8 条评审修复后通过）；P1/P2/P4/P4.5/P5/P6 全部落地
+- 下一步第一条命令：按 P7.1（听书分角色与媒体键设计）开工——P7 在计划里标「可选」，开工前先与用户确认是否要做
 - 未验证项：Electron 真机手测（P1 剩余时间行、P2 命中导航、P4 四项排版扩展两视图、P4.5 外观包浅/夜截图）
 
 ## P2 开发记录
@@ -228,7 +228,7 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 
 ## P6 开发记录
 
-**2026-12-02（P6 实现，capy/p6 → master）**
+**2026-12-02 实现 / 2026-12-08 合并（PR capy#46，capy/p6 → master，已合并 13013ca2）**
 
 - 契约补丁（协调者通道）：`ReaderPrefs` 新增 `nightSchedule?: { enabled; start; end }`（`"HH:mm"`，跨零点可用、起止同值视为空窗口）与 `restReminderMinutes?: number`（0 = 关，其余夹 5–120）；`DEFAULT_READER_PREFS` 给缺省 `{ enabled: false, start: '22:00', end: '07:00' }` 与 `0`；`normalizeReaderPrefs` 逐项修复（非法时间回退缺省、单项非法不牵连另一项、提醒间隔夹紧取整）；`docs/disk-schema.md` 同步。
 - 纯逻辑：`src/shared/readerSchedule.ts`（`parseClockMinutes` / `normalizeClockText` / `isWithinNightWindow` / `isNightNow`）——左闭右开、跨零点按「晚于开始或早于结束」、起止同值 = 空窗口。
@@ -236,6 +236,14 @@ P1 → P2 → P3 → P4 → P4.5 → P5 → P6 → P7。P1/P2/P3 互不依赖、
 - 面板：背景面板新增「定时夜间」（开关 + 开始/结束 `HH:mm` 输入，非法输入即时回退）与「久坐提醒」（0–120 分钟滑块，5 分钟步进）。
 - 测试：`src/shared/readerSchedule.test.ts` 9 条（解析边界、普通窗口、跨零点、空窗口、NaN/非法、未启用）；`src/main/settings.test.ts` +2 条（时间字段缺省与逐项修复、提醒间隔夹紧）；`Reader.visual.contract.test.ts` +1 条（纯函数导入、启动/清理、手动主题优先、可见性判断、面板与持久化接线）。
 - 验证：typecheck 0；全量 vitest 全绿；build 0。
+
+**2026-12-08（P6 评审修复，Greptile 三轮共 8 条全修）**
+
+- 第一轮（5 条 P1/P2）：(a) KeepAlive 下切到书库/设置页仍在累计久坐分钟 → 改为 `readerActive` 门控；(b) 时间输入逐字符规范化会把输入打回 → 改草稿态 + 失焦/回车提交；(c) `ReaderNightSchedule` 类型没真正 import（.vue 不在 tsc 范围，替换被 CRLF 吃掉而静默失败）→ 补上；(d) 时段字段在 ref 内部改，保存 watcher 收不到 → 改字段级 getter；(e) 用户手动选的夜间被当成自动切换、出窗丢弃 → 显式 `applyingNightAuto` 标记 + `flush: 'sync'`。
+- 第二轮（2 条）：(f) 关掉定时开关时停在夜间 → 关闭分支立即还原手动主题；(g) 重启后把手动主题猜成浅色 → 见第三轮。
+- 第三轮（1 条）：(h) 根因是持久化的是「显示中的主题」，自动夜间一接管就把用户选择写没了 → `currentReaderPrefs()` 存 `nightAutoApplied ? manualTheme : theme`，落盘一律手动主题；同时删掉加载时「深色即自动」的猜测。
+- 验证（终版）：typecheck 0；renderer + shared 966 条全绿；build 0；8 条线程全部回复处置并 resolve；CI 里 `browseState.test.ts` 一次超时（本地单跑 7 条 2 秒全过）重跑后通过。
+- 环境备注：本机 git 走 `~/.gitconfig` 的 `127.0.0.1:65533` 代理；仓库本地曾把该代理覆盖成空导致误走直连，已删除覆盖。
 - 遗留：Electron 真机手测（跨零点自动切换、提醒弹一次）未做；定时夜间只在阅读器挂载期间判定，跨过窗口边界后需下一次心跳（≤1 分钟）才切换。
 ## P5 开发记录
 
