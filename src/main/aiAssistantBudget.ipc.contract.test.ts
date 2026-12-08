@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 
 describe('assistant budget transparency IPC contract', () => {
   it('publishes recap, memory, and evidence budgets without prompt text', async () => {
-    const source = await readFile(new URL('./index.ts', import.meta.url), 'utf-8')
+    const source = await readFile(new URL('./ipc/aiIpc.ts', import.meta.url), 'utf-8')
     const budgetHelper = await readFile(new URL('./aiBudget.ts', import.meta.url), 'utf-8')
-    expect(source).toContain("webContents.send('ai.budget', { jobId, task, budget })")
+    // sendAiBudget 帮手随 AI 运行时搬到了 src/main/aiRuntime.ts
+    const runtime = await readFile(new URL('./aiRuntime.ts', import.meta.url), 'utf-8')
+    expect(runtime).toContain("send('ai.budget', { jobId, task, budget })")
     expect(source.match(/sendAiBudget\(jobId, 'recap', plan\.budget\)/g)).toHaveLength(1)
     expect(source.match(/sendAiBudget\(jobId, 'chapterSummary', plan\.budget\)/g)).toHaveLength(1)
     expect(source.match(/sendAiBudget\(jobId, 'chapterNote', plan\.budget\)/g)).toHaveLength(1)
@@ -13,12 +15,12 @@ describe('assistant budget transparency IPC contract', () => {
     expect(source).toContain("sendAiBudget(jobId, 'qa', promptBudget(")
     expect(source).toContain("onRewriteStarted: (messages) => sendAiBudget(jobId, 'qa', promptBudget(")
     expect(source).toContain('buildEvidenceQueryRewriteMessages(question, history)')
-    expect(source).toContain("import { aiBudgetWarning, promptBudget } from './aiBudget'")
+    expect(source).toContain("import { aiBudgetWarning, promptBudget } from '../aiBudget'")
     expect(budgetHelper).toContain('batchCount: requestGroups.length')
     expect(source).toContain("'仅发送查询改写；0 条本地证据，未请求最终回答'")
     expect(source).toContain("memoryRequests.length ? undefined : '无模型请求'")
     expect(source).toContain('.sort((left, right) => left.index - right.index)')
-    expect(source).not.toMatch(/webContents\.send\('ai\.budget'[^\n]*(?:prompt|apiKey)/)
+    expect(source).not.toMatch(/deps\.send\('ai\.budget'[^\n]*(?:prompt|apiKey)/)
   })
 
   it('exposes a typed additive event and renders the fixed range copy', async () => {

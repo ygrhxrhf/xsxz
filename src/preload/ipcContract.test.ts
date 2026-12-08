@@ -5,7 +5,8 @@ const INVOKE = /ipcRenderer\.invoke\(\s*(["'])([\w.]+)\1/g
 const LISTEN = /\bon\(\s*(["'])([\w.]+)\1/g
 // 主进程注册有两种写法：index.ts 的 ipcMain.handle，以及抽到 core 模块的 register（见 src/main/ipc/）。
 const HANDLE = /(?:ipcMain\.handle|register)\(\s*(["'])([\w.]+)\1/g
-const SEND = /\.send\(\s*(["'])([\w.]+)\1/g
+// 主进程的推送有两种写法：webContents.send 与运行时注入的裸 send（见 src/main/aiRuntime.ts）。
+const SEND = /(?:\.send|(?<![\w.$])send)\(\s*(["'])([\w.]+)\1/g
 const DOC_ROW = /^\|\s*`([\w.]+)`\s*\|\s*(invoke|主→渲染)/gm
 
 function names(source: string, pattern: RegExp): string[] {

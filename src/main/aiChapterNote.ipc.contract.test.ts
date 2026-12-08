@@ -2,13 +2,13 @@ import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 
 /**
- * src/main/index.ts 在 vitest 下不可 import（它一加载就要求 Electron），
+ * src/main/ipc/aiIpc.ts 不可执行 import（它一加载就要求 Electron），
  * 因此这里沿仓内既有做法把手柄源码当文本读出来，锁住「顺序」与「形状」。
  */
 async function handlerSlice(startChannel: string, endChannel: string): Promise<string> {
-  const source = await readFile(new URL('./index.ts', import.meta.url), 'utf-8')
-  const start = source.indexOf(`ipcMain.handle('${startChannel}'`)
-  const end = source.indexOf(`ipcMain.handle('${endChannel}'`, start + 1)
+  const source = await readFile(new URL('./ipc/aiIpc.ts', import.meta.url), 'utf-8')
+  const start = source.indexOf(`register('${startChannel}'`)
+  const end = source.indexOf(`register('${endChannel}'`, start + 1)
   expect(start, startChannel).toBeGreaterThanOrEqual(0)
   expect(end, endChannel).toBeGreaterThan(start)
   return source.slice(start, end)

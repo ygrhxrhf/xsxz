@@ -31,10 +31,31 @@ async function mainHandlers(): Promise<Set<string>> {
   return found
 }
 
+/** 主进程的推送散在 index.ts 与各域模块：推送侧也按目录全量收集。 */
+async function mainPushers(): Promise<Set<string>> {
+  const found = new Set<string>()
+  const walk = async (url: URL): Promise<void> => {
+    const entries = await readdir(url, { withFileTypes: true })
+    for (const entry of entries) {
+      if (entry.name.includes('.test.')) continue
+      const child = new URL(entry.isDirectory() ? `${entry.name}/` : entry.name, url)
+      if (entry.isDirectory()) {
+        await walk(child)
+        continue
+      }
+      if (!entry.name.endsWith('.ts')) continue
+      const source = await readFile(child, 'utf-8')
+      for (const match of source.matchAll(/\.send\(\s*['"`]([^'"`]+)['"`]/g)) found.add(match[1]!)
+    }
+  }
+  await walk(new URL('./', import.meta.url))
+  return found
+}
+
 describe('preload ↔ main IPC channel alignment', () => {
   const invoked = channelsOf('../preload/index.ts', 'ipcRenderer\\.invoke')
   const handled = mainHandlers()
-  const pushed = channelsOf('./index.ts', '\\.send')
+  const pushed = mainPushers()
   const listened = channelsOf('../preload/index.ts', '\\bon')
 
   it('has a main handler for every channel preload invokes', async () => {

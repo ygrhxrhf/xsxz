@@ -9,9 +9,9 @@ import {
 const BOOK_ID = 'd_0123456789abcdef'
 
 function handlerBlock(source: string, channel: string): string {
-  const start = source.indexOf(`ipcMain.handle('${channel}'`)
+  const start = source.indexOf(`register('${channel}'`)
   expect(start, `主进程没有注册 ${channel}`).toBeGreaterThan(-1)
-  const next = source.indexOf('ipcMain.handle(', start + 1)
+  const next = source.indexOf('register(', start + 1)
   return source.slice(start, next < 0 ? source.length : next)
 }
 
@@ -41,7 +41,7 @@ describe('自动追剧 IPC 契约', () => {
   })
 
   it('三个频道只入队或读状态，绝不因为别的任务在跑就拒绝', async () => {
-    const source = await readFile(new URL('./index.ts', import.meta.url), 'utf-8')
+    const source = await readFile(new URL('./ipc/aiIpc.ts', import.meta.url), 'utf-8')
     const finished = handlerBlock(source, 'ai.chapterFinished')
     expect(finished).toContain('parseChapterFinishedPayload(unsafePayload)')
     expect(finished).toContain('aiReadingFollow.chapterFinished(')
@@ -58,7 +58,7 @@ describe('自动追剧 IPC 契约', () => {
 
   it('运行状态只随 coverage.follow 拉取，不另开事件通道', async () => {
     const [source, preload, contract] = await Promise.all([
-      readFile(new URL('./index.ts', import.meta.url), 'utf-8'),
+      readFile(new URL('./aiRuntime.ts', import.meta.url), 'utf-8'),
       readFile(new URL('../preload/index.ts', import.meta.url), 'utf-8'),
       readFile(new URL('../../docs/ipc-contract.md', import.meta.url), 'utf-8'),
     ])
