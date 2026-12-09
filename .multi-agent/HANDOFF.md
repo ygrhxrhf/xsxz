@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 测试与 CI 的断层（2026-12-09，分支 test-ci-gap）
+
+- 做了：②渲染端补 readerTail + realBookGutterFold 单测 13 条（51419666）；③ci.yml 新增独立 e2e job（完整依赖含 Electron、build 后跑 `npm run e2e:ci` = startup-fallback + auto-update 两条本机 0 失败的烟囱，失败上传 .multi-agent/e2e-artifacts/）。
+- e2e 全量实跑结论（Electron 45.2.1 真窗口）：startup 10/0、auto-update 11/0、realbook-selection-pitch 14/4、reader-features 1/10、map 2/11、mindmap-fullscreen 3/15、realbook-annotations 0/18。**五条挂红在 master 干净基线同样挂红**——纯脚本锈蚀，非回归；逐条挂点已立 issue SWO-1，修好一条收一条进 e2e:ci。
+- 已验证证据：typecheck 0；全量 254 文件 / 2673 条全绿；build 0；`npm run e2e:ci` 本机两条 0 失败。
+- 未验证项：CI e2e job 的 Actions 首跑（真 runner 上 Electron 窗口行为）；e2e job 目前不是必需检查，抬必需属仓库设置变更（本人可改）。
+- CI 首跑补充：startup 10/0（窗口检查改走进程表后）；auto-update 挂「CDP 超时」→ 已移出 e2e:ci。runner 上 CDP HTTP 整体不回包的证据与解锁路径（首选 --remote-debugging-pipe）记在 SWO-1。
+- 下一步第一条命令：`gh pr checks <本期 PR 号>`
+
 ## 超长书分批分页（未完成）
 
 - Reader 当前仍通过旧接口整章读取 JSON 并同步分页整个竖排窗口；新有界正文读取 IPC、异步纯正文纸页流与有限页缓存已实现，但尚未接入 Reader，不能宣称目标完成。真实 Electron 长章和长段基线均在等待期未打开舞台，见项目 `工作资料/竖排集成/smoke/longbook-report.md`。
