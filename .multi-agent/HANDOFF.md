@@ -1,5 +1,32 @@
 # HANDOFF
 
+## 超长书分批分页（未完成）
+
+- Reader 当前仍通过旧接口整章读取 JSON 并同步分页整个竖排窗口；新有界正文读取 IPC、异步纯正文纸页流与有限页缓存已实现，但尚未接入 Reader，不能宣称目标完成。真实 Electron 长章和长段基线均在等待期未打开舞台，见项目 `工作资料/竖排集成/smoke/longbook-report.md`。
+- 已修复章节窗口的连续性和章节上限、过期请求污染、失败截断及离窗缓存清理；单次窗口仍可能读取多个完整大章。`realBookWindow.test.ts` 与 `verticalStreamingLimits.test.ts` 共 15 项、typecheck 和 diff 检查通过。
+- 后续须接入新接口和有限页缓存，改造 Reader 整章加载、Stage 全量页表假设，正确处理章题、插图、批注、跨批页奇偶、进度与选区，再用真实 Electron 验收。Reader 会过滤站点尾巴，而缓存直接读原始正文，接线须先建立可靠源坐标映射；现有缓存还拒绝非空章题。当前纸页流只支持纯正文，段扫描需到段尾；打开扫描全文件并写临时副本。详见项目 `工作资料/竖排页缓存接线报告.md`、`工作资料/章节增量取消与清理交接.md`。
+
+## 真实书籍右订竖排集成（2026-12-08，工作区）
+
+- 入口：「真实书籍」底栏「更多」／「外观」／「排版」／「竖排」。`realBookTextOrientation` 经原设置链路保存，默认横排，与经典模式独立，无 preload 改动。
+- `verticalRealBookPagination` + `verticalPaperPagination` 负责章、段、页及原文范围映射；Canvas 纹理、WebGL 透明选字层和 `RealBookVerticalFlat` 共用画在纸上的坐标。章题、图注、批注关联原始对象，不伪造正文偏移。跨章范围可复制，保存一条批注仍按单章处理。
+- 书体物理右订，开卷左 1／右衬纸，翻叶自左向右，下一个双页先右 2 后左 3。方向、字号和窗口改变时按正文锚点定位；WebGL 运行中丢失保留当前页并切为平面竖排。
+- 合并进 master 分支（已提交推送）。类型检查、构建、diff 检查通过；Reader／真实书籍／设置 66 文件、496 条相关回归通过，Linux Electron 最终实测 14 项通过。验收及复现见 [集成验收](plan/realbook-vertical-integration.md) 和项目 `工作资料/竖排集成/smoke/report.md`。
+- 待验证：Windows 原生字形／GPU、超长书内存与翻页延迟。当前按连排窗口组版，分批检查点重放尚未实现。Windows 上从 `npm run build` 开始，再按总计划跑右订页序、实机拖页与字体回归。
+
+## 真实书籍右订竖排（2026-12-08，M0 云端／M1-a，历史）
+
+- 按[总计划](plan/realbook-vertical.md)与[分页技术设计](plan/realbook-vertical-pagination.md)开工。已有经典模式在手改动保留，未提交；本轮不接阅读器、书体或共享契约。
+- M0 云端：横排 typecheck、build 和 28 条真实书籍定向用例通过。`工作资料/预览/右订竖排原型.html` 已查看：日／夜两种列距、原生竖排与 Canvas 对照、CSS 编号纸三帧。Windows 横排基线、实际书体编号纸、字体可读阈值、组内命中和 GPU 表现仍待验证。
+- M1-a：`referenceBook/verticalTypography.ts` 提供带章与段身份的竖排源事件、按 UTF-16 保真的混排分组与注入式字组度量协议。`npx vitest run --maxWorkers=1` 定向跑 typography、realBookPager、realBookTexture、realBookBookModel 对应的四个测试文件，34 条通过；修改后 typecheck 通过。
+- 下一步第一条命令：在仓库根运行 `git status --short --branch`。继续 M1-b `verticalColumns.ts`（先注入假度量），同时在 Windows 补 M0 真机闸门；未验证字体、列距与安全带参数前不做产品接线。
+
+## 经典横排阅读辅助（2026-12-08，工作区）
+
+- 排版面板新增当前行引导、段落色条及单行专注；支持横排连续滚动和屏幕翻页，真实书籍、竖排、网页阅读保持原路径。偏好通过原 settings IPC 保存。
+- 已验：typecheck、build、新增界面用例、设置/几何/书页 109 项；Chromium 组件实测换行跟随、选区隐藏、滚动更新、色条可见。
+- 同工作区并行竖排改动后，扩大回归有两项待复查：Reader 的翻页锚点恢复触及未定义的 readerContentCoordinate，旧契约断言仍查垂直像素步长字符串。见 [任务计划](plan/reader-line-guide.md)。未提交。
+
 ## 结构债第一期：index.ts / types.ts / IPC 域拆分（2026-12-09，分支 refactor/structure-debt）
 
 - 做了：index.ts 3242 → 约 856 行。新增 `src/main/ipc/{shelfIpc,downloadIpc,settingsIpc,mcpIpc,libraryMigrateIpc,proxyKernelIpc,aiIpc}.ts`、`src/main/browseRuntime.ts`（浏览 View 状态机 + browse.* 18 频道）、`src/main/aiRuntime.ts`（aiQueue/bookOverview/aiPendingSaves/aiReadingFollow + aiStart 等助手，渲染层推送经 `initAiRuntime` 注入的 send）。types.ts 1937 行按域拆成 `src/shared/types/` 10 个分文件，types.ts 变 `export *` barrel，import 路径不变。
@@ -1056,3 +1083,10 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：typecheck 0；全量 2605 条过；build 0。计划勾 P4.1~P4.4；P4.5 视觉截图与 P4.6 PR 待 CI 后收尾。
 - PR：capy#38（capy/p4 → master），auto-merge squash 已挂。
 - 下一步第一条命令：`gh pr checks 38` 全绿合并后勾 P4.5/P4.6，再按计划 P4.5（微信读书风格外观包）开工。
+
+
+### 真实书籍竖排纹理接线进展（2026-12-08）
+- 新增 `verticalRealBookPagination.ts`（纸面页到现有页模型的正文适配及定位）、`referenceBook/verticalPaperCanvas.ts`（Canvas 字体度量与绘制），`realBookTexture.ts` 增加可序列化竖排纹理试验分支；`verticalTexture.integration.test.ts` 验证分页经纹理计划到模拟画布调用。尚无 Stage 调用及用户入口，真实书籍尚未实现竖排。
+- 分页适配显式拒绝章节标题、图片与批注；静态页 DOM 文字／选区、源锚点映射、右订页序翻叶与 WebGL 失效降级尚未接入。Canvas 竖排标点仍用水平字形，纵中横只有两端 caret；未做真实字体视觉、Worker 字体一致性及 Windows Electron 验证。不能作为可发布竖排入口。
+- 验证：`npm run typecheck`、9 个竖排及横排定向测试文件共 68 条、`npm run build` 通过；测试画布为模拟对象，非真机视觉。工作树未提交。
+- 下一步先处理章题／图片／批注完整语义及静态文字层与选择几何，再接 `RealBookStage.vue` 与 `RealBookWebGLStage.vue`；保持横排与原文位置不受影响。

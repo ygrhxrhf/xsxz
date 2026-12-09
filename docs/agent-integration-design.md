@@ -292,6 +292,10 @@ export interface AgentCapability {
 | `library.get` | `library_get` | 读 | — | disk | 含章节列表与进度 |
 | `library.readBookStats` | `library_read_book_stats` | 读 | — | disk | 整本书各章节正文字符数，用于阅读进度与书厚 |
 | `library.readChapter` | `library_read_chapter` | 读 | — | disk | 单章正文 |
+| `library.openChapterBody` | `library_open_chapter_body` | 读 | — | disk | 超长章增量读取：建立会话并返回正文/原始正文长度 |
+| `library.cancelChapterBodyOpen` | `library_cancel_chapter_body_open` | 读 | — | disk | 中止仍在执行的打开 |
+| `library.readChapterBodyChunk` | `library_read_chapter_body_chunk` | 读 | — | disk | 按 UTF-16 偏移分块读 1～65536 个单元 |
+| `library.closeChapterBody` | `library_close_chapter_body` | 读 | — | disk | 关闭会话并释放临时文件 |
 | `library.delete` | `library_delete` | 破 | dry | disk | 移入 `__trash__/<bookId>-<ms>`，可还原 |
 | `library.listTrash` | `library_list_trash` | 读 | — | disk | |
 | `library.restoreTrash` | `library_restore_trash` | 写 | dry | disk | 书库已有同 `bookId` 时拒绝（`library.ts:718-731`） |

@@ -105,6 +105,10 @@
 | `library.get` | invoke | `{ bookId: string }` | `{ book: Book } \| { ok: false; message: string }` |
 | `library.readBookStats` | invoke | `{ bookId: string }` | `{ stats: Array<{ chapterId: string; chars: number }> } \| { ok: false; message: string }` |
 | `library.readChapter` | invoke | `{ bookId: string; chapterId: string }` | `{ chapter: ChapterFile } \| { ok: false; message: string }` |
+| `library.openChapterBody` | invoke | `{ bookId: string; chapterId: string; requestId?: string }` | `{ ok: true; sessionId: string; bodyLength: number \| null; bodyRawLength: number \| null } \| { ok: false; message: string }` |
+| `library.cancelChapterBodyOpen` | invoke | `{ requestId: string }` | `{ ok: true } \| { ok: false; message: string }` |
+| `library.readChapterBodyChunk` | invoke | `{ sessionId: string; field: 'body' \| 'bodyRaw'; offset: number; length: number }` | `{ ok: true; text: string; offset: number; nextOffset: number; totalLength: number } \| { ok: false; message: string }` |
+| `library.closeChapterBody` | invoke | `{ sessionId: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.delete` | invoke | `{ bookId: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.import` | invoke | `{ filePath: string }` | `{ ok: true; bookId: string } \| { ok: false; message: string }` |
 | `library.setProgress` | invoke | `{ bookId: string; progress: ReadingProgress }` | `{ ok: true }` |
@@ -123,6 +127,8 @@
 | `library.migrate` | invoke | `{ targetPath: string }` | `{ ok: true; oldPath: string; newPath: string; files: number } \| { ok: false; message: string }` |
 | `library.getReadingStats` | invoke | `{ limitDays?: number }` | `{ ok: true; stats: ReadingStatsView } \| { ok: false; message: string }` |
 | `library.pickReaderAsset` | invoke | `{ kind: 'font' \| 'background' }` | `{ ok: true; fileName: string; bytes: number } \| { ok: false; message: string }` |
+
+增量接口独立于旧版 `readChapter`：打开时完整扫描校验章节 JSON，并将最后一个同名 `body`／`bodyRaw` 字符串归一化 CRLF、CR 后写入临时文件；缺失或最终值非字符串时长度为 `null`。偏移、长度均为 UTF-16 code unit，可以落在代理项之间；单次读取长度为 1～65536。JSON 对象键最多 4096 个 UTF-16 code unit，嵌套最多 128 层，超限或 JSON 错误明确返回失败。源文件版本变更或删除后读取失败，须重新打开；版本基于文件标识、大小和高精度修改／状态时间，不是内容哈希。最多 8 个打开或构建中的会话，同时最多 16 次分块读取，闲置超过 5 分钟后由定时任务或后续打开、读取回收，调用方应主动关闭。会话只能由打开它的 webContents 读取或关闭；关闭后尚在进行的读取不会成功返回。调用方可给打开请求提供同一 webContents 内唯一的 requestId（1～128 个 ASCII 字母、数字、下划线或连字符），随后调用 cancelChapterBodyOpen(requestId) 中止仍在执行的打开；调用时请求尚不存在或已经完成则为空操作，成功打开后须使用 closeChapterBody。窗口销毁会取消其打开请求并关闭其会话。打开会读取整个章文件并占用与正文成比例的临时磁盘，不保证单次打开读盘量或耗时有界；不执行旧接口的状态修复与兜底。章节目录元数据仍使用现有读取机制；UTF-8 非法字节按 Node.js 默认解码替换为 U+FFFD。启动时仅回收名称符合新版本规则且进程 PID 确认不存在的临时目录；PID 被重用、权限不足或旧版无 PID 的目录会保留。
 
 `library.searchInBook` 只扫本书 `ready` 章节正文，大小写不敏感，按章节顺序返回命中（每章一条：次数、首个命中的摘录与段落下标）。纯本机操作。
 
@@ -377,7 +383,11 @@
 | `contentWidth` | `'narrow' \| 'medium' \| 'wide'` | `'medium'` | 非法值回退默认 |
 | `paragraphSpacing` | `'compact' \| 'normal' \| 'relaxed'` | `'normal'` | 非法值回退默认 |
 | `paragraphIndent` | `boolean` | `true` | 非布尔值回退默认 |
-| `focusMode` | `'off' \| 'one' \| 'three' \| 'five'` | `'off'` | 缺失或非法值回退 `'off'`；合法 `'one'/'three'/'five'` 保留 |
+| `focusMode` | `'off' \| 'line' \| 'one' \| 'three' \| 'five'` | `'off'` | 缺失或非法值回退 `'off'`；`'line'` 淡化当前行以外的区域 |
+| `lineGuide` | `'off' \| 'pointer' \| 'center'` | `'off'` | 经典模式行引导跟随鼠标或视口中部；缺失或非法值回退 `'off'` |
+| `gutterBar` | `boolean` | `false` | 经典模式段落边缘色条；缺失或非布尔值回退 `false` |
+| `textOrientation` | `'horizontal' \| 'vertical'` | `'horizontal'` | 经典模式排版方向；`vertical` 为竖排（自上而下、从右往左），只作用于连续滚动；缺失或非法值回退 `'horizontal'` |
+| `realBookTextOrientation` | `'horizontal' \| 'vertical'` | `'horizontal'` | 真实书籍独立排版方向；`vertical` 为右订竖排，缺失或非法值使用横排 |
 | `readingMode` | `'scroll' \| 'screen'` | `'scroll'` | 缺失或非法值回退 `'scroll'`；合法 `'scroll'/'screen'` 保留 |
 | `bookView` | `'classic' \| 'sheet' \| 'realbook'` | `'classic'` | 阅读界面（经典模式 / 书页模式 / 真实书籍）；与 `readingMode` 正交，缺失或非法回退 `'classic'` |
 | `sheetColumns` | `'single' \| 'double'` | `'double'` | 书页模式的每页栏数；只影响 `bookView === 'sheet'`，缺失或非法回退 `'double'` |
@@ -683,7 +693,7 @@ window.api = {
   tts: { getPosition, setPosition, synthesize, cancel, onMediaKey, setMediaKeys },
   browse: { load, back, forward, reload, stop, setBounds, setVisible, resume, zoom, readingPage, setReadingMode, chapter, prefetchChapter, chapterCatalog, saveReadingPos, getReadingPos, find, stopFind, hide, onFindResult, onShortcut, onUrl, onState, onReadingChapter },
   shelf: { list, add, remove, refresh, refreshAll, setProgress, chapters, onChanged },
-  library: { list, get, readBookStats, readChapter, delete, import, setProgress, getReadFrontier, markReadFrontier, confirmLegacyReadRange, updateMeta, setCover, generateCover, pickCoverFile, updateChapterBody, repairChapterBody, audit, migrate, export, searchInBook, getReadingStats, pickReaderAsset, listTrash, restoreTrash, purgeTrash },
+  library: { list, get, readBookStats, readChapter, openChapterBody, cancelChapterBodyOpen, readChapterBodyChunk, closeChapterBody, delete, import, setProgress, getReadFrontier, markReadFrontier, confirmLegacyReadRange, updateMeta, setCover, generateCover, pickCoverFile, updateChapterBody, repairChapterBody, audit, migrate, export, searchInBook, getReadingStats, pickReaderAsset, listTrash, restoreTrash, purgeTrash },
   bookOverview: { retry, onChanged },
   download: { preview, confirm, redownloadChapter, cancel, retryFailed, openUnblock, resumeUnblock, checkUpdate, checkAll, cancelCheckAll, onProgress, onBlocked, onCheckAllProgress },
   mirror: { start, cancel, state, onProgress },

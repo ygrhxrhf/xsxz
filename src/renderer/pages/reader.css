@@ -3730,3 +3730,34 @@
 :global(body[data-skin="dark"]) .ai-settings-label { color: #f1f5f9; }
 :global(body[data-skin="dark"]) .ai-settings-hint { color: #94a3b8; }
 :global(body[data-skin="dark"]) .ai-settings-section { border-bottom-color: rgba(255, 255, 255, 0.09); }
+
+/* 竖排（经典模式的连续滚动）：正文自上而下成列，列从左往右续排、阅读从右往左。
+   只作用于横排的装饰与浮层在这里要么关掉，要么改回横排自己的排版。 */
+.reader-pane.reader-vertical {
+  writing-mode: vertical-rl;
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 100%;
+  box-sizing: border-box;
+}
+.reader-pane.reader-vertical::-webkit-scrollbar { width: 0; height: 0; }
+/* 块从右往左推进，列与列之间的间隙是物理左边距；行内缩进（text-indent）落在列首。 */
+.reader-pane.reader-vertical .para { margin: 0 0 0 var(--paragraph-spacing, .45em); }
+.reader-pane.reader-vertical .ch-title,
+.reader-pane.reader-vertical .chapter-end-card,
+.reader-pane.reader-vertical .chapter-hint,
+.reader-pane.reader-vertical .chapter-error,
+.reader-pane.reader-vertical .loading-hint { writing-mode: horizontal-tb; }
+/* 段内浮层在竖排里会被整块转 90°：朗读按钮、批注角标先收起，批注正文改回横排读。 */
+.reader-pane.reader-vertical .para-tts-zone,
+.reader-pane.reader-vertical .para-tts-start,
+.reader-pane.reader-vertical .classic-para-note-badge { display: none; }
+.reader-pane.reader-vertical .classic-inline-note {
+  writing-mode: horizontal-tb;
+  width: max-content;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: auto;
+}
+/* 章末卡片是横排块：在竖排流里给它一个有界的宽度，否则它会撑成横贯整列的大条。 */
+.reader-pane.reader-vertical .chapter-end-card { inline-size: min(100%, 24em); max-inline-size: 24em; }

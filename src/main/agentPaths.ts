@@ -64,9 +64,18 @@ async function checkCreatableDirectory(field: string, value: string): Promise<st
       }
       return null
     } catch (error) {
-      if (errorCode(error) !== 'ENOENT') return `${field} 不可用：${describeError(error)}`
+      // 中途撞到普通文件时 Windows 报 ENOTDIR、部分 POSIX 实现报 ENOENT，都要当成「中间有一段是文件」。
+      const code = errorCode(error)
+      if (code === 'ENOTDIR') return `${field} 的路径中间有一段是文件而不是目录`
+      if (code !== 'ENOENT') return `${field} 不可用：${describeError(error)}`
       const parent = win32.dirname(candidate)
       if (!parent || parent === candidate) return `${field} 不存在或无法解析`
+      try {
+        const parentInfo = await stat(parent)
+        if (!parentInfo.isDirectory()) return `${field} 的路径中间有一段是文件而不是目录`
+      } catch {
+        // 父目录也不存在时继续往上找。
+      }
       candidate = parent
     }
   }

@@ -14,9 +14,13 @@
  * 单双页切换都会让同一页码对应不同文字，所以对外只报锚点。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import type { ReaderHandwritingFont, ReaderTheme } from '@shared/types'
+import type { ReaderFocusMode, ReaderHandwritingFont, ReaderLineGuide, ReaderTextOrientation, ReaderTheme } from '@shared/types'
+import ReadingLineAid from './ReadingLineAid.vue'
+import { focusHalfWindow } from './readerHelpers'
 import { chapterImageHeight, parseChapterImage } from '@shared/chapterImages'
 import { paginateReferenceChapter } from './referencePagination'
+import { paginateVerticalRealBook, type VerticalRealBookResult } from './verticalRealBookPagination'
+import { createVerticalCanvasMetricsProvider, verticalFontSample } from './referenceBook/verticalPaperCanvas'
 import {
   createRealBookPaginator,
   findPageForInput,
@@ -40,6 +44,7 @@ import { clampPitch, MAX_PITCH_DEG, MAX_TILT_DEG, pitchFromDrag, pitchResetTarge
 import { flyerPageIndexes } from './realBookFlyerText'
 import { FLIP_DURATION_MS, flipAngles, flipBackContentOpacity, flipContentOpacity, flipFaceVisible, flipLight, flipPhases, flipPoses, flipSheetLift, flipSway } from './realBookFlip'
 import RealBookWebGLStage from './RealBookWebGLStage.vue'
+import RealBookVerticalFlat from './RealBookVerticalFlat.vue'
 import type { CrossSelectionRange } from './realBookCrossSelection'
 import {
   PAGE_TEXTURE_HEIGHT,
@@ -49,6 +54,7 @@ import {
   PAGE_TEXTURE_MARGIN_TOP,
   PAGE_TEXTURE_WIDTH,
   type RealBookTexturePage,
+  type RealBookTextureStyle,
 } from './realBookTexture'
 import {
   DEFAULT_ZOOM as WEBGL_DEFAULT_ZOOM,
@@ -79,12 +85,16 @@ const props = withDefaults(defineProps<{
   paragraphIndexes: number[]
   /** 划线：段内局部坐标 */
   highlights?: HighlightSpan[]
+  verticalHighlights?: readonly (HighlightSpan & { chapterId: string })[]
   /** 当前章的页内批注；书页模式和真实书籍模式共用 */
   notes?: RealBookNote[]
+  verticalNotes?: readonly (RealBookNote & { chapterId: string })[]
   /** 批注模式开关；关掉后只留划线 */
   showNotes?: boolean
   /** 批注手写体；只影响批注呈现 */
   handwritingFont?: ReaderHandwritingFont
+  paragraphIndent?: boolean
+  webglAvailable?: boolean
   /** 本书搜索的关键词 */
   searchQuery?: string
   /** 字号（px） */
@@ -131,6 +141,10 @@ const props = withDefaults(defineProps<{
   backVisible?: boolean
   /** 版式：`book` 是双页 3D 书台，`sheet` 是单张书页（书页模式）。 */
   variant?: 'book' | 'sheet'
+  textOrientation?: ReaderTextOrientation
+  lineGuide?: ReaderLineGuide
+  focusMode?: ReaderFocusMode
+  gutterBar?: boolean
   /** 书台渲染层：WebGL 复刻，CSS 3D 保留为回退。 */
   renderer?: 'css' | 'webgl'
   /** WebGL 桌面材质；CSS 3D 回退忽略。 */
@@ -172,6 +186,8 @@ const props = withDefaults(defineProps<{
 }>(), {
   highlights: () => [],
   notes: () => [],
+  paragraphIndent: true,
+  webglAvailable: true,
   showNotes: true,
   handwritingFont: 'none',
   searchQuery: '',
@@ -191,6 +207,10 @@ const props = withDefaults(defineProps<{
   showToolbar: true,
   backVisible: true,
   variant: 'book',
+  textOrientation: 'horizontal',
+  lineGuide: 'off',
+  focusMode: 'off',
+  gutterBar: false,
   renderer: 'css',
   desk: 'walnut',
   endpaper: 'ivory',
@@ -245,15 +265,6 @@ function chapterTitleForMergedIndex(mergedIndex: number): string {
   const w = localOfMerged(win, mergedIndex).win
   const chapter = win.chapters[w]
   return chapter ? chapter.meta.title : props.chapterTitle
-}
-
-// 锚点（章内局部段落 + chapterId）→ 合并段落下标；找不到该章返回 -1。
-function mergedIndexOfAnchor(paragraph: number, chapterId?: string): number {
-  const win = continuousWindow.value
-  if (!win || !chapterId) return -1
-  const w = win.chapters.findIndex((c) => c.meta.id === chapterId)
-  if (w < 0) return -1
-  return win.chapters[w]!.start + paragraph
 }
 
 // 合并段落下标 → 该页在所属章里的局部段落下标（进度/已读上界用）。
@@ -357,6 +368,7 @@ const noteMeasureRef = ref<HTMLElement | null>(null)
 const sheetRef = ref<HTMLElement | null>(null)
 /** 书台版式的书体：分区按左右两页的实际位置算，而不是整个舞台。 */
 const bookRef = ref<HTMLElement | null>(null)
+const flatRef = ref<{ paperEl?: HTMLElement | null } | null>(null)
 const webglRef = ref<{
   paperEl?: HTMLElement | null
   setOpen: (open: boolean) => void
@@ -364,7 +376,15 @@ const webglRef = ref<{
   setPitch: (value: number) => void
   nextPage: () => void
   prevPage: () => void
+  isBusy?: () => boolean
 } | null>(null)
+const verticalRequested = computed(() => props.variant === 'book' && props.textOrientation === 'vertical')
+const verticalLayout = shallowRef<(VerticalRealBookResult & { font: { em: number; columnWidth: number; family: string; fontEpoch: number } }) | null>(null)
+let fontEpoch = 0
+const verticalBook = computed(() => verticalLayout.value !== null)
+const verticalLayoutError = ref('')
+let rebuildAfterTurn: ReturnType<typeof setTimeout> | undefined
+let positionAnchor: RealBookAnchor | null = null
 const webglFailed = ref(false)
 const webglOpen = ref(true)
 const effectiveRenderer = computed(() => props.variant === 'book' && props.renderer === 'webgl' && !webglFailed.value)
@@ -384,7 +404,7 @@ const zoom = ref(defaultZoom.value)
 /** 窄屏单页：窗口宽度小于 768 或本机调试开关打开时启用。 */
 const phone = ref(false)
 /** 手机单页走参考站的固定 20px 档：桌面字号偏好（18→22）在窄屏上会把一页挤成两行。 */
-const layoutFontSize = computed(() => (phone.value ? 20 : Math.max(1, props.fontSize)))
+const layoutFontSize = computed(() => (phone.value && !verticalRequested.value ? 20 : Math.max(1, props.fontSize)))
 const forcePhone = (() => {
   try {
     return localStorage.getItem('spore:reader-realbook-phone:v1') === '1'
@@ -505,7 +525,7 @@ const reducedMotion = () =>
 const paperEl = computed(() => {
   if (props.variant === 'sheet') return sheetRef.value
   if (effectiveRenderer.value) return webglRef.value?.paperEl ?? hostRef.value
-  return bookRef.value ?? hostRef.value
+  return flatRef.value?.paperEl ?? bookRef.value ?? hostRef.value
 })
 
 // 深色纸面：夜间与微信读书夜同口径，正文墨色与浮层控件跟着转深。
@@ -600,7 +620,7 @@ function updateLayout(): void {
   const width = host.clientWidth || 960
   const height = host.clientHeight || 720
   phone.value = props.variant === 'book' && (width < 768 || forcePhone)
-  if (props.variant === 'book' && props.renderer === 'webgl' && !webglFailed.value) {
+  if (verticalRequested.value || (props.variant === 'book' && props.renderer === 'webgl' && !webglFailed.value)) {
     if (phone.value) {
       // 窄屏单页：逻辑页就是视口，版心四边留 24/44，字号固定参考站的 20px 档。
       const marginX = 24
@@ -753,7 +773,7 @@ async function rebuildReferencePages(): Promise<void> {
     return
   }
   const token = ++referencePageToken
-  const previousAnchor = pendingRestore ? null : anchorOf(pages.value[currentPage.value])
+  const previousAnchor = pendingRestore ? null : positionAnchor ?? anchorOf(pages.value[currentPage.value])
   try {
     const { pages: nextPages } = await paginateReferenceChapter({
       chapterTitle: continuousWindow.value ? props.bookTitle || props.chapterTitle : props.chapterTitle,
@@ -777,6 +797,7 @@ async function rebuildReferencePages(): Promise<void> {
     })
     if (token !== referencePageToken) return
     paginator.value = null
+    verticalLayout.value = null
     pages.value = nextPages
     ;(window as unknown as Record<string, unknown>).__rbRefPages = nextPages.map((page) => ({
       special: page.special ?? '',
@@ -789,13 +810,7 @@ async function rebuildReferencePages(): Promise<void> {
     if (pendingRestore) {
       applyRestore()
     } else if (previousAnchor) {
-      const input = continuousWindow.value
-        ? mergedIndexOfAnchor(previousAnchor.paragraph, previousAnchor.chapterId)
-        : inputIndexOf(previousAnchor.paragraph)
-      const target = input >= 0
-        ? findPageForInput(pages.value, input, previousAnchor.offset)
-        : currentPage.value
-      currentPage.value = Math.max(0, Math.min(target, pages.value.length - 1))
+      goToAnchor(previousAnchor)
     } else if (currentPage.value >= pages.value.length) {
       currentPage.value = Math.max(0, pages.value.length - 1)
     }
@@ -807,10 +822,87 @@ async function rebuildReferencePages(): Promise<void> {
   }
 }
 
+function rebuildVerticalPages(): void {
+  if (!fontsPrimed.value) {
+    rebuildPending = true
+    return
+  }
+  ++referencePageToken
+  const oldAnchor = pendingRestore ? null : positionAnchor ?? anchorOf(pages.value[currentPage.value])
+  try {
+    const ctx = document.createElement('canvas').getContext('2d')
+    if (!ctx) throw new Error('无法创建竖排字体度量画布')
+    const { pageWidth: width, pageHeight: height } = layout.value
+    const em = layoutFontSize.value
+    const columnWidth = em
+    const family = props.fontFamily
+    const marginX = phone.value ? Math.min(24, width * 0.12) : PAGE_TEXTURE_MARGIN_OUTER
+    const marginY = phone.value ? Math.min(44, height * 0.15) : PAGE_TEXTURE_MARGIN_TOP
+    const chapters = continuousWindow.value?.chapters.map((chapter) => ({
+      chapterId: chapter.meta.id,
+      title: chapter.meta.title,
+      paragraphs: chapter.paragraphs.map((text, index) => ({
+        text, paragraph: chapter.paragraphIndexes[index] ?? index, inputIndex: chapter.start + index,
+      })),
+    })) ?? [{
+      chapterId: props.currentChapterId || 'chapter',
+      title: props.chapterTitle,
+      paragraphs: props.paragraphs.map((text, index) => ({ text, paragraph: props.paragraphIndexes[index] ?? index, inputIndex: index })),
+    }]
+    const notes = !props.showNotes ? [] : props.verticalNotes ?? props.notes.map((note) => ({ ...note, chapterId: props.currentChapterId || 'chapter' }))
+    const result = paginateVerticalRealBook({
+      chapters, notes, em,
+      measureHorizontal(text, size) {
+        ctx.font = `400 ${size}px ${family}`
+        return ctx.measureText(text).width
+      },
+      provider: createVerticalCanvasMetricsProvider(ctx, { family, columnWidth, fontEpoch }),
+      config: {
+        columnWidth, columnGap: em * (Math.max(1.2, props.lineHeight) - 1),
+        indent: props.paragraphIndent ? em * 2 : 0, hangLimit: Math.min(marginY, em * 0.45), squeezeLimit: 0.18,
+      },
+      paper: {
+        width, height, firstPageSide: 'left',
+        margins: { inner: phone.value ? marginX : PAGE_TEXTURE_MARGIN_INNER, outer: marginX,
+          top: marginY, bottom: phone.value ? marginY : PAGE_TEXTURE_MARGIN_BOTTOM },
+      },
+    })
+    stopFlipAnimation()
+    paginator.value = null
+    verticalLayoutError.value = ''
+    verticalLayout.value = { ...result, font: { em, columnWidth, family, fontEpoch } }
+    pages.value = result.pages
+    if (pendingRestore) applyRestore()
+    else if (oldAnchor) goToAnchor(oldAnchor)
+    else currentPage.value = alignPageIndex(currentPage.value)
+    applyReveal()
+    emit('update:page-count', pages.value.length)
+    emit('update:page', currentPage.value)
+  } catch (error) {
+    console.error('[realbook] vertical pagination failed', error)
+    verticalLayoutError.value = error instanceof Error ? error.message : '未知错误'
+    verticalLayout.value = null
+    void rebuildReferencePages()
+  }
+}
+
 function rebuildPages(): void {
   const measure = measureRef.value
   if (!measure) return
-  // WebGL 真实书籍：分页交给参考站的 layout.paginate；CSS 回退仍用原来的惰性分页器。
+  if ((verticalRequested.value || verticalBook.value) && !pendingRestore && webglRef.value?.isBusy?.()) {
+    if (rebuildAfterTurn === undefined) rebuildAfterTurn = setTimeout(() => {
+      rebuildAfterTurn = undefined
+      rebuildPages()
+    }, 80)
+    return
+  }
+  // 同一套竖排页表供 WebGL 与平面降级使用，显卡状态不参与断列。
+  if (verticalRequested.value) {
+    rebuildVerticalPages()
+    return
+  }
+  verticalLayoutError.value = ''
+  // WebGL 真实书籍：横排交给参考站的 layout.paginate；CSS 横排仍用惰性分页器。
   if (effectiveRenderer.value && props.variant === 'book') {
     void rebuildReferencePages()
     return
@@ -821,7 +913,9 @@ function rebuildPages(): void {
     rebuildPending = true
     return
   }
-  const previousAnchor = pendingRestore ? null : anchorOf(pages.value[currentPage.value])
+  ++referencePageToken
+  const previousAnchor = pendingRestore ? null : positionAnchor ?? anchorOf(pages.value[currentPage.value])
+  verticalLayout.value = null
   const { contentHeight } = layout.value
   // 「注」标记会占一个全角字符的宽度；量断行必须带上它，否则页表会少算一行。
   const noteOffsetsByInput = new Map<number, number[]>()
@@ -865,13 +959,14 @@ function inputIndexOf(paragraph: number): number {
 }
 
 function anchorOf(page: RealBookPage | undefined): RealBookAnchor | null {
+  if (page && verticalLayout.value) return verticalLayout.value.sourceAnchor(verticalLayout.value.pages.indexOf(page))
   if (!page || !page.items.length) return null
   const win = continuousWindow.value
   if (win) {
     // 连排：page.paragraph 是合并下标 → 回落到所属章的局部段落 + chapterId。
     const { win: w, local } = localOfMerged(win, page.paragraph)
     const chapter = win.chapters[w]
-    return { paragraph: local, offset: page.offset, chapterId: chapter?.meta.id }
+    return { paragraph: chapter?.paragraphIndexes[local] ?? local, offset: page.offset, chapterId: chapter?.meta.id }
   }
   const original = props.paragraphIndexes[page.paragraph]
   if (original === undefined) return null
@@ -879,8 +974,12 @@ function anchorOf(page: RealBookPage | undefined): RealBookAnchor | null {
 }
 
 function syncAnchor(): void {
-  const anchor = anchorOf(pages.value[currentPage.value])
-  if (anchor) emit('update:anchor', anchor)
+  const index = verticalBook.value && !phone.value && currentPage.value > 0 ? currentPage.value - 1 : currentPage.value
+  const anchor = anchorOf(pages.value[index])
+  if (anchor) {
+    positionAnchor = anchor
+    emit('update:anchor', anchor)
+  }
 }
 
 /**
@@ -893,7 +992,8 @@ function alignPageIndex(index: number): number {
   if (!created) {
     const step = pageStep.value
     let aligned = step > 1 ? Math.floor(Math.max(0, index) / step) * step : Math.max(0, index)
-    // 双页摊开以右页（偶数下标）为 currentPage；参考站页表也是偶数页在右。
+    // 左订、右订都用偶数逻辑页作开页槽；右订只反转物理方向。
+    if (verticalBook.value && !phone.value) return Math.ceil(Math.min(aligned, Math.max(0, pages.value.length - 1)) / 2) * 2
     if (!phone.value && aligned % 2 === 1) aligned = Math.min(aligned + 1, Math.max(0, pages.value.length - 1))
     return Math.max(0, Math.min(aligned, Math.max(0, pages.value.length - 1)))
   }
@@ -914,7 +1014,7 @@ function goToPage(index: number, animate: boolean): void {
     emit('update:page', target)
     return
   }
-  if (effectiveRenderer.value || !animate || reducedMotion() || props.variant === 'sheet') {
+  if (effectiveRenderer.value || verticalBook.value || !animate || reducedMotion() || props.variant === 'sheet') {
     currentPage.value = target
     if (created) pages.value = created.pages
     syncAnchor()
@@ -1138,15 +1238,29 @@ function prevPage(): void {
 
 /** 这一档不画飞页：书页版式只有一张纸，减动效则根本不要动画。 */
 function instantFlip(): boolean {
-  return reducedMotion() || props.variant === 'sheet'
+  return verticalBook.value || reducedMotion() || props.variant === 'sheet'
+}
+
+function pageForOriginalOffset(inputIndex: number, offset: number): number {
+  let lastMatchingPage: number | undefined
+  for (const [index, page] of pages.value.entries()) for (const item of page.items) {
+    if (item.paragraph !== inputIndex) continue
+    if (item.kind === 'image') return index
+    if (item.kind !== 'text') continue
+    lastMatchingPage = index
+    if ((offset >= item.start && offset < item.end) || (offset === item.start && item.start === item.end)) return index
+  }
+  return lastMatchingPage ?? findPageForInput(pages.value, inputIndex, offset)
 }
 
 /** 按锚点跳页：真实书籍与经典模式互转位置的唯一接口。 */
 function goToAnchor(anchor: RealBookAnchor | null): void {
   if (!anchor) return
   // 连排：anchor.paragraph 是所属章的局部段落 + chapterId；单章：原始段落下标。
-  const inputIndex = continuousWindow.value
-    ? mergedIndexOfAnchor(anchor.paragraph, anchor.chapterId)
+  const win = continuousWindow.value
+  const chapterId = anchor.chapterId || props.currentChapterId
+  const inputIndex = win
+    ? mergedIndexForOriginal(anchor.paragraph, chapterId)
     : inputIndexOf(anchor.paragraph)
   if (inputIndex < 0) return
   const created = paginator.value
@@ -1155,8 +1269,19 @@ function goToAnchor(anchor: RealBookAnchor | null): void {
     created.ensureThroughParagraph(inputIndex)
     pages.value = created.pages
   }
-  const target = findPageForInput(pages.value, inputIndex, anchor.offset)
-  goToPage(target, false)
+  const offset = Math.max(0, Math.min(anchor.offset, props.paragraphs[inputIndex]?.length ?? 0))
+  const target = verticalLayout.value?.pageForInput({ paragraph: inputIndex, offset })
+    ?? pageForOriginalOffset(inputIndex, offset)
+  if (props.variant !== 'book') {
+    goToPage(target, false)
+    return
+  }
+  if (!pages.value.length) return
+  currentPage.value = alignPageIndex(target)
+  positionAnchor = { ...anchor, offset, chapterId: chapterId || anchor.chapterId }
+  emit('update:anchor', positionAnchor)
+  emit('update:page-count', pages.value.length)
+  emit('update:page', currentPage.value)
 }
 
 /**
@@ -1169,7 +1294,7 @@ function applyReveal(): void {
   if (token <= 0 || token === lastRevealToken) return
   lastRevealToken = token
   if (!props.showNotes) return
-  const note = props.notes.find((item) => item.id === props.revealNoteId)
+  const note = (verticalBook.value ? props.verticalNotes ?? props.notes : props.notes).find((item) => item.id === props.revealNoteId)
   if (!note) return
   const inputIndex = continuousWindow.value
     ? mergedIndexForOriginal(note.paragraph, props.currentChapterId)
@@ -1180,7 +1305,7 @@ function applyReveal(): void {
     created.ensureThroughParagraph(inputIndex)
     pages.value = created.pages
   }
-  const notePage = pages.value.findIndex((page) =>
+  const notePage = verticalLayout.value?.pagesForObject(note.id)[0] ?? pages.value.findIndex((page) =>
     page.items.some((item) => item.kind === 'note' && item.noteId === note.id),
   )
   if (notePage >= 0) {
@@ -1379,6 +1504,8 @@ function settlePeelBack(runId: number): void {
 
 function handleWebglUnsupported(): void {
   webglFailed.value = true
+  stopFlipAnimation()
+  if (verticalBook.value) return
   void nextTick(() => {
     updateLayout()
     rebuildPages()
@@ -1580,7 +1707,9 @@ function texturePageOf(index: number, header = props.chapterTitle): RealBookText
   if (page.special) {
     return { pageNumber: index + 1, chapterTitle: '', header: '', special: page.special, label: '', items: [], source: page.source }
   }
-  if (!page.items.length) return null
+  const vertical = verticalLayout.value
+  const verticalPage = vertical?.paper.pages[index]
+  if (!page.items.length && !verticalPage) return null
   const items: Array<RealBookTexturePage['items'][number]> = []
   const sourceMarks: Array<{ start: number; end: number; color: string }> = []
   for (const item of page.items) {
@@ -1596,7 +1725,7 @@ function texturePageOf(index: number, header = props.chapterTitle): RealBookText
       continue
     }
     if (item.kind === 'note') {
-      const note = props.notes.find((candidate) => candidate.id === item.noteId)
+      const note = (verticalPage ? props.verticalNotes ?? props.notes : props.notes).find((candidate) => candidate.id === item.noteId)
       // 便签片段数据（lines/continued/continues/textColor）原样透传，纹理层交给上游 renderPage 内联绘制。
       if (note) {
         items.push({
@@ -1626,10 +1755,17 @@ function texturePageOf(index: number, header = props.chapterTitle): RealBookText
     }
     const original = props.paragraphIndexes[item.paragraph]
     if (original === undefined) continue
-    const highlights = props.highlights
+    const chapterId = chapterIdOf(item.paragraph) ?? (props.currentChapterId || 'chapter')
+    const highlights = (verticalPage && props.verticalHighlights
+      ? props.verticalHighlights.filter((highlight) => highlight.chapterId === chapterId)
+      : props.highlights)
       .filter((highlight) => highlight.index === original)
       .map((highlight) => ({ start: highlight.start, end: highlight.end, color: highlight.color }))
-    const noteMarks = (noteMarksByParagraph.value.get(original) ?? []).map((mark) => mark.offset)
+    const noteAnchors = verticalPage && props.verticalNotes && props.showNotes
+      ? props.verticalNotes.filter((note) => note.chapterId === chapterId && note.paragraph === original).map(({ id, offset }) => ({ id, offset }))
+      : noteMarksByParagraph.value.get(original) ?? []
+    const noteMarks = noteAnchors.map((mark) => mark.offset)
+    const chapterSource = verticalPage ? { chapterId, sourceParagraph: original, inputIndex: item.paragraph, noteAnchors } : {}
     const base = page.paragraphStarts?.get(item.paragraph)
     if (base !== undefined) {
       for (const highlight of highlights) sourceMarks.push({ start: base + highlight.start, end: base + highlight.end, color: highlight.color })
@@ -1638,6 +1774,7 @@ function texturePageOf(index: number, header = props.chapterTitle): RealBookText
       kind: 'text',
       text: props.paragraphs[item.paragraph] ?? '',
       originalIndex: original,
+      ...chapterSource,
       // 章内字符坐标：纹理层据此把这一段的每一行对到参考站排出的真实位置。
       chapterStart: base,
       start: item.start,
@@ -1657,6 +1794,7 @@ function texturePageOf(index: number, header = props.chapterTitle): RealBookText
     items,
     source: page.source,
     sourceMarks,
+    vertical: verticalPage && vertical ? { page: verticalPage, ...vertical.font } : undefined,
   }
 }
 
@@ -1699,16 +1837,34 @@ const webglRightPage = computed(() => (phone.value
 const webglPageAt = computed(() => (index: number) => texturePageOf(
   index,
   // 连排：每张纸印自己所属章的章名；单章：手机/右页印章名、左页印书名。
-  continuousWindow.value ? chapterTitleForMergedIndex(index) : (phone.value || index % 2 === 0 ? rightHeader.value : leftHeader.value),
+  continuousWindow.value ? chapterTitleForMergedIndex(pages.value[index]?.paragraph ?? 0) : (phone.value || index % 2 === 0 ? rightHeader.value : leftHeader.value),
 ))
 /** 当前摊开的叶序号：双页模式 currentPage 是右页，除以 2 就是左侧页数。 */
 const webglTurned = computed(() => (phone.value ? currentPage.value : Math.floor(currentPage.value / 2)))
+const flatStyle = computed<RealBookTextureStyle>(() => ({
+  fontSize: layoutFontSize.value, lineHeight: props.lineHeight, fontFamily: props.fontFamily,
+  paragraphGap: props.paragraphGap, pageWidth: layout.value.pageWidth, pageHeight: layout.value.pageHeight,
+  paper: realbookColors.value.paper, ink: webglInk.value, muted: webglMuted.value,
+  searchQuery: props.searchQuery, referencePageRender: false,
+  highlightColors: props.highlightColor ? { [props.highlightColor]: `rgba(${parseInt(props.highlightColor.slice(1,3),16)},${parseInt(props.highlightColor.slice(3,5),16)},${parseInt(props.highlightColor.slice(5,7),16)},${props.highlightOpacity/100})` } : undefined,
+}))
+const flatPages = computed(() => {
+  const logicalFirst = phone.value || currentPage.value === 0 ? currentPage.value : currentPage.value - 1
+  const first = webglPageAt.value(logicalFirst)
+  if (phone.value) return [{ side: 'left' as const, page: first }]
+  if (currentPage.value === 0) return [{ side: 'left' as const, page: first }, { side: 'right' as const, page: null }]
+  return [
+    { side: 'right' as const, page: first },
+    { side: 'left' as const, page: webglPageAt.value(currentPage.value) },
+  ]
+})
 
 /** BookModel 落定：父层才换页、换标签与锚点。 */
 function onWebglSpreadChanged(turned: number): void {
   const target = phone.value ? turned : turned * 2
   const count = pages.value.length
-  const next = Math.max(0, Math.min(target, count))
+  const last = verticalBook.value ? (phone.value ? Math.max(0, count - 1) : Math.ceil(Math.max(0, count - 1) / 2) * 2) : count
+  const next = Math.max(0, Math.min(target, last))
   if (next === currentPage.value) return
   currentPage.value = next
   syncAnchor()
@@ -1877,6 +2033,8 @@ const leftPageNumber = computed(() => (leftViewPieces.value.length ? leftViewInd
 const rightPageNumber = computed(() => (rightViewPieces.value.length ? rightViewIndex.value + 1 : 0))
 
 /** 书页模式：这一张纸上从左到右的每一栏内容（单栏只有一栏）。 */
+const sheetFocusAnchor = ref(-1)
+const sheetParagraphFocus = computed(() => props.focusMode !== 'off' && props.focusMode !== 'line')
 const sheetPieces = computed<PagePiece[][]>(() => {
   const out: PagePiece[][] = []
   for (let i = 0; i < pageColumns.value; i += 1) out.push(piecesOf(pages.value[currentPage.value + i]))
@@ -1891,7 +2049,7 @@ const hasNextPage = computed(() => {
   const tail = flips.value[flips.value.length - 1]
   const target = (tail ? tail.to : currentPage.value) + advance.value
   const created = paginator.value
-  if (!created) return target < pages.value.length
+  if (!created) return target - (verticalBook.value && !phone.value ? 1 : 0) < pages.value.length
   return created.ensure(target) > target
 })
 const sheetPageCount = computed(() => Math.max(1, Math.ceil(pages.value.length / pageStep.value)))
@@ -2069,11 +2227,13 @@ watch(
     props.letterSpacing,
     props.pageMargin,
     props.paragraphGap,
-    props.notes,
+    verticalRequested.value ? props.verticalNotes ?? props.notes : props.notes,
+    verticalRequested.value ? props.paragraphIndent : true,
     props.showNotes,
     props.handwritingFont,
     props.totalChars,
     props.renderer,
+    props.textOrientation,
     headHeightPx.value,
     footHeightPx.value,
   ],
@@ -2124,11 +2284,13 @@ watch(() => props.restoreToken, () => {
   turnQueue.value = []
   peel.value = null
   pendingRestore = true
+  positionAnchor = null
   void nextTick(() => rebuildPages())
 })
 watch(() => props.revealNoteToken, () => {
   void nextTick(() => applyReveal())
 })
+let keydownListener: ((e: KeyboardEvent) => void) | undefined
 let fontListener: (() => void) | null = null
 let fontReloadTimer = 0
 
@@ -2143,7 +2305,8 @@ let fontReloadTimer = 0
 async function ensureBookFont(): Promise<void> {
   const fonts = typeof document === 'undefined' ? null : document.fonts
   if (!fonts?.load) return
-  const sample = props.paragraphs.join('').slice(0, 6000) || '书页'
+  const bodySample = props.paragraphs.join('').slice(0, 6000) || '书页'
+  const sample = verticalRequested.value ? verticalFontSample(props.chapterTitle + bodySample) : bodySample
   const timeout = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) })
   try {
     await Promise.race([
@@ -2183,6 +2346,7 @@ onMounted(() => {
         fontReloadTimer = 0
         // 翻页中重排会改页数、改落点，等纸落定后再排。
         if (flips.value.length && attempt < 40) { retry(attempt + 1); return }
+        fontEpoch++
         updateLayout()
         rebuildPages()
       }, 120)
@@ -2192,9 +2356,10 @@ onMounted(() => {
   document.fonts?.addEventListener?.('loadingdone', fontListener)
 
   // Keyboard navigation (ArrowLeft/Right, PageUp/Down, Space)
-  const onKeyDown = (e: KeyboardEvent) => {
+  keydownListener = (e: KeyboardEvent) => {
     if (!canPageFrom(e.target, e.key)) return
-    const dir = pageKeyDirection(e.key, e.shiftKey)
+    if (e.defaultPrevented || !props.active || effectiveRenderer.value || e.ctrlKey || e.metaKey || e.altKey) return
+    const dir = pageKeyDirection(e.key, e.shiftKey, verticalBook.value)
     if (dir === 1) {
       e.preventDefault()
       nextPage()
@@ -2203,10 +2368,8 @@ onMounted(() => {
       prevPage()
     }
   }
-  window.addEventListener('keydown', onKeyDown)
-  ;(hostRef.value as HTMLElement | null)?.addEventListener('keydown', onKeyDown)
-  // Store cleanup
-  ;(window as unknown as { __rbKeydown?: typeof onKeyDown }).__rbKeydown = onKeyDown
+  window.addEventListener('keydown', keydownListener)
+  hostRef.value?.addEventListener('keydown', keydownListener)
 })
 
 onBeforeUnmount(() => {
@@ -2216,12 +2379,13 @@ onBeforeUnmount(() => {
   fontListener = null
   if (fontReloadTimer) clearTimeout(fontReloadTimer)
   fontReloadTimer = 0
+  if (rebuildAfterTurn !== undefined) clearTimeout(rebuildAfterTurn)
+  ++referencePageToken
   stopFlipAnimation()
   for (const id of [...runTimers.keys()]) clearRunTimer(id)
-  const kd = (window as unknown as { __rbKeydown?: (e: KeyboardEvent) => void }).__rbKeydown
-  if (kd) {
-    window.removeEventListener('keydown', kd)
-    ;(hostRef.value as HTMLElement | null)?.removeEventListener('keydown', kd)
+  if (keydownListener) {
+    window.removeEventListener('keydown', keydownListener)
+    hostRef.value?.removeEventListener('keydown', keydownListener)
   }
 })
 
@@ -2232,12 +2396,15 @@ function readEnd(): { paragraphIndex: number; characterOffset: number } | null {
   const page = pages.value[currentPage.value + step - 1]
     ?? pages.value[currentPage.value]
     ?? pages.value[currentPage.value - 1]
-  if (!page || !page.items.length) return null
-  const last = [...page.items].reverse().find((item) => item.kind === 'text')
+  if (!page) return null
+  const prior = verticalBook.value && !phone.value && currentPage.value > 0 ? pages.value[currentPage.value - 1] : undefined
+  const last = [...(prior === page ? [] : prior?.items ?? []), ...page.items].reverse().find((item) =>
+    item.kind === 'text' && (!verticalBook.value || !continuousWindow.value || chapterIdOf(item.paragraph) === props.currentChapterId))
   if (!last) return null
   if (continuousWindow.value) {
     // 连排：last.paragraph 是合并下标 → 回落到所属章的局部段落，进度据此写到正确章。
-    return { paragraphIndex: localParagraphOf(last.paragraph), characterOffset: last.end }
+    if (verticalBook.value && (chapterIdOf(last.paragraph) ?? props.currentChapterId) !== props.currentChapterId) return null
+    return { paragraphIndex: props.paragraphIndexes[last.paragraph] ?? localParagraphOf(last.paragraph), characterOffset: last.end }
   }
   const original = props.paragraphIndexes[last.paragraph]
   if (original === undefined) return null
@@ -2250,6 +2417,7 @@ defineExpose({
   hasNextPage,
   /** 纸面元素：父组件按它的横向位置做三分区（左右翻页、中区显隐工具）。 */
   paperEl,
+  isVertical: verticalBook,
   goToAnchor,
   zoomIn,
   zoomOut,
@@ -2265,7 +2433,7 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="hostRef" :class="['real-book-stage', { 'is-sheet': variant === 'sheet', 'is-phone': phone, 'is-webgl': effectiveRenderer }]" :style="stageStyle" @mouseup="onStageMouseup">
+  <div ref="hostRef" :class="['real-book-stage', { 'is-sheet': variant === 'sheet', 'is-phone': phone, 'is-webgl': effectiveRenderer, 'is-vertical-book': verticalBook }]" :style="stageStyle" @mouseup="onStageMouseup">
     <!-- 离屏量测容器：宽度与版心一致，量出来的断行与真实渲染一致 -->
     <div ref="measureRef" class="real-book-measure" :style="measureStyle" aria-hidden="true"></div>
     <!-- 批注卡量高：与真实卡片同一套宽度、字体与三行截断，只把结果交给分页器。 -->
@@ -2316,11 +2484,22 @@ defineExpose({
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5" /></svg>
     </button>
 
+    <p v-if="verticalLayoutError" class="rb-vertical-error" role="status">竖排版面加载失败：{{ verticalLayoutError }}。正在使用横排。</p>
     <div class="real-book-viewport" @wheel="onWheel">
       <!-- 书页版式：一整张纸，栏数由偏好决定；没有书脊、伪页与俯仰 -->
       <section v-if="variant === 'sheet'" ref="sheetRef" class="rb-sheet" aria-label="书页">
         <header class="rb-sheet-head">{{ chapterTitle }}</header>
-        <div class="rb-sheet-body">
+        <div class="rb-sheet-body" :class="{ 'has-gutter-bar': gutterBar }">
+          <ReadingLineAid
+            v-if="lineGuide !== 'off' || focusMode !== 'off'"
+            :mode="lineGuide"
+            :focus="focusMode === 'line'"
+            :paragraph-focus="sheetParagraphFocus"
+            :active="active"
+            :double="pageColumns === 2"
+            :layout="stageStyle"
+            @anchor="sheetFocusAnchor = $event"
+          />
           <div
             v-for="(col, ci) in sheetPieces"
             :key="`sheet-${sheetPageIndex}-${ci}`"
@@ -2332,7 +2511,7 @@ defineExpose({
                 v-if="piece.kind === 'text'"
                 class="real-book-para"
                 :data-p="piece.original"
-                :class="{ 'para-continued': piece.continued }"
+                :class="[gutterBar ? 'reading-aid-gutter reading-aid-gutter-' + piece.original % 3 : '', { 'para-continued': piece.continued, 'sheet-para-unfocused': sheetParagraphFocus && sheetFocusAnchor >= 0 && Math.abs(piece.original - sheetFocusAnchor) > focusHalfWindow(focusMode) }]"
               ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="0" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
               <figure v-else-if="piece.kind === 'image'" class="real-book-image" :style="{ height: `${piece.displayHeight}px` }">
                 <img v-if="bookImageSrc(piece.file)" :src="bookImageSrc(piece.file)" :alt="piece.caption" draggable="false" />
@@ -2367,8 +2546,11 @@ defineExpose({
         v-if="effectiveRenderer"
         ref="webglRef"
         :active="active"
+        :key="verticalBook ? 'right-bound' : 'left-bound'"
         :left-page="webglLeftPage"
         :right-page="webglRightPage"
+        :right-bound="verticalBook"
+        :paragraph-text="(index: number) => paragraphs[index]"
         :font-size="layoutFontSize"
         :line-height="lineHeight"
         :font-family="fontFamily"
@@ -2415,6 +2597,20 @@ defineExpose({
         @select="onStageMouseup"
         @cross-turn="onWebglCrossTurn"
         @unsupported="handleWebglUnsupported"
+      />
+      <RealBookVerticalFlat
+        v-else-if="verticalBook"
+        ref="flatRef"
+        :pages="flatPages"
+        :style-options="flatStyle"
+        :paragraph-text="(index: number) => paragraphs[index]"
+        :book-id="bookId"
+        :single-page="phone"
+        :zoom="zoom"
+        :degraded="!webglAvailable || webglFailed"
+        @edit-note="emit('edit-note', $event)"
+        @select-range="emit('select-range', $event)"
+        @clear-selection="emit('clear-selection')"
       />
       <div
         v-else-if="variant === 'book'"
@@ -2853,6 +3049,7 @@ defineExpose({
 }
 
 .rb-sheet-body {
+  position: relative;
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(var(--rb-columns, 1), minmax(0, 1fr));
@@ -2864,6 +3061,13 @@ defineExpose({
   min-width: 0;
   overflow: hidden;
 }
+
+.rb-sheet-body.has-gutter-bar,
+.rb-sheet-body.has-gutter-bar .rb-sheet-column {
+  overflow: clip;
+  overflow-clip-margin: 6px;
+}
+.sheet-para-unfocused { opacity: 0.4; }
 
 .rb-sheet-foot {
   display: flex;
@@ -2918,6 +3122,19 @@ defineExpose({
   height: 100%;
   padding: 0;
   background: transparent;
+}
+.real-book-stage.is-vertical-book:not(.is-webgl) .real-book-viewport {
+  padding: 0;
+  height: 100%;
+}
+.rb-vertical-error {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  right: 16px;
+  margin: 0;
+  padding: 4px 8px;
+  background: var(--rb-paper, #f4ecd8);
 }
 .real-book-stage.is-webgl .real-book-viewport {
   flex: 1 1 0;

@@ -172,7 +172,8 @@ describe('Reader P2.4 accessibility wrap-up', () => {
 
   it('locks focus-mode copy, dim class, and viewport anchor in source', async () => {
     const source = await readerSurface()
-    expect(source).toContain('行焦点')
+    expect(source).toContain('aria-label="专注模式"')
+    expect(source).toContain('单行专注会淡化上下文')
     expect(source).toContain('1 段')
     expect(source).toContain('3 段')
     expect(source).toContain('5 段')
@@ -188,10 +189,12 @@ describe('Reader P2.4 accessibility wrap-up', () => {
     expect(source).toContain('阅读方式')
     expect(source).toContain('连续滚动')
     expect(source).toContain('屏幕翻页')
-    expect(source).not.toContain('onContentWheel')
-    expect(source).not.toContain('@wheel="onContentWheel"')
+    // 竖排要自己把纵向滚轮换算到横向轴；横排仍然不接管滚轮。
+    expect(source).toContain('@wheel="onContentWheel"')
+    expect(source).toContain('function onContentWheel(e: WheelEvent) {')
+    expect(source).toContain("if (!verticalText.value || e.ctrlKey || e.metaKey) return")
     expect(source).not.toContain('wheelPageDirection')
-    expect(source).toContain('el.clientHeight * 0.9')
+    expect(source).toContain('direction * axis.viewport * 0.9')
     // U1.3：屏幕翻页走段落对齐，连续滚动仍按 0.9 屏推进、不吸附。
     expect(source).toContain('scrollTopForParagraphPage')
     expect(source).toContain('collectParagraphSpans')

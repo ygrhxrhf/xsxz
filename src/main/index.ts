@@ -100,6 +100,7 @@ import {
   stopAgentBridge,
 } from './agentBridge'
 import { registerLibraryIpc } from './ipc/libraryIpc'
+import { cleanupDeadChapterBodyTemps } from './chapterBodySessions'
 import { registerAgentAuditIpc } from './ipc/agentAuditIpc'
 import { registerAnnotationsIpc } from './ipc/annotationsIpc'
 import { registerBackupIpc } from './ipc/backupIpc'
@@ -694,6 +695,7 @@ async function runOverviewBatch(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  await cleanupDeadChapterBodyTemps().catch((error) => console.warn('清理章节临时文件失败', error))
   // 恢复书库若在「移走旧库」与「移入新库」之间被杀，书库目录会整体消失、只剩 .spbf-previous-*。
   // 必须在 startupGuard 建空目录之前先还原，否则空壳会把还原挡在外面。
   const restoredFrom = await getSettings()

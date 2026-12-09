@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch, nextTick, computed } from 'vue'
+import ReadingLineAid from './ReadingLineAid.vue'
+import './readingAidGutter.css'
+import { readerAxisOf, readerContentCoordinate, readerSpanOfElement, readerSpanOfRect, scrollReaderBy, setReaderScroll } from './readerAxis'
+import type { ReaderAxis } from './readerAxis'
 import { NButton, NColorPicker, NConfigProvider, NDrawer, NDrawerContent, NEmpty, NInput, NList, NListItem, NModal, NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSlider, NSpace, NSwitch, NTabPane, NTabs, NTag, darkTheme, useMessage } from 'naive-ui'
 import { DEFAULT_READER_PREFS, FAIL_CODE_ZH } from '@shared/types'
 import { READER_THEME_COLORS } from '@shared/readerTheme'
@@ -26,12 +30,14 @@ import type {
   ReaderBookView,
   ReaderContentWidth,
   ReaderFocusMode,
+  ReaderLineGuide,
   ReaderFontFamily,
   ReaderHandwritingFont,
   ReaderReadingMode,
   ReaderParagraphSpacing,
   ReaderPrefs,
   ReaderSheetColumns,
+  ReaderTextOrientation,
   ReadingProgress,
   TtsPosition,
   ReaderTheme,
@@ -123,6 +129,7 @@ type RealBookStageHandle = {
   prevPage: () => void
   /** 纸面元素：分区（左右翻页 / 中区显隐工具）按它的横向位置算。 */
   paperEl?: HTMLElement | null
+  isVertical?: boolean
   goToAnchor: (anchor: RealBookAnchor | null) => void
   zoomIn: () => void
   zoomOut: () => void
@@ -288,11 +295,16 @@ const fontFamily = ref<ReaderFontFamily>(DEFAULT_READER_PREFS.fontFamily)
 const bookFontFamily = ref<ReaderFontFamily>(DEFAULT_READER_PREFS.bookFontFamily ?? 'wenkai')
 /** 真实书籍模式的字号/行距：与经典模式的 fontSize/lineHeight 独立存，切模式不互相覆盖。 */
 const realBookFontSize = ref(DEFAULT_READER_PREFS.realBookFontSize ?? 22)
+const realBookTextOrientation = ref<ReaderTextOrientation>(DEFAULT_READER_PREFS.realBookTextOrientation ?? 'horizontal')
 const realBookLineHeight = ref(DEFAULT_READER_PREFS.realBookLineHeight ?? 1.5)
 const contentWidth = ref<ReaderContentWidth>(DEFAULT_READER_PREFS.contentWidth)
 const paragraphSpacing = ref<ReaderParagraphSpacing>(DEFAULT_READER_PREFS.paragraphSpacing)
 const paragraphIndent = ref(DEFAULT_READER_PREFS.paragraphIndent)
 const focusMode = ref<ReaderFocusMode>(DEFAULT_READER_PREFS.focusMode)
+const lineGuide = ref<ReaderLineGuide>(DEFAULT_READER_PREFS.lineGuide ?? 'off')
+const gutterBar = ref(DEFAULT_READER_PREFS.gutterBar ?? false)
+/** 排版方向：竖排只作用于经典阅读的连续滚动，缺省横排。 */
+const textOrientation = ref<ReaderTextOrientation>(DEFAULT_READER_PREFS.textOrientation ?? 'horizontal')
 const readingMode = ref<ReaderReadingMode>(DEFAULT_READER_PREFS.readingMode)
 // 阅读界面与批注手写体偏好已持久化；真实书籍渲染层是 M2 的独立组件，数据层与经典模式共用。
 // sheet 仅用于兼容旧设置；界面统一为 classic / realbook。
@@ -389,6 +401,10 @@ const showThroughActive = (value: number) => Math.abs(realBookLook.value.showThr
 const sheetColumns = ref<ReaderSheetColumns>(DEFAULT_READER_PREFS.sheetColumns ?? 'double')
 /** 分页渲染层：书页模式与真实书籍共用同一套页表舞台，分支点集中在这一个判据上。 */
 const pagedView = computed(() => isRealBook.value || (isClassic.value && readingMode.value === 'screen'))
+/** 竖排：经典阅读的连续滚动才有正文滚动容器；屏幕翻页走书页排版，真实书籍是 WebGL 纹理。 */
+const verticalText = computed(() => isClassic.value && !pagedView.value && textOrientation.value === 'vertical')
+/** 竖排下强制单栏：双栅格会把从右往左的竖排流撕成两块。 */
+const effectiveClassicDouble = computed(() => classicDoubleColumn.value && !verticalText.value)
 const readerViewportWidth = ref(window.innerWidth)
 // 窄窗口只排单栏，保留用户的双栏偏好，窗口变宽后自动恢复。
 const effectiveSheetColumns = computed(() => readerViewportWidth.value < 900 ? 1 : sheetColumns.value === 'double' ? 2 : 1)
@@ -599,7 +615,7 @@ const renderedCount = ref(120)
 const renderWindowStart = ref(0)
 /** 大章节判定：超过这个段数就不再一次性全量排版，改用窗口 + 首尾占位。 */
 const LARGE_CHAPTER_PARAS = 2000
-const isLargeChapter = computed(() => paras.value.length > LARGE_CHAPTER_PARAS)
+const isLargeChapter = computed(() => !verticalText.value && paras.value.length > LARGE_CHAPTER_PARAS)
 /** 一次渲染的窗口段数：约 30 屏，够正常阅读期间不抖动，又不会一次塞进上千节点。 */
 const WINDOW_SIZE = 240
 /** 视口中心离窗口边缘不足这么多段就先迁移窗口：余量约 3 屏，光标爬行追不上。 */
@@ -1594,6 +1610,7 @@ const realBookWindowInputs = ref<Map<string, ChapterParaInput>>(new Map())
 const realBookWindow = ref<RealBookWindow | null>(null)
 let realBookWindowKey = ''
 let realBookWindowBookId = ''
+let realBookWindowEpoch = 0
 
 /** 与单章路径同源：切段 + 过滤尾巴，段落号相对该章正文。 */
 function paraInputForBody(body: string): ChapterParaInput {
@@ -1605,13 +1622,13 @@ function paraInputForBody(body: string): ChapterParaInput {
   return { body, paragraphs: visible.map((i) => list[i] ?? ''), paragraphIndexes: visible }
 }
 
-const isWebGLRealBook = computed(
-() => isRealBook.value && realBookRenderer.value === 'webgl',
+const supportsRealBookWindow = computed(() =>
+  isRealBook.value && (realBookRenderer.value === 'webgl' || realBookTextOrientation.value === 'vertical'),
 )
 /** 连排生效：WebGL 真实书籍 + 开关开 + 窗口 ≥2 章（单章窗口等价旧路径，不动）。 */
 const realBookContinuousActive = computed(
   () =>
-    isWebGLRealBook.value &&
+    supportsRealBookWindow.value &&
     realBookContinuous.value &&
     !!realBookWindow.value &&
     realBookWindow.value.length > 1,
@@ -1628,12 +1645,42 @@ const effectiveRealBookParagraphIndexes = computed<number[]>(() =>
 const effectiveRealBookWindowChapters = computed<RealBookWindowChapter[]>(() =>
   realBookContinuousActive.value && realBookWindow.value ? realBookWindow.value.chapters : [],
 )
+const realBookVerticalAnnotations = computed(() => {
+  const notes: (RealBookNote & { chapterId: string })[] = []
+  const highlights: { chapterId: string; index: number; start: number; end: number; color?: string }[] = []
+  if (realBookTextOrientation.value !== 'vertical' || !realBookContinuousActive.value) return undefined
+  for (const chapter of effectiveRealBookWindowChapters.value) {
+    const chapterId = chapter.meta.id
+    const input = realBookWindowInputs.value.get(chapterId)
+    if (!input) continue
+    const texts = splitIntoParagraphs(input.body)
+    const starts: number[] = []
+    let offset = 0
+    for (const text of texts) {
+      starts.push(offset)
+      offset += text.length + 2
+    }
+    notes.push(...deriveRealBookNotes(annotations.value, chapterId, lostHighlightIds.value, starts).map((note) => ({ ...note, chapterId })))
+    for (const mark of annotations.value) {
+      if (mark.kind !== 'highlight' || mark.chapterId !== chapterId || lostHighlightIds.value.has(mark.id)) continue
+      for (let index = 0; index < starts.length && starts[index]! < mark.end; index++) {
+        const base = starts[index]!
+        const end = Math.min(texts[index]!.length, mark.end - base)
+        const start = Math.max(0, mark.start - base)
+        if (start < end) highlights.push({ chapterId, index, start, end, color: mark.color })
+      }
+    }
+  }
+  return { notes, highlights }
+})
 
 /** 取齐窗口候选章正文（已下载，readChapter 快）并装配连排窗口。 */
 async function loadRealBookWindow(): Promise<void> {
-  if (!isWebGLRealBook.value || !book.value || !currentChapter.value) {
-    if (!isWebGLRealBook.value) {
+  const epoch = ++realBookWindowEpoch
+  if (!supportsRealBookWindow.value || !realBookContinuous.value || !book.value || !currentChapter.value) {
+    if (!supportsRealBookWindow.value || !realBookContinuous.value) {
       realBookWindow.value = null
+      realBookWindowInputs.value = new Map()
       realBookWindowKey = ''
     }
     return
@@ -1647,32 +1694,48 @@ async function loadRealBookWindow(): Promise<void> {
   }
   const catalog = chapters.value
   const current = currentChapter.value
-  // 当前章正文已在 chapterBody 里，先播种。
-  realBookWindowInputs.value.set(current.id, paraInputForBody(chapterBody.value))
-  // 候选：当前章前后各 30 章里的 ready 章；buildRealBookWindow 再按连续 ready 收住边界。
+  // 每次请求使用独立缓存；过期请求不得写入当前书的缓存。
+  const inputs = new Map(realBookWindowInputs.value)
+  const currentBody = chapterBody.value
+  const bodyChanged = inputs.get(current.id)?.body !== currentBody
+  inputs.set(current.id, paraInputForBody(currentBody))
+  // 只预读紧邻的连续 ready 章，避免越过断章读取。
   const idx = catalog.findIndex((c) => c.id === current.id)
-  const candidates = catalog.slice(Math.max(0, idx - 30), Math.min(catalog.length, idx + 31)).filter((c) => c.status === 'ready')
+  const radius = 30
+  const candidates: typeof catalog = []
+  for (const direction of [-1, 1]) {
+    for (let i = idx + direction, count = 0; i >= 0 && i < catalog.length && count < radius; i += direction, count++) {
+      const candidate = catalog[i]!
+      if (candidate.status !== 'ready') break
+      candidates.push(candidate)
+    }
+  }
   await Promise.all(
     candidates
-      .filter((c) => c.status === 'ready' && !realBookWindowInputs.value.has(c.id))
+      .filter((c) => c.status === 'ready' && !inputs.has(c.id))
       .map(async (c) => {
-        const { chapter } = await window.api.library.readChapter(bookId, c.id)
-        if (chapter && chapter.status === 'ready' && chapter.body) {
-          realBookWindowInputs.value.set(c.id, paraInputForBody(chapter.body))
+        try {
+          const { chapter } = await window.api.library.readChapter(bookId, c.id)
+          if (chapter && chapter.status === 'ready' && chapter.body) inputs.set(c.id, paraInputForBody(chapter.body))
+        } catch {
+          // 正文读取失败时在该章收住窗口。
         }
       }),
   )
+  if (epoch !== realBookWindowEpoch || !supportsRealBookWindow.value || !realBookContinuous.value || book.value?.id !== bookId || currentChapter.value?.id !== current.id || chapterBody.value !== currentBody) return
   const window_ = buildRealBookWindow(catalog, current, (meta) => {
-    const input = realBookWindowInputs.value.get(meta.id)
+    const input = inputs.get(meta.id)
     return input
       ? { paragraphs: input.paragraphs, paragraphIndexes: input.paragraphIndexes }
       : { paragraphs: [], paragraphIndexes: [] }
   }, {
     maxParagraphs: 2600,
-    bodyAvailable: (meta) => meta.id === current.id || realBookWindowInputs.value.has(meta.id),
+    bodyAvailable: (meta) => meta.id === current.id || inputs.has(meta.id),
   })
+  const keep = new Set(window_?.chapters.map((chapter) => chapter.meta.id) ?? [current.id])
+  realBookWindowInputs.value = new Map([...inputs].filter(([id]) => keep.has(id)))
   const key = bookId + '|' + (window_ ? window_.chapters.map((c) => c.meta.id).join(',') : '')
-  if (key !== realBookWindowKey) {
+  if (key !== realBookWindowKey || bodyChanged) {
     realBookWindow.value = window_
     realBookWindowKey = key
   }
@@ -1692,7 +1755,7 @@ function onRealBookAnchorUpdate(anchor: RealBookAnchor | null): void {
 }
 
 watch(
-  () => [isWebGLRealBook.value, book.value?.id, currentChapter.value?.id, chapters.value],
+  () => [supportsRealBookWindow.value, book.value?.id, currentChapter.value?.id, chapters.value],
   () => {
     void loadRealBookWindow()
   },
@@ -1700,7 +1763,9 @@ watch(
 watch(realBookContinuous, (on) => {
   if (on) void loadRealBookWindow()
   else {
+    ++realBookWindowEpoch
     realBookWindow.value = null
+    realBookWindowInputs.value = new Map()
     realBookWindowKey = ''
   }
 })
@@ -2451,13 +2516,17 @@ function onContentZoneMouseup(e: MouseEvent) {
     return
   }
   // 章首 / 章末停住：点按只在本章内翻屏，不换章（换章走章末的「下一章」卡片与 ←/→ 快捷键）。
+  const axis = contentAxis(el)
+  if (!axis) return
   if (!readerTapCanPage({
     zone,
-    scrollTop: el.scrollTop,
-    scrollHeight: el.scrollHeight,
-    clientHeight: el.clientHeight,
+    scrollTop: axis.position,
+    scrollHeight: axis.extent,
+    clientHeight: axis.viewport,
   })) return
-  pageByScreen(zone === 'left' ? -1 : 1)
+  // 竖排从右往左读：点左边是往后读，点右边是回退，与横排正好相反。
+  const forwardSign = verticalText.value ? -1 : 1
+  pageByScreen((zone === 'left' ? -forwardSign : forwardSign) as 1 | -1)
 }
 
 /**
@@ -2466,7 +2535,7 @@ function onContentZoneMouseup(e: MouseEvent) {
  * 点按钮或用于选字的那一下不算，否则选完词工具条会自己闪出来。
  */
 function onPagedZoneMouseup(e: MouseEvent) {
-  if (!book.value || e.button !== 0) return
+  if (!book.value || e.button !== 0 || e.defaultPrevented) return
   if (window.getSelection()?.isCollapsed === false) return
   const target = e.target as HTMLElement | null
   if (target?.closest('button, a, input, textarea, select, label, [contenteditable="true"], [role="button"]')) return
@@ -2490,7 +2559,8 @@ function onPagedZoneMouseup(e: MouseEvent) {
     toggleReaderTools()
     return
   }
-  pageByScreen(zone === 'left' ? -1 : 1)
+  const forwardSide = realBookStageRef.value?.isVertical ? 'left' : 'right'
+  pageByScreen(zone === forwardSide ? 1 : -1)
 }
 
 function onToolbarEnter() {
@@ -2688,13 +2758,14 @@ function readSelectionAloud() {
 
 function syncVisualPage() {
   const el = contentRef.value
-  if (!el) {
+  const axis = contentAxis(el)
+  if (!el || !axis) {
     visualPageIndexView.value = 0
     visualPageCountView.value = 1
     return
   }
-  visualPageCountView.value = visualPageCount(el.scrollHeight, el.clientHeight)
-  visualPageIndexView.value = visualPageIndex(el.scrollTop, el.scrollHeight, el.clientHeight)
+  visualPageCountView.value = visualPageCount(axis.extent, axis.viewport)
+  visualPageIndexView.value = visualPageIndex(axis.position, axis.extent, axis.viewport)
 }
 
 function snapToVisualPage() {
@@ -2729,16 +2800,15 @@ function onReaderResize() {
   snapToVisualPage()
 }
 
-/** 量出每个段落相对正文内容顶的纵向范围，供段落对齐翻页使用。 */
+/** 量出每个段落相对正文内容头的范围，供段落对齐翻页使用；竖排量的是列方向。 */
 function collectParagraphSpans(el: HTMLElement): ReaderParagraphSpan[] {
-  const paneTop = el.getBoundingClientRect().top
+  const axis = contentAxis(el)
+  if (!axis) return []
   const nodes = el.querySelectorAll<HTMLElement>('.para[data-p]')
   const spans: ReaderParagraphSpan[] = []
   nodes.forEach((node) => {
-    const rect = node.getBoundingClientRect()
-    if (rect.height <= 0) return
-    const top = rect.top - paneTop + el.scrollTop
-    spans.push({ top, bottom: top + rect.height })
+    const span = readerSpanOfElement(node, el, verticalText.value, axis.position)
+    if (span) spans.push(span)
   })
   return spans
 }
@@ -2805,11 +2875,10 @@ function pageByScreen(direction: 1 | -1) {
   }
   // 连续滚动：不吸附、不拦截滚轮，只按一屏净高度的一小截前进，留出行间重叠。
   // 已经贴底（差 2px 容差内）时「下一页」就是下一章，别在原地空转。
-  if (direction > 0 && el.scrollHeight - el.clientHeight - el.scrollTop <= 2 && continueToNextChapter()) return
-  el.scrollBy({
-    top: direction * el.clientHeight * 0.9,
-    behavior,
-  })
+  const axis = contentAxis(el)
+  if (!axis) return
+  if (direction > 0 && axis.extent - axis.viewport - axis.position <= 2 && continueToNextChapter()) return
+  scrollReaderBy(el, verticalText.value, direction * axis.viewport * 0.9, behavior)
 }
 
 
@@ -2823,13 +2892,11 @@ let autoScrollRaf: number | null = null
 let autoScrollLastAt = 0
 const autoScroll = createAutoScroll(
   {
-    scrollTop: () => contentRef.value?.scrollTop ?? 0,
-    scrollHeight: () => contentRef.value?.scrollHeight ?? 0,
-    viewportHeight: () => contentRef.value?.clientHeight ?? 0,
-    setScrollTop: (value) => {
-      const el = contentRef.value
-      if (el) el.scrollTop = value
-    },
+    // 阅读轴：横排是纵向滚动量，竖排是（负 scrollLeft 换算出的）横向推进量。
+    scrollTop: () => contentAxis()?.position ?? 0,
+    scrollHeight: () => contentAxis()?.extent ?? 0,
+    viewportHeight: () => contentAxis()?.viewport ?? 0,
+    setScrollTop: (value) => { scrollContentTo(value) },
     onTick: () => { syncVisualPage() },
     onReachEnd: () => {
       // 到底：开了「自动续章」且还有下一章就接上，否则停下（避免无声空转）。
@@ -2888,7 +2955,7 @@ function setFontSize(next: number) {
 }
 
 function onReaderKeydown(e: KeyboardEvent) {
-  if (!book.value) return
+  if (e.defaultPrevented || !book.value) return
   const target = e.target as HTMLElement | null
   const isTextEntry = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT' || Boolean(target?.isContentEditable)
   // 让原生按钮保留 Enter / Space 激活语义，避免阅读器翻屏快捷键抢走段落起读等可聚焦控件。
@@ -2957,6 +3024,19 @@ function onReaderKeydown(e: KeyboardEvent) {
     realBookStageRef.value?.fitBook?.()
     return
   }
+  // 竖排从右往左读：← 往后读、→ 往回翻，Shift 保留换章。
+  if (
+    (verticalText.value || realBookStageRef.value?.isVertical)
+    && !isTextEntry
+    && !e.shiftKey
+    && !(e.ctrlKey || e.metaKey || e.altKey)
+    && !anyDrawerOpen()
+    && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+  ) {
+    e.preventDefault()
+    pageByScreen(e.key === 'ArrowLeft' ? 1 : -1)
+    return
+  }
   const action = resolveReaderKey({
     key: e.key,
     targetTag: target?.tagName ?? null,
@@ -2986,11 +3066,11 @@ function onReaderKeydown(e: KeyboardEvent) {
       break
     case 'scroll-top':
       e.preventDefault()
-      contentRef.value?.scrollTo({ top: 0, behavior: hereScrollBehavior() })
+      scrollContentTo(0, hereScrollBehavior())
       break
     case 'scroll-bottom':
       e.preventDefault()
-      contentRef.value?.scrollTo({ top: contentRef.value.scrollHeight, behavior: hereScrollBehavior() })
+      scrollContentTo(contentAxis()?.extent ?? 0, hereScrollBehavior())
       break
     case 'font-larger':
       setFontSize(fontSize.value + 1)
@@ -3075,7 +3155,7 @@ const readerThemeStyle = computed(() => {
   return style
 })
 const contentStyle = computed(() => {
-  const isClassicDouble = bookView.value === 'classic' && classicDoubleColumn.value
+  const isClassicDouble = bookView.value === 'classic' && effectiveClassicDouble.value
   const singleWidth = widthValues[contentWidth.value]
   // 微信读书外观包的页边距观感整体加宽：边距真源只留 contentStyle 这一处，
   // 避免 CSS 里的宽边距被内联 paddingInline 覆盖而不生效。
@@ -3088,10 +3168,15 @@ const contentStyle = computed(() => {
     lineHeight: lineHeight.value,
     fontFamily: customFontName.value ? `'spbf-custom', ${fontStacks[fontFamily.value]}` : fontStacks[fontFamily.value],
     letterSpacing: letterSpacing.value > 0 ? `${letterSpacing.value}px` : undefined,
-    paddingInline: `${margin}px`,
-    width: isClassicDouble ? 'min(calc(100vw - 140px), 1320px)' : `min(100%, ${singleWidth})`,
-    maxWidth: isClassicDouble ? '1320px' : singleWidth,
-    flexBasis: isClassicDouble ? 'min(calc(100vw - 140px), 1320px)' : singleWidth,
+    paddingInline: verticalText.value ? '24px' : `${margin}px`,
+    // 竖排里物理左右边距是块方向（padding-block），横排照旧是行内方向。
+    paddingBlock: verticalText.value ? `${margin}px` : undefined,
+    width: isClassicDouble ? 'min(calc(100vw - 140px), 1320px)' : verticalText.value ? '100%' : `min(100%, ${singleWidth})`,
+    maxWidth: isClassicDouble ? '1320px' : verticalText.value ? 'none' : singleWidth,
+    flexBasis: isClassicDouble ? 'min(calc(100vw - 140px), 1320px)' : verticalText.value ? '100%' : singleWidth,
+    // 竖排的「一行多长」是列高：宽度档位改挂到高度上。
+    height: verticalText.value ? `min(100%, ${singleWidth})` : undefined,
+    maxHeight: verticalText.value ? singleWidth : undefined,
     '--paragraph-spacing': spacingValues[paragraphSpacing.value],
     '--paragraph-indent': paragraphIndent.value ? '2em' : '0',
   }
@@ -3463,9 +3548,112 @@ function textPoint(nodes: Text[], offset: number): { node: Text; offset: number 
   return last ? { node: last, offset: last.length } : null
 }
 
+// ---------------------------------------------------------------------------
+// 竖排（writing-mode: vertical-rl）
+//
+// 竖排把阅读流从「自上而下」换成「自右向左」：滚动容器读横向轴（Chrome 里 scrollLeft
+// 取负值），段落首列右沿随段落顺序单调左移。下面几个函数只回答「阅读头 / 阅读尾落在
+// 哪一段、哪一个字」，其余滚动判断统一走阅读轴上的三个标量。
+// ---------------------------------------------------------------------------
+function contentAxis(pane: HTMLElement | null = contentRef.value): ReaderAxis | null {
+  return readerAxisOf(pane, verticalText.value)
+}
+
+/** 把阅读轴位置写回正文容器；竖排写负 scrollLeft。 */
+function scrollContentTo(position: number, behavior: ScrollBehavior = 'auto'): void {
+  setReaderScroll(contentRef.value, verticalText.value, position, behavior)
+}
+
+/** 二分「首列已经进入视口」的第一段：竖排下段落右沿单调左移。 */
+function verticalParagraphAtHead(paragraphs: NodeListOf<HTMLElement>, headRight: number): HTMLElement | null {
+  let low = 0
+  let high = paragraphs.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (paragraphs[middle]!.getBoundingClientRect().right > headRight) low = middle + 1
+    else high = middle
+  }
+  return paragraphs[Math.min(low, paragraphs.length - 1)] ?? null
+}
+
+/** 段内第一个「还没读到」的字：在阅读头那一列的核心列内，且底沿低于阅读头。 */
+function verticalCharOffsetAtHead(paragraph: HTMLElement, headRight: number, headTop: number): number {
+  const nodes = paragraphTextNodes(paragraph)
+  const total = nodes.reduce((sum, node) => sum + node.length, 0)
+  if (!total) return 0
+  const range = document.createRange()
+  let low = 0
+  let high = total
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    const point = textPoint(nodes, middle)
+    if (!point) break
+    range.setStart(point.node, Math.min(point.offset, point.node.length))
+    range.setEnd(point.node, Math.min(point.offset + 1, point.node.length))
+    const rect = range.getBoundingClientRect()
+    if (rect.right > headRight + 0.5 || rect.bottom <= headTop) low = middle + 1
+    else high = middle
+  }
+  return Math.min(low, total)
+}
+
+/** 竖排下的进度锚点：视口右上角那一个字。 */
+function verticalParagraphAnchor(pane: HTMLElement): Pick<ReadingProgress, 'paragraphIndex' | 'paragraphOffset'> | null {
+  const paragraphs = pane.querySelectorAll<HTMLElement>('[data-p]')
+  if (!paragraphs.length) return null
+  const paneRect = pane.getBoundingClientRect()
+  const visible = verticalParagraphAtHead(paragraphs, paneRect.right - 4)
+  if (!visible) return null
+  const index = Number(visible.dataset.p)
+  if (!Number.isInteger(index)) return null
+  const offset = verticalCharOffsetAtHead(visible, paneRect.right - 4, paneRect.top + 4)
+  return { paragraphIndex: index, paragraphOffset: offset }
+}
+
+/** 竖排下的已读末尾：视口左沿之前的那一个字。 */
+function verticalReadEnd(pane: HTMLElement): { paragraphIndex: number; characterOffset: number } | null {
+  const paragraphs = pane.querySelectorAll<HTMLElement>('[data-p]')
+  if (!paragraphs.length) return null
+  const axis = contentAxis(pane)
+  if (axis && renderedCount.value === paras.value.length && axis.position + axis.viewport >= axis.extent - 2) {
+    const finalIndex = paras.value.length - 1
+    if (finalIndex >= 0) return { paragraphIndex: finalIndex, characterOffset: paras.value[finalIndex]!.length }
+  }
+  const tailLeft = pane.getBoundingClientRect().left + 4
+  // 段落左沿单调左移：第一个越过视口左沿的段落，就是已读边界所在的那一段。
+  let low = 0
+  let high = paragraphs.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (paragraphs[middle]!.getBoundingClientRect().left < tailLeft) high = middle
+    else low = middle + 1
+  }
+  const boundary = paragraphs[Math.min(low, paragraphs.length - 1)]
+  if (!boundary) return null
+  const index = Number(boundary.dataset.p)
+  if (!Number.isSafeInteger(index) || index < 0 || index >= paras.value.length) return null
+  const nodes = paragraphTextNodes(boundary)
+  const total = nodes.reduce((sum, node) => sum + node.length, 0)
+  if (!total) return null
+  const range = document.createRange()
+  let lo = 0
+  let hi = total
+  while (lo < hi) {
+    const middle = Math.floor((lo + hi) / 2)
+    const point = textPoint(nodes, middle)
+    if (!point) break
+    range.setStart(point.node, Math.min(point.offset, point.node.length))
+    range.setEnd(point.node, Math.min(point.offset + 1, point.node.length))
+    if (range.getBoundingClientRect().right < tailLeft) hi = middle
+    else lo = middle + 1
+  }
+  return { paragraphIndex: index, characterOffset: Math.min(lo, paras.value[index]!.length) }
+}
+
 function paragraphAnchor(): Pick<ReadingProgress, 'paragraphIndex' | 'paragraphOffset'> | null {
   const pane = contentRef.value
   if (!pane) return null
+  if (verticalText.value) return verticalParagraphAnchor(pane)
   const top = pane.getBoundingClientRect().top + 4
   const paragraphs = pane.querySelectorAll<HTMLElement>('[data-p]')
   let low = 0
@@ -3501,6 +3689,7 @@ function paragraphAnchor(): Pick<ReadingProgress, 'paragraphIndex' | 'paragraphO
 function visibleReadEnd(): { paragraphIndex: number; characterOffset: number } | null {
   const pane = contentRef.value
   if (!pane || !chapterReady.value) return null
+  if (verticalText.value) return verticalReadEnd(pane)
   const paragraphs = pane.querySelectorAll<HTMLElement>('[data-p]')
   if (!paragraphs.length) return null
   if (renderedCount.value === paras.value.length && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) {
@@ -3556,8 +3745,14 @@ function scrollToParagraphOffset(index: number, offset: number, fallbackRatio: n
       const range = document.createRange()
       range.setStart(point.node, point.offset)
       range.setEnd(point.node, Math.min(point.offset + 1, point.node.length))
-      const targetTop = range.getBoundingClientRect().top
-      pane.scrollTop += targetTop - pane.getBoundingClientRect().top - 4
+      const axis = contentAxis(pane)
+      if (!axis) return
+      const paneRect = pane.getBoundingClientRect()
+      const rect = range.getBoundingClientRect()
+      // 横排对准段首上沿，竖排对准首列右沿：都是「阅读头」那一条边。
+      const paneStart = verticalText.value ? paneRect.right : paneRect.top
+      const edge = verticalText.value ? rect.right : rect.top
+      scrollContentTo(Math.max(0, readerContentCoordinate(paneStart, edge, axis.position, verticalText.value) - 4))
       syncVisualPage()
     })
   })
@@ -3622,8 +3817,9 @@ function scrollToRatio(ratio: number) {
         refreshAvgParaHeight()
         return
       }
-      const top = scrollTopFromRatio(ratio, pane.scrollHeight, pane.clientHeight)
-      pane.scrollTop = top
+      const paneAxis = contentAxis(pane)
+      if (!paneAxis) return
+      scrollContentTo(scrollTopFromRatio(ratio, paneAxis.extent, paneAxis.viewport))
       syncVisualPage()
     })
     return
@@ -3631,7 +3827,9 @@ function scrollToRatio(ratio: number) {
   void waitForParagraph(paras.value.length - 1, generation).then((ready) => {
     if (!ready) return
     requestAnimationFrame(() => {
-    let top = scrollTopFromRatio(ratio, el.scrollHeight, el.clientHeight)
+    const axis = contentAxis()
+    if (!axis) return
+    let top = scrollTopFromRatio(ratio, axis.extent, axis.viewport)
     if (readingMode.value === 'screen') {
       top = scrollTopForVisualPage(
         visualPageIndex(top, el.scrollHeight, el.clientHeight),
@@ -3639,7 +3837,7 @@ function scrollToRatio(ratio: number) {
         el.clientHeight,
       )
     }
-    el.scrollTop = top
+    scrollContentTo(top)
     syncVisualPage()
     })
   })
@@ -3659,9 +3857,20 @@ function onRealBookSelectRange(range: {
   startOffset: number
   endParagraph: number
   endOffset: number
+  startChapterId?: string
+  endChapterId?: string
   x: number
   y: number
 }): void {
+  if (range.startChapterId && range.endChapterId && range.startChapterId !== range.endChapterId) {
+    message.info('请选择同一章内的文字')
+    return
+  }
+  const chapterId = range.startChapterId || range.endChapterId
+  if (chapterId && chapterId !== currentChapter.value?.id && realBookContinuousActive.value) {
+    onRealBookAnchorUpdate({ chapterId, paragraph: range.startParagraph, offset: range.startOffset })
+    if (currentChapter.value?.id !== chapterId) return
+  }
   const starts = paraNormStarts.value
   const start = (starts[range.startParagraph] ?? 0) + range.startOffset
   const end = (starts[range.endParagraph] ?? 0) + range.endOffset
@@ -3740,7 +3949,7 @@ function realBookProgressSnapshot(): ProgressSnapshot | null {
     progress: {
       chapterId: chapter.id,
       scrollRatio,
-      ...(anchor && scrollRatio < 0.999 ? { paragraphIndex: anchor.paragraph, paragraphOffset: anchor.offset } : {}),
+      ...(anchor && (stage?.isVertical || scrollRatio < 0.999) ? { paragraphIndex: anchor.paragraph, paragraphOffset: anchor.offset } : {}),
       bodyHash: ttsBodyHash(chapterBody.value),
       updatedAt: new Date().toISOString(),
     },
@@ -3756,7 +3965,9 @@ async function confirmLegacyFrontier() {
 }
 
 function currentChapterRatio(el: HTMLElement): number {
-  const visibleRatio = chapterScrollRatio(el.scrollTop, el.scrollHeight, el.clientHeight)
+  const axis = contentAxis(el)
+  if (!axis) return 0
+  const visibleRatio = chapterScrollRatio(axis.position, axis.extent, axis.viewport)
   // 大章节占位把 scrollHeight 撑成整章高，直接按可视比例；小章节照旧换算。
   if (isLargeChapter.value) return visibleRatio
   return renderedCount.value < paras.value.length && paras.value.length > 0
@@ -3770,20 +3981,51 @@ function updateViewportFocusAnchor() {
     viewportCenterPara.value = -1
     return
   }
+  const axis = contentAxis(el)
   const nodes = el.querySelectorAll<HTMLElement>('[data-p]')
-  const viewportCenter = el.scrollTop + el.clientHeight / 2
+  if (!axis || !nodes.length) {
+    viewportCenterPara.value = -1
+    return
+  }
+  const center = axis.position + axis.viewport / 2
   let low = 0
   let high = nodes.length
   while (low < high) {
     const middle = Math.floor((low + high) / 2)
-    const node = nodes[middle]!
-    if (node.offsetTop + node.offsetHeight / 2 < viewportCenter) low = middle + 1
+    const span = readerSpanOfElement(nodes[middle]!, el, verticalText.value, axis.position)
+    const nodeCenter = span ? (span.top + span.bottom) / 2 : 0
+    if (nodeCenter < center) low = middle + 1
     else high = middle
   }
   // 净化后 DOM 序号不等于段落下标：一律回读 data-p，保持「原始段落坐标」。
   const node = nodes[Math.min(low, nodes.length - 1)]
   const index = node ? Number(node.dataset.p) : Number.NaN
   viewportCenterPara.value = Number.isSafeInteger(index) && index >= 0 ? index : -1
+}
+
+/**
+ * 选竖排时如果正处在屏幕翻页，自动切回连续滚动：竖排只在那条滚动路径上排版，
+ * 否则用户点了没任何变化，还会以为开关坏了。
+ */
+function setTextOrientation(value: ReaderTextOrientation): void {
+  textOrientation.value = value
+  if (value === 'vertical' && isClassic.value && readingMode.value === 'screen') {
+    readingMode.value = 'scroll'
+    message.info('竖排已开启，阅读方式切到连续滚动')
+  }
+}
+
+/** 竖排的滚动轴是横向的：纵向滚轮（以及触控板上下滑）要手动换算成向左推进，
+ * 否则浏览器只会去滚那个几乎不存在的纵轴。
+ */
+function onContentWheel(e: WheelEvent) {
+  if (!verticalText.value || e.ctrlKey || e.metaKey) return
+  const el = contentRef.value
+  if (!el) return
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+  if (!delta) return
+  e.preventDefault()
+  scrollReaderBy(el, true, delta)
 }
 
 function onScroll() {
@@ -3846,8 +4088,10 @@ function maybeContinueToNextChapter(el: HTMLElement | null) {
   if (!autoNextChapter.value || autoScrolling.value || continueGuard) return
   if (!followingChapter.value) return
   if (renderedCount.value < paras.value.length) return
-  // 贴底判定留 2px 容差（缩放/取整会让 scrollTop 差一点点到不了 max）
-  if (el.scrollHeight - el.clientHeight - el.scrollTop > 2) return
+  // 贴底判定留 2px 容差（缩放/取整会让滚动量差一点点到不了 max）；竖排读的是横轴。
+  const axis = contentAxis(el)
+  if (!axis) return
+  if (axis.extent - axis.viewport - axis.position > 2) return
   continueGuard = true
   const epoch = navEpoch
   void nextTick().then(() => {
@@ -4071,11 +4315,15 @@ function currentReaderPrefs(): ReaderPrefs {
     fontFamily: fontFamily.value,
     bookFontFamily: bookFontFamily.value,
     realBookFontSize: realBookFontSize.value,
+    realBookTextOrientation: realBookTextOrientation.value,
     realBookLineHeight: realBookLineHeight.value,
     contentWidth: contentWidth.value,
     paragraphSpacing: paragraphSpacing.value,
     paragraphIndent: paragraphIndent.value,
     focusMode: focusMode.value,
+    lineGuide: lineGuide.value,
+    gutterBar: gutterBar.value,
+    textOrientation: textOrientation.value,
     readingMode: readingMode.value,
     bookView: bookView.value,
     sheetColumns: sheetColumns.value,
@@ -4166,11 +4414,15 @@ function restoreDefaultReaderPrefs() {
   fontFamily.value = DEFAULT_READER_PREFS.fontFamily
   bookFontFamily.value = DEFAULT_READER_PREFS.bookFontFamily ?? 'wenkai'
   realBookFontSize.value = DEFAULT_READER_PREFS.realBookFontSize ?? 22
+  realBookTextOrientation.value = DEFAULT_READER_PREFS.realBookTextOrientation ?? 'horizontal'
   realBookLineHeight.value = DEFAULT_READER_PREFS.realBookLineHeight ?? 1.5
   contentWidth.value = DEFAULT_READER_PREFS.contentWidth
   paragraphSpacing.value = DEFAULT_READER_PREFS.paragraphSpacing
   paragraphIndent.value = DEFAULT_READER_PREFS.paragraphIndent
   focusMode.value = DEFAULT_READER_PREFS.focusMode
+  lineGuide.value = DEFAULT_READER_PREFS.lineGuide ?? 'off'
+  gutterBar.value = DEFAULT_READER_PREFS.gutterBar ?? false
+  textOrientation.value = DEFAULT_READER_PREFS.textOrientation ?? 'horizontal'
   readingMode.value = DEFAULT_READER_PREFS.readingMode
   bookView.value = DEFAULT_READER_PREFS.bookView ?? 'classic'
   sheetColumns.value = DEFAULT_READER_PREFS.sheetColumns ?? 'double'
@@ -4210,11 +4462,15 @@ async function loadPrefs() {
   fontFamily.value = s.reader.fontFamily
   bookFontFamily.value = s.reader.bookFontFamily ?? 'wenkai'
   realBookFontSize.value = s.reader.realBookFontSize ?? 22
+  realBookTextOrientation.value = s.reader.realBookTextOrientation ?? 'horizontal'
   realBookLineHeight.value = s.reader.realBookLineHeight ?? 1.5
   contentWidth.value = s.reader.contentWidth
   paragraphSpacing.value = s.reader.paragraphSpacing
   paragraphIndent.value = s.reader.paragraphIndent
   focusMode.value = s.reader.focusMode
+  lineGuide.value = s.reader.lineGuide ?? 'off'
+  gutterBar.value = s.reader.gutterBar ?? false
+  textOrientation.value = s.reader.textOrientation ?? 'horizontal'
   // 旧书页界面迁移为经典分页，栏数与进度继续使用原字段。
   readingMode.value = s.reader.bookView === 'sheet' ? 'screen' : s.reader.readingMode
   bookView.value = s.reader.bookView === 'realbook' ? 'realbook' : 'classic'
@@ -4891,7 +5147,7 @@ watch(
 )
 
 watch(
-  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, realBookFontSize, realBookLineHeight, contentWidth, paragraphSpacing, paragraphIndent, focusMode, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity, pageMargin, letterSpacing, customBackground, customFontName, () => `${nightSchedule.value.enabled}|${nightSchedule.value.start}|${nightSchedule.value.end}`, restReminderMinutes],
+  [fontSize, lineHeight, theme, fontFamily, bookFontFamily, realBookFontSize, realBookTextOrientation, realBookLineHeight, contentWidth, paragraphSpacing, paragraphIndent, focusMode, lineGuide, gutterBar, textOrientation, readingMode, bookView, sheetColumns, handwritingFont, showInlineNotes, autoScrollSpeed, autoNextChapter, dim, hideSiteTail, hideReaderChrome, highlightColor, highlightOpacity, pageMargin, letterSpacing, customBackground, customFontName, () => `${nightSchedule.value.enabled}|${nightSchedule.value.start}|${nightSchedule.value.end}`, restReminderMinutes],
   () => {
     if (!prefsReady.value) return
     scheduleReaderPrefsSave()
@@ -5423,7 +5679,8 @@ onUnmounted(() => {
           </p>
         </aside>
         <div class="reader-body" :class="{ 'reader-body-paged': pagedView, 'reader-body-realbook': isRealBook }">
-        <div v-if="!pagedView" class="reader-content reader-pane" :class="['classic-mark-' + classicMarkStyle, { 'large-chapter': paras.length > 2000, 'chapter-fade-in': chapterFadeIn, 'is-classic-double': classicDoubleColumn }]" :style="contentStyle" ref="contentRef" @scroll="onScroll" @mouseup="onContentZoneMouseup">
+        <div v-if="!pagedView" class="reader-content reader-pane" :class="['classic-mark-' + classicMarkStyle, { 'reader-vertical': verticalText, 'large-chapter': isLargeChapter, 'chapter-fade-in': chapterFadeIn, 'is-classic-double': effectiveClassicDouble }]" :style="contentStyle" ref="contentRef" @scroll="onScroll" @mouseup="onContentZoneMouseup" @wheel="onContentWheel">
+          <ReadingLineAid v-if="!verticalText && chapterReady && !chapterLoading && (lineGuide !== 'off' || focusMode === 'line')" :mode="lineGuide" :focus="focusMode === 'line'" :active="readerActive" :double="effectiveClassicDouble" :layout="contentStyle" />
           <div v-if="chapterLoading" class="loading-hint">正在打开章节…</div>
           <template v-else>
             <h3 class="ch-title">{{ currentChapter?.title }}</h3>
@@ -5446,7 +5703,7 @@ onUnmounted(() => {
             <template v-for="{ index: i, segs } in visibleParas" :key="i">
               <p
                 :data-p="i"
-                :class="['para', { 'para-speaking': i === spokenPara, 'para-unfocused': focusMode !== 'off' && resolveFocusAnchor({ spokenPara: spokenPara, viewportCenterPara }) >= 0 && !isParagraphInFocus({ mode: focusMode, anchorIndex: resolveFocusAnchor({ spokenPara: spokenPara, viewportCenterPara }), paragraphIndex: i, paragraphCount: paras.length }) }]"
+                :class="['para', gutterBar && !verticalText ? 'reading-aid-gutter reading-aid-gutter-' + i % 3 : '', { 'para-speaking': i === spokenPara, 'para-unfocused': focusMode !== 'off' && focusMode !== 'line' && resolveFocusAnchor({ spokenPara: spokenPara, viewportCenterPara }) >= 0 && !isParagraphInFocus({ mode: focusMode, anchorIndex: resolveFocusAnchor({ spokenPara: spokenPara, viewportCenterPara }), paragraphIndex: i, paragraphCount: paras.length }) }]"
               ><template v-for="(s, j) in segs" :key="j"><span v-if="s.noteId" class="classic-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="0" aria-label="查看这条批注" @click.stop="openInlineNoteEditor(s.noteId)" @mouseup.stop @keydown.enter.stop.prevent="openInlineNoteEditor(s.noteId)" @keydown.space.stop.prevent="openInlineNoteEditor(s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template><button v-if="isClassic && (classicInlineNotes.get(i)?.length ?? 0) > 0" type="button" class="classic-para-note-badge" :aria-label="`查看本段 ${classicInlineNotes.get(i)!.length} 条想法`" :title="`本段有 ${classicInlineNotes.get(i)!.length} 条想法`" @mouseup.stop @click.stop="openInlineNoteEditor(classicInlineNotes.get(i)![0].id)">{{ classicInlineNotes.get(i)!.length }}</button><span v-if="ttsSupported && chapterReady" class="para-tts-zone" aria-hidden="true"></span><button v-if="ttsSupported && chapterReady" type="button" class="para-tts-start" :aria-label="`从第 ${i + 1} 段开始朗读`" title="从此段开始朗读" @mouseup.stop @click.stop="startTtsFromParagraph(i)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3l4-3.2v11.4l-4-3.2H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18 6a8.5 8.5 0 0 1 0 12"/></svg><span class="para-tts-label">从此段朗读</span></button></p>
               <aside
                 v-for="note in classicInlineNotes.get(i) ?? []"
@@ -5499,7 +5756,9 @@ onUnmounted(() => {
             :show-toolbar="bookView !== 'realbook'"
             :back-visible="!toolsVisible"
             :variant="isRealBook ? 'book' : 'sheet'"
+            :text-orientation="isRealBook ? realBookTextOrientation : 'horizontal'"
             :renderer="bookView === 'realbook' ? realBookRenderer : 'css'"
+            :webgl-available="webglSupported"
             :desk="realBookLook.desk"
             :endpaper="realBookLook.endpaper"
             :show-through="realBookLook.showThrough"
@@ -5510,6 +5769,9 @@ onUnmounted(() => {
             :book-progress-ratio="bookProgressRatio"
             :book-progress-step="bookTotalChars > 0 && realBookPageCount > 1 ? currentChapterChars / bookTotalChars / Math.max(1, realBookPageCount - 1) : 0"
             :columns="effectiveSheetColumns"
+            :line-guide="isClassic ? lineGuide : undefined"
+            :focus-mode="isClassic ? focusMode : undefined"
+            :gutter-bar="isClassic && gutterBar"
             :pitch="realBookPitch"
             ref="realBookStageRef"
             :active="readerActive"
@@ -5529,7 +5791,10 @@ onUnmounted(() => {
             :custom-font-name="isRealBook ? undefined : customFontName"
             :custom-font-ready="isRealBook ? 0 : customFontReady"
             :paragraph-gap="spacingEmValues[paragraphSpacing]"
+            :paragraph-indent="paragraphIndent"
             :notes="realBookInlineNotes"
+            :vertical-notes="realBookVerticalAnnotations?.notes"
+            :vertical-highlights="realBookVerticalAnnotations?.highlights"
             :show-notes="showInlineNotes"
             :handwriting-font="handwritingFont"
             :start-anchor="realBookRestoreAnchor"
@@ -5754,6 +6019,11 @@ onUnmounted(() => {
               </div>
               <div id="rb-appearance-content" role="tabpanel" :aria-labelledby="`rb-appearance-${realBookAppearanceTab}`">
                 <template v-if="realBookAppearanceTab === 'layout'">
+                  <div class="control-label">排版方向</div>
+                  <div class="option-grid" role="group" aria-label="书籍排版方向">
+                    <button type="button" :class="{ active: realBookTextOrientation === 'horizontal' }" :aria-pressed="realBookTextOrientation === 'horizontal'" @click="realBookTextOrientation = 'horizontal'">横排</button>
+                    <button type="button" :class="{ active: realBookTextOrientation === 'vertical' }" :aria-pressed="realBookTextOrientation === 'vertical'" @click="realBookTextOrientation = 'vertical'">竖排</button>
+                  </div>
                   <div class="control-label">书籍字体</div>
                   <div class="option-grid four" role="group" aria-label="书籍字体">
                     <button v-for="item in [{ v: 'wenkai', l: '霞鹜文楷' }, { v: 'serif', l: '宋体' }, { v: 'system', l: '黑体' }, { v: 'mono', l: '等宽' }]" :key="item.v" type="button" :class="{ active: bookFontFamily === item.v }" :aria-pressed="bookFontFamily === item.v" @click="bookFontFamily = item.v as ReaderFontFamily">{{ item.l }}</button>
@@ -5876,10 +6146,24 @@ onUnmounted(() => {
                 <div class="control-label"><n-switch v-model:value="autoNextChapter" /> 滚到章末自动接下一章</div>
               </template>
               <div class="panel-section-title">显示</div>
-              <div class="control-label">行焦点</div>
-              <div class="option-grid four">
-                <button v-for="item in [{v:'off',l:'关'},{v:'one',l:'1 段'},{v:'three',l:'3 段'},{v:'five',l:'5 段'}]" :key="item.v" :class="{ active: focusMode === item.v }" :aria-pressed="focusMode === item.v" @click="focusMode = item.v as ReaderFocusMode">{{ item.l }}</button>
-              </div>
+              <template v-if="isClassic">
+                <div class="control-label">排版方向</div>
+                <div class="option-grid" role="group" aria-label="排版方向">
+                  <button v-for="item in [{v:'horizontal',l:'横排'},{v:'vertical',l:'竖排'}]" :key="item.v" type="button" :class="{ active: textOrientation === item.v }" :aria-pressed="textOrientation === item.v" @click="setTextOrientation(item.v as ReaderTextOrientation)">{{ item.l }}</button>
+                </div>
+                <div class="control-label">{{ readingMode === 'screen' ? '竖排要在连续滚动里排版：选竖排会自动切到连续滚动。' : '竖排自上而下、从右往左读；翻屏与书页保持横排。' }}</div>
+                <div v-if="verticalText" class="control-label">行引导、段落色条与单行专注仅在横排时生效。</div>
+                <div class="control-label">当前行引导</div>
+                <div class="option-grid" role="group" aria-label="当前行引导">
+                  <button v-for="item in [{v:'off',l:'关'},{v:'pointer',l:'跟随鼠标'},{v:'center',l:'视口中部'}]" :key="item.v" type="button" :class="{ active: lineGuide === item.v }" :aria-pressed="lineGuide === item.v" :disabled="verticalText" @click="lineGuide = item.v as ReaderLineGuide">{{ item.l }}</button>
+                </div>
+                <div class="control-label"><n-switch v-model:value="gutterBar" :disabled="verticalText" aria-label="段落边缘色条" /> 段落边缘色条</div>
+                <div class="control-label">专注模式</div>
+                <div class="option-grid" role="group" aria-label="专注模式">
+                  <button v-for="item in [{v:'off',l:'关'},{v:'line',l:'单行'},{v:'one',l:'1 段'},{v:'three',l:'3 段'},{v:'five',l:'5 段'}]" :key="item.v" type="button" :class="{ active: focusMode === item.v }" :aria-pressed="focusMode === item.v" :disabled="verticalText && item.v === 'line'" @click="focusMode = item.v as ReaderFocusMode">{{ item.l }}</button>
+                </div>
+                <div v-if="!verticalText" class="control-label">单行专注会淡化上下文；行引导关闭时跟随视口中部。</div>
+              </template>
               <div class="control-label"><n-switch v-model:value="hideSiteTail" /> 净化</div>
               <div class="control-label">
                 <n-switch v-model:value="showRawThisChapter" :disabled="!hideSiteTail" /> 本章显示原文

@@ -953,6 +953,12 @@ async function chapterMetaFor(bookId: string, chapterId: string): Promise<Chapte
   return byId.get(chapterId)
 }
 
+export async function chapterBodySourcePath(bookId: string, chapterId: string): Promise<string> {
+  const meta = await chapterMetaFor(bookId, chapterId)
+  if (!meta) throw new Error(`章节 ${chapterId} 不存在`)
+  return chapterPath(bookId, meta.file)
+}
+
 export async function readChapter(bookId: string, chapterId: string): Promise<ChapterFile> {
   const meta = await chapterMetaFor(bookId, chapterId)
   if (!meta) throw new Error(`章节 ${chapterId} 不存在`)

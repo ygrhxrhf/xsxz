@@ -1,4 +1,7 @@
 import { dialog } from 'electron'
+import { openChapterBodySession, readChapterBodySession, closeChapterBodySession, beginChapterBodyOpen, endChapterBodyOpen, cancelChapterBodyOpen, destroyChapterBodyOwner } from '../chapterBodySessions'
+import { randomUUID } from 'node:crypto'
+import { chapterBodySourcePath } from '../library'
 import type { BrowserWindow } from 'electron'
 import type { ReadingProgress } from '../../shared/types'
 import {
@@ -104,6 +107,57 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
     } catch (e: unknown) {
       return { ok: false, message: String(e) }
     }
+  })
+  const watchedSenders = new WeakSet<object>()
+  function waitForSource(source: Promise<string>, signal: AbortSignal): Promise<string> {
+    if (signal.aborted) return Promise.reject(signal.reason)
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      source.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+    })
+  }
+  register('library.openChapterBody', async (e, payload: { bookId: string; chapterId: string; requestId?: string }) => {
+    let controller: AbortController | undefined
+    let requestId = ''
+    const owner = e?.sender?.id
+    try {
+      if (!Number.isSafeInteger(owner) || typeof payload?.bookId !== 'string' || !/^[a-z0-9_]+$/i.test(payload.bookId) || typeof payload.chapterId !== 'string' || !payload.chapterId || (payload.requestId !== undefined && (typeof payload.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(payload.requestId)))) throw new Error('章节读取参数无效')
+      if (e.sender.isDestroyed()) throw new Error('章节读取窗口已关闭')
+      if (!watchedSenders.has(e.sender)) {
+        watchedSenders.add(e.sender)
+        e.sender.once('destroyed', () => { void destroyChapterBodyOwner(owner) })
+      }
+      requestId = payload.requestId ?? randomUUID()
+      controller = beginChapterBodyOpen(owner, requestId)
+      const source = await waitForSource(chapterBodySourcePath(payload.bookId, payload.chapterId), controller.signal)
+      controller.signal.throwIfAborted()
+      const opened = await openChapterBodySession(source, owner, controller.signal)
+      if (e.sender.isDestroyed() || controller.signal.aborted) { await closeChapterBodySession(opened.sessionId, owner); throw new Error('章节读取已取消') }
+      return { ok: true, ...opened }
+    } catch (error: unknown) { return { ok: false, message: String(error) } }
+    finally { if (controller) endChapterBodyOpen(owner, requestId, controller) }
+  })
+  register('library.cancelChapterBodyOpen', async (e, payload: { requestId: string }) => {
+    try {
+      if (!Number.isSafeInteger(e?.sender?.id) || typeof payload?.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(payload.requestId)) throw new Error('章节读取参数无效')
+      cancelChapterBodyOpen(e.sender.id, payload.requestId)
+      return { ok: true }
+    } catch (error: unknown) { return { ok: false, message: String(error) } }
+  })
+  register('library.readChapterBodyChunk', async (e, payload: { sessionId: string; field: 'body' | 'bodyRaw'; offset: number; length: number }) => {
+    try {
+      if (!Number.isSafeInteger(e?.sender?.id) || !payload) throw new Error('章节读取参数无效')
+      return { ok: true, ...await readChapterBodySession(payload.sessionId, payload.field, payload.offset, payload.length, e.sender.id) }
+    }
+    catch (e: unknown) { return { ok: false, message: String(e) } }
+  })
+  register('library.closeChapterBody', async (e, payload: { sessionId: string }) => {
+    try {
+      if (!Number.isSafeInteger(e?.sender?.id) || !payload) throw new Error('章节读取参数无效')
+      await closeChapterBodySession(payload.sessionId, e.sender.id); return { ok: true }
+    }
+    catch (e: unknown) { return { ok: false, message: String(e) } }
   })
   register('library.delete', async (_e, { bookId }: { bookId: string }) => {
     try {

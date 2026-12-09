@@ -78,7 +78,7 @@ export function buildRealBookWindow(
 
   // 从当前章向外扩到最大连续 ready+正文可用段。
   const forward: ChapterMeta[] = []
-  for (let i = currentPos + 1; i < chapters.length; i += 1) {
+  for (let i = currentPos + 1; i < chapters.length && (opts.maxChapters == null || forward.length < Math.max(0, opts.maxChapters - 1)); i += 1) {
     const meta = chapters[i]
     if (meta.status !== 'ready' || !opts.bodyAvailable(meta)) break
     forward.push(meta)
@@ -109,10 +109,10 @@ export function buildRealBookWindow(
     used += count
   }
   // 第二遍：回头补当前章之前的，塞得下就塞。
-  for (const meta of backward) {
+  for (const meta of [...backward].reverse()) {
     if (chosen.includes(meta)) continue
     const count = counts.get(meta.id) ?? 0
-    if (used + count > opts.maxParagraphs) continue
+    if (used + count > opts.maxParagraphs) break
     chosen.push(meta)
     used += count
   }

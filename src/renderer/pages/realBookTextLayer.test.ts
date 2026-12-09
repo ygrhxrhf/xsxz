@@ -106,3 +106,44 @@ describe('noteDots', () => {
     expect(dots[1]!.x).toBeCloseTo(100 + 100 + 22 * 0.34)
   })
 })
+
+import { screenToPaperTransform, verticalPageInteraction, verticalRunRangeBox } from './realBookTextLayer'
+import type { RealBookTexturePage } from './realBookTexture'
+import { paginateVerticalPaper } from './referenceBook/verticalPaperPagination'
+import type { VerticalMetricsProvider } from './referenceBook/verticalTypography'
+
+const testMetrics: VerticalMetricsProvider = {
+  version: 'test', measure: (token) => ({ advance: 18, ink: null, carets: token.boundaries.map((offset, i) => ({ offset, x: 10, y: i * 18 })), draw: null }),
+}
+
+describe('竖排纸面交互模型', () => {
+  it('使用页几何、原文顺序和纹理章身份，不把同段号的邻章串起来', () => {
+    const source = { chapterId: '当前章', paragraph: 0, start: 0, end: 8 }
+    const text = '「甲乙\n𠮷丙」'
+    const paper = paginateVerticalPaper([{ source, text, noIndent: true }], testMetrics, 18,
+      { columnWidth: 22, columnGap: 12, indent: 0, hangLimit: 0, squeezeLimit: 0 },
+      { width: 200, height: 120, margins: { inner: 15, outer: 8, top: 12, bottom: 30 }, firstPageSide: 'left' }).pages[0]!
+    const row = { kind: 'text' as const, text, chapterId: source.chapterId, originalIndex: 0, sourceParagraph: 0, inputIndex: 7,
+      start: 0, end: text.length, continued: false, lines: [], highlights: [], noteMarks: [2], noteAnchors: [{ id: 'note-1', offset: 2 }] }
+    const page: RealBookTexturePage = { pageNumber: 1, chapterTitle: '', items: [{ ...row, chapterId: '邻章', inputIndex: 6, text: '不是本章' }, row],
+      vertical: { page: paper, em: 18, columnWidth: 22, family: 'serif' } }
+    const result = verticalPageInteraction(page, { searchQuery: '甲乙' })!
+    expect(result.runs.map((run) => run.text).join('')).toBe(text)
+    expect(result.runs.every((run) => run.inputIndex === 7)).toBe(true)
+    expect(result.marks).toHaveLength(2)
+    expect(result.notes).toEqual([expect.objectContaining({ id: 'note-1', marker: true })])
+    const supplementary = result.runs.find((run) => run.text === '𠮷')!
+    expect(verticalRunRangeBox(supplementary, supplementary.source.start, supplementary.source.end - 1)).toEqual(supplementary.box)
+    expect(result.runs.find((run) => run.text === '\n')?.hardBreak).toBe(true)
+  })
+
+  it('倾斜纸面从屏幕四角反解回同一逻辑页宽高', () => {
+    const quad: PageScreenQuad = [{ x: 310, y: 50 }, { x: 500, y: 42 }, { x: 469, y: 340 }, { x: 330, y: 355 }]
+    const project = screenToPaperTransform(quad, 200, 300)!
+    expect(project(310, 50)?.x).toBeCloseTo(0)
+    expect(project(500, 42)?.x).toBeCloseTo(200)
+    expect(project(469, 340)?.y).toBeCloseTo(300)
+    expect(project(330, 355)?.x).toBeCloseTo(0)
+    expect(project(330, 355)?.y).toBeCloseTo(300)
+  })
+})

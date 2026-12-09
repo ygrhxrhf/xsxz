@@ -33,6 +33,7 @@ vi.mock('./realBookWebGLScene', () => ({
     setOpen(): void {}
     setProgress(): void {}
     setAppearance(): void {}
+    setInkShowThrough(): void {}
     setSinglePage(): void {}
     setFlips(): void {}
     setHoverPeel(): void {}
@@ -581,4 +582,72 @@ describe('RealBookWebGLStage', () => {
     app.unmount()
     expect(sceneLog.disposed).toBe(1)
   })
+})
+
+import { paginateVerticalPaper } from './referenceBook/verticalPaperPagination'
+import type { CrossSelectionRange } from './realBookCrossSelection'
+
+it('竖排用物理左外口续选、按原文复制，并在上下文丢失时报告回退', async () => {
+  fakeWebGL()
+  fakeFrames()
+  const chapterId = '章-a'
+  const strings = ['「甲」', '乙𠮷']
+  const logicalPage = (pageNumber: number): RealBookTexturePage => {
+    const originalIndex = pageNumber - 1
+    const text = strings[originalIndex]!
+    const paper = paginateVerticalPaper([{ source: { chapterId, paragraph: originalIndex, start: 0, end: text.length }, text, noIndent: true }],
+      { version: 'test', measure: (token) => ({ advance: 20, ink: null, carets: token.boundaries.map((offset, i) => ({ offset, x: 10, y: i * 20 })), draw: null }) }, 20,
+      { columnWidth: 24, columnGap: 8, indent: 0, hangLimit: 0, squeezeLimit: 0 },
+      { width: 640, height: 920, margins: { inner: 80, outer: 58, top: 78, bottom: 100 }, firstPageSide: 'left' }).pages[0]!
+    const item = { kind: 'text' as const, chapterId, originalIndex, inputIndex: originalIndex, text, start: 0, end: text.length,
+      continued: false, lines: [], highlights: [], noteMarks: [] }
+    return { pageNumber, chapterTitle: '', vertical: { page: paper, em: 20, columnWidth: 24, family: 'serif' }, items: [item] }
+  }
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const current = ref(logicalPage(1))
+  const turns: number[] = []
+  const ranges: CrossSelectionRange[] = []
+  const unsupported = vi.fn()
+  const app = createApp({
+    render: () => h(RealBookWebGLStage, {
+      rightBound: true, leftPage: null, rightPage: current.value, paragraphText: (index: number) => strings[index],
+      onCrossTurn: (direction: number) => {
+        turns.push(direction)
+        current.value = logicalPage(2)
+      },
+      onSelectRange: (range: CrossSelectionRange) => ranges.push(range), onUnsupported: unsupported,
+    }),
+  })
+  app.mount(host)
+  await settle()
+  const stage = host.querySelector<HTMLElement>('.real-book-webgl-stage')!
+  const hit = stage.querySelector<HTMLElement>('.real-book-webgl-hit')!
+  hit.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 920 }) as DOMRect
+  const pointer = (type: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { button: 0, buttons: 1, clientX: x, clientY: y, bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'pointerId', { value: 1 })
+    stage.dispatchEvent(event)
+  }
+  expect(stage.querySelector('.real-book-text-line')).toBeNull()
+  expect([...stage.querySelectorAll('.rb-vertical-source-run')].map((node) => node.textContent).join('')).toBe('「甲」')
+  pointer('pointerdown', 548, 79)
+  pointer('pointermove', 548, 130)
+  pointer('pointermove', 15, 450)
+  await vi.waitFor(() => expect(turns).toEqual([1]), { timeout: 800 })
+  await nextTick()
+  pointer('pointermove', 548, 116)
+  pointer('pointerup', 548, 116)
+  expect(ranges).toHaveLength(1)
+  expect(ranges[0]).toMatchObject({ startChapterId: chapterId, endChapterId: chapterId, startParagraph: 0, startOffset: 0, endParagraph: 1, endOffset: 3 })
+  const clipboard = { setData: vi.fn() }
+  const copy = new Event('copy', { bubbles: true, cancelable: true })
+  Object.defineProperty(copy, 'clipboardData', { value: clipboard })
+  stage.dispatchEvent(copy)
+  expect(clipboard.setData).toHaveBeenCalledWith('text/plain', '「甲」\n\n乙𠮷')
+  const canvas = document.createElement('canvas')
+  stage.appendChild(canvas)
+  canvas.dispatchEvent(new Event('webglcontextlost'))
+  expect(unsupported).toHaveBeenCalledOnce()
+  app.unmount()
 })

@@ -12,6 +12,8 @@
 import type { RealBookLine, RealBookNoteLine } from './realBookPager'
 import type { RealBookNote } from './realBookNotes'
 import { drawPlanInk } from './referenceBook/drawPlanInk'
+import { createVerticalCanvasMetricsProvider, drawVerticalPaperPage, hasVerticalPaintGeometry, verticalPaperDecorations } from './referenceBook/verticalPaperCanvas'
+import type { VerticalPaperPage } from './referenceBook/verticalPaperPagination'
 
 /** 目标参考书页的逻辑尺寸；Three.js 书页几何按 6.4×9.2 等比映射。 */
 export const PAGE_TEXTURE_WIDTH = 640
@@ -37,6 +39,10 @@ export interface RealBookTextureTextItem {
   text: string
   /** 原始段落下标，供后续命中/批注定位 */
   originalIndex: number
+  /** 竖排几何的章身份、章内原段下标和窗口阅读次序。 */
+  chapterId?: string
+  sourceParagraph?: number
+  inputIndex?: number
   /**
    * 这一段在章内字符坐标里的起点（参考站 `Page.start` 同一套坐标）。
    * 有它才能把每一行对到参考站排出的真实 y/x——章首标题、引文缩进、
@@ -50,6 +56,7 @@ export interface RealBookTextureTextItem {
   highlights: readonly RealBookTextureHighlight[]
   /** 段内「注」标记的字符偏移 */
   noteMarks: readonly number[]
+  noteAnchors?: readonly { offset: number; id: string }[]
 }
 
 interface RealBookTextureNoteItem {
@@ -99,6 +106,8 @@ export interface RealBookTexturePage {
   source?: import('./referenceBook/layout').Page
   /** 高亮的章内字符偏移（与 source 的 Word.s/e 同一坐标）。 */
   sourceMarks?: ReadonlyArray<{ start: number; end: number; color: string }>
+  /** Canvas、Worker 和交互共用竖排的几何及本次字体世代。 */
+  vertical?: { page: VerticalPaperPage; em: number; columnWidth: number; family: string; fontEpoch?: number }
 }
 
 export interface RealBookTextureStyle {
@@ -201,6 +210,7 @@ export interface PageTexturePlan {
   /** 透传自 RealBookTexturePage.source。 */
   source?: import('./referenceBook/layout').Page
   sourceMarks?: ReadonlyArray<{ start: number; end: number; color: string }>
+  vertical?: RealBookTexturePage['vertical']
 }
 
 export interface PageTextureImageBox {
@@ -255,15 +265,16 @@ export function buildPageTexturePlan(
   page: RealBookTexturePage,
   style: RealBookTextureStyle,
 ): PageTexturePlan {
-  const width = Math.max(240, Math.round(style.pageWidth ?? PAGE_TEXTURE_WIDTH))
-  const height = Math.max(320, Math.round(style.pageHeight ?? PAGE_TEXTURE_HEIGHT))
-  const side = style.side ?? (page.pageNumber % 2 === 0 ? 'right' : 'left')
+  const paper = page.vertical?.page
+  const width = paper?.paper.width ?? Math.max(240, Math.round(style.pageWidth ?? PAGE_TEXTURE_WIDTH))
+  const height = paper?.paper.height ?? Math.max(320, Math.round(style.pageHeight ?? PAGE_TEXTURE_HEIGHT))
+  const side = paper?.side ?? style.side ?? (page.pageNumber % 2 === 0 ? 'right' : 'left')
   const explicitMargin = style.marginX
   const marginInner = Math.max(16, Math.round(explicitMargin ?? style.marginInner ?? PAGE_TEXTURE_MARGIN_INNER))
   const marginOuter = Math.max(16, Math.round(explicitMargin ?? style.marginOuter ?? PAGE_TEXTURE_MARGIN_OUTER))
-  const marginX = side === 'right' ? marginInner : marginOuter
-  const marginTop = Math.max(16, Math.round(style.marginTop ?? PAGE_TEXTURE_MARGIN_TOP))
-  const marginBottom = Math.max(16, Math.round(style.marginBottom ?? PAGE_TEXTURE_MARGIN_BOTTOM))
+  const marginX = paper?.body.left ?? (side === 'right' ? marginInner : marginOuter)
+  const marginTop = paper?.body.top ?? Math.max(16, Math.round(style.marginTop ?? PAGE_TEXTURE_MARGIN_TOP))
+  const marginBottom = paper ? height - paper.body.top - paper.body.height : Math.max(16, Math.round(style.marginBottom ?? PAGE_TEXTURE_MARGIN_BOTTOM))
   const headHeight = Math.max(12, Math.round(style.headHeight ?? style.fontSize * 1.8))
   const footHeight = Math.max(12, Math.round(style.footHeight ?? style.fontSize * 1.6))
   // 页眉页脚的字号/基线只在这里算一次：纹理（非 DOM 路径）与 DOM 文本层都读它。
@@ -306,7 +317,7 @@ export function buildPageTexturePlan(
   let y = marginTop
   let firstItem = true
 
-  for (const item of page.items) {
+  for (const item of paper ? [] : page.items) {
     if (item.kind === 'image') {
       const captionHeight = item.caption ? lineHeight : 0
       const boxHeight = Math.max(24, item.displayHeight)
@@ -383,6 +394,7 @@ export function buildPageTexturePlan(
     special: page.special,
     source: page.source,
     sourceMarks: page.sourceMarks,
+    vertical: page.vertical,
     marginTop,
     marginBottom,
     headHeight,
@@ -530,15 +542,18 @@ export function drawPageTexture(
 
   // 页眉页脚：参考站是正体小字，不用斜体；两侧由页面自己决定印书名还是章节名。
   // 走 DOM 的页面（静态页、顶层飞页）不再画进纹理，否则纹理里会留下一层糊字。
-  if (!useReference && !style.omitBodyText) {
+  if ((!useReference || plan.vertical) && !style.omitBodyText && (!plan.vertical || plan.special !== 'blank')) {
     ctx.fillStyle = muted
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
     ctx.font = `400 ${plan.headerFontSize}px ${family}`
-    ctx.fillText(plan.header || '', plan.width / 2, plan.headerBaseline)
+    if (!plan.vertical || plan.header) ctx.fillText(plan.header || '', plan.width / 2, plan.headerBaseline)
     if (plan.footer) {
       ctx.font = `440 ${plan.footerFontSize}px ${family}`
-      ctx.fillText(plan.footer, plan.width / 2, plan.footerBaseline)
+      if (plan.vertical) ctx.textAlign = plan.side === 'left' ? 'left' : 'right'
+      const footerX = !plan.vertical ? plan.width / 2 : plan.side === 'left'
+        ? plan.vertical.page.body.left : plan.vertical.page.body.left + plan.vertical.page.body.width
+      ctx.fillText(plan.footer, footerX, plan.footerBaseline)
     }
   }
 
@@ -581,7 +596,14 @@ export function drawPageTexture(
   }
 
   // 参考站 pageRender：白底墨迹整体 multiply 到纸色上；图片也由它画。
-  if (useReference && !style.omitBodyText) {
+  if (plan.vertical && !style.omitBodyText) {
+    const vertical = plan.vertical
+    // 生产页带布局保留的字形；只对旧式试验页使用同线程兼容量字。
+    const provider = hasVerticalPaintGeometry(vertical.page) ? undefined
+      : createVerticalCanvasMetricsProvider(ctx, { family: vertical.family, columnWidth: vertical.columnWidth, fontEpoch: vertical.fontEpoch })
+    drawVerticalPaperPage(ctx, vertical.page, provider, vertical.em, ink, { family: vertical.family, muted, images: style.images })
+  }
+  if (useReference && !plan.vertical && !style.omitBodyText) {
     const inkLayer = drawPlanInk(plan, style, scale)
     if (inkLayer) {
       ctx.save()
@@ -669,12 +691,33 @@ export function drawPageTexture(
   return canvas
 }
 
+/** 图注续页无图片矩形，不发送无用图片。 */
+export function textureImageFiles(plan: PageTexturePlan): string[] {
+  if (!plan.vertical) return [...new Set(plan.images.map((box) => box.file))]
+  return [...new Set(verticalPaperDecorations(plan.vertical.page).flatMap((item) =>
+    item.kind === 'image' && item.imageBox ? [item.image.file] : []))]
+}
+
+// 纸面快照发布后不改；新布局对象自带新世代。避免每帧把整页字格序列化作缓存键。
+const verticalGeometryIds = new WeakMap<VerticalPaperPage, number>()
+let nextVerticalGeometryId = 1
+function verticalGeometryId(page: VerticalPaperPage): number {
+  const id = verticalGeometryIds.get(page)
+  if (id !== undefined) return id
+  const next = nextVerticalGeometryId++
+  verticalGeometryIds.set(page, next)
+  return next
+}
+
 export function textureStyleSignature(page: RealBookTexturePage, style: RealBookTextureStyle): string {
   return JSON.stringify({
     pageNumber: page.pageNumber,
     chapterTitle: page.chapterTitle,
     header: page.header ?? page.chapterTitle,
-    items: page.items.map((item) => {
+    ...(page.vertical ? { label: page.label, special: page.special, vertical: [
+      verticalGeometryId(page.vertical.page), page.vertical.family, page.vertical.em, page.vertical.columnWidth, page.vertical.fontEpoch,
+    ] } : {}),
+    items: page.vertical ? undefined : page.items.map((item) => {
       if (item.kind === 'text') {
         return [
           'text',

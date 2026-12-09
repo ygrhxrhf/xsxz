@@ -11,10 +11,15 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, 
 import { PAGE_TEXTURE_HEIGHT, PAGE_TEXTURE_WIDTH, buildPageTexturePlan, wrapTextureText, type PageTextureLine, type PageTexturePlan, type RealBookTexturePage, type RealBookTextureStyle } from './realBookTexture'
 import { imageBlockLayout, type PageImageLayout, type PageTextRun } from './realBookBlocks'
 import type { RealBookSceneFlip, RealBookWebGLScene } from './realBookWebGLScene'
-import { quadToMatrix3d, highlightRects, noteDots, type PageScreenQuad, type PageMarkRect, type PageNoteDot } from './realBookTextLayer'
+import { quadToMatrix3d, screenToPaperTransform, verticalPageInteraction, highlightRects, noteDots, type PageScreenQuad, type PageMarkRect, type PageNoteDot } from './realBookTextLayer'
+import RealBookVerticalTextLayer from './RealBookVerticalTextLayer.vue'
 import { flyerFacePages, flyerPieceMatrix, splitFlyerLine, type FlyerTextPiece } from './realBookFlyerText'
 import {
   crossSelectionBoxes,
+  compareSelectionPoints,
+  verticalCaretAt,
+  verticalSelectionText,
+  type VerticalSelectionPoint,
   orderSelection,
   type CrossLineBox,
   type CrossSelectionRange,
@@ -50,6 +55,9 @@ const props = withDefaults(defineProps<{
   showThrough?: number
   /** 窄屏单页模式。 */
   singlePage?: boolean
+  rightBound?: boolean
+  /** 原段落读取（窗口索引），用于键盘复制跨页原文。 */
+  paragraphText?: (paragraph: number) => string | undefined
   /** 逻辑页尺寸与版心，供窄屏重排。 */
   pageWidth?: number
   pageHeight?: number
@@ -93,6 +101,7 @@ const props = withDefaults(defineProps<{
   endpaper: 'ivory',
   showThrough: DEFAULT_INK_SHOW_THROUGH,
   singlePage: false,
+  rightBound: false,
   pageWidth: PAGE_TEXTURE_WIDTH,
   pageHeight: PAGE_TEXTURE_HEIGHT,
   marginInner: 80,
@@ -153,6 +162,7 @@ let scene: RealBookWebGLScene | null = null
 let resizeObserver: ResizeObserver | null = null
 let hitRaf = 0
 let mounted = true
+let keydownListener: ((e: KeyboardEvent) => void) | undefined
 let draggingTilt = false
 let dragStartY = 0
 let dragStartPitch = 0
@@ -306,10 +316,12 @@ function groupTextLines(plan: { lines: PageTextureLine[] } | null): TextParagrap
   return [...groups.entries()].map(([paragraphIndex, lines]) => ({ paragraphIndex, lines }))
 }
 
-const leftPlan = computed(() => (props.leftPage
+const leftVertical = computed(() => verticalPageInteraction(props.leftPage, textureStyle.value))
+const rightVertical = computed(() => verticalPageInteraction(props.rightPage, textureStyle.value))
+const leftPlan = computed(() => (props.leftPage && !props.leftPage.vertical
   ? buildPageTexturePlan(props.leftPage, { ...textureStyle.value, side: 'left' })
   : null))
-const rightPlan = computed(() => (props.rightPage
+const rightPlan = computed(() => (props.rightPage && !props.rightPage.vertical
   ? buildPageTexturePlan(props.rightPage, { ...textureStyle.value, side: 'right' })
   : null))
 const leftTextParagraphs = computed(() => groupTextLines(leftPlan.value))
@@ -458,6 +470,10 @@ const crossSel = ref<{
   turnPending: boolean
   turnFrom: number | null
 } | null>(null)
+type VerticalDragRange = { anchor: SelectionPoint; end: SelectionPoint }
+const verticalSelection = shallowRef<VerticalDragRange | null>(null)
+const activeVerticalSelection = computed(() => crossSel.value ?? verticalSelection.value)
+let verticalPointer: number | null = null
 const crossHoldHint = ref(false)
 const crossHintAt = ref({ x: 0, y: 0 })
 let crossHoldTimer: ReturnType<typeof setTimeout> | null = null
@@ -532,6 +548,7 @@ function pointInParagraph(container: Node, offset: number): SelectionPoint | nul
 }
 
 function caretPointAt(clientX: number, clientY: number): SelectionPoint | null {
+  if (props.rightBound) return verticalPointAt(clientX, clientY)
   if (typeof document === 'undefined') return null
   type CaretDoc = Document & {
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
@@ -545,7 +562,33 @@ function caretPointAt(clientX: number, clientY: number): SelectionPoint | null {
   return null
 }
 
-/** 指针是否停在指定方向的外缘触发区（正向=右外缘，反向=左外缘）。 */
+/** 由和透明纸面层相同的投影反解，再用分页字格找插入点。 */
+function verticalPointAt(clientX: number, clientY: number, strict = false): SelectionPoint | null {
+  if (!scene || !props.open || scene.busy || unsupported.value || !hostRef.value) return null
+  const host = hostRef.value.getBoundingClientRect()
+  let closest: SelectionPoint | null = null
+  let closestDist = Infinity
+  for (const side of ['right', 'left'] as const) {
+    if (side === 'left' && props.singlePage) continue
+    if (!(side === 'left' ? showLeftTextPage.value : showRightTextPage.value)) continue
+    const model = side === 'left' ? leftVertical.value : rightVertical.value
+    if (!model?.runs.length) continue
+    const local = screenToPaperTransform(scene.getPageScreenQuad(side), model.width, model.height)?.(clientX - host.left, clientY - host.top)
+    if (!local) continue
+    const dx = Math.max(0, -local.x, local.x - model.width)
+    const dy = Math.max(0, -local.y, local.y - model.height)
+    const distance = dx * dx + dy * dy
+    if ((strict && distance) || distance > closestDist) continue
+    const caret = verticalCaretAt(model.runs, local.x, local.y, strict)
+    if (!caret) continue
+    closest = caret
+    closestDist = distance
+    if (!distance) break
+  }
+  return closest
+}
+
+/** 指针是否停在指定方向的物理外缘触发区。 */
 function isTurnEdge(clientX: number, clientY: number, direction: 1 | -1): boolean {
   const rect = hitRef.value?.getBoundingClientRect()
   if (!rect) return false
@@ -553,7 +596,7 @@ function isTurnEdge(clientX: number, clientY: number, direction: 1 | -1): boolea
   const y = clientY - rect.top
   if (x < 0 || y < 0 || x > rect.width || y > rect.height) return false
   if (y < rect.height * 0.1 || y > rect.height * 0.94) return false
-  return direction === 1
+  return (direction === 1) !== props.rightBound
     ? x > rect.width - CROSS_EDGE_PX
     : x < CROSS_EDGE_PX
 }
@@ -569,7 +612,21 @@ function cancelCrossHold(): void {
 }
 
 /** 可见两页里最早的一行（段落序 + 偏移取小）。 */
+function verticalBoundary(direction: 1 | -1): SelectionPoint | null {
+  const candidates = [leftVertical.value, rightVertical.value].flatMap((model) => {
+    const run = direction === 1 ? model?.runs.at(-1) : model?.runs[0]
+    if (!run) return []
+    const { source } = run
+    const point: VerticalSelectionPoint = { paragraph: run.paragraphIndex, offset: direction === 1 ? source.end : source.start,
+      inputIndex: run.inputIndex, chapterId: source.chapterId, sourceParagraph: source.paragraph }
+    return [point]
+  })
+  if (candidates.length < 2) return candidates[0] ?? null
+  return orderSelection(candidates[0]!, candidates[1]!)[direction === 1 ? 1 : 0]
+}
+
 function earliestVisibleLine(): SelectionPoint | null {
+  if (props.rightBound) return verticalBoundary(-1)
   const candidates = [leftPlan.value?.lines[0], rightPlan.value?.lines[0]]
     .filter((line): line is NonNullable<typeof line> => Boolean(line))
   if (!candidates.length) return null
@@ -582,6 +639,7 @@ function earliestVisibleLine(): SelectionPoint | null {
 
 /** 可见两页里最晚的一行。 */
 function latestVisibleLine(): SelectionPoint | null {
+  if (props.rightBound) return verticalBoundary(1)
   const candidates = [
     leftPlan.value?.lines[leftPlan.value.lines.length - 1],
     rightPlan.value?.lines[rightPlan.value.lines.length - 1],
@@ -609,9 +667,7 @@ function movingBoundary(direction: 1 | -1): SelectionPoint | null {
 
 /** 指针位置是否已经越过固定端、继续往翻页方向走。 */
 function pointBeyondAnchor(point: SelectionPoint, anchor: SelectionPoint, direction: 1 | -1): boolean {
-  const compare = point.paragraph === anchor.paragraph
-    ? point.offset - anchor.offset
-    : point.paragraph - anchor.paragraph
+  const compare = compareSelectionPoints(point, anchor)
   return direction === 1 ? compare > 0 : compare < 0
 }
 
@@ -621,7 +677,8 @@ function startCrossTimer(direction: 1 | -1): void {
   crossHoldHint.value = true
   crossHoldTimer = setTimeout(() => {
     crossHoldTimer = null
-    beginCrossSelection(direction)
+    if (verticalPointer !== null && crossSel.value) requestCrossTurn()
+    else beginCrossSelection(direction)
   }, CROSS_HOLD_MS)
 }
 
@@ -659,7 +716,7 @@ function requestCrossTurn(): void {
   if (!sel || sel.turnPending) return
   sel.end = movingBoundary(sel.direction) ?? sel.end
   sel.turnPending = true
-  sel.turnFrom = props.rightPage?.pageNumber ?? props.leftPage?.pageNumber ?? 0
+  sel.turnFrom = visiblePageNumber()
   crossHoldHint.value = true
   crossHintAt.value = { ...sel.pointer }
   emit('cross-turn', sel.direction)
@@ -668,7 +725,7 @@ function requestCrossTurn(): void {
   crossTurnTimer = setTimeout(() => {
     crossTurnTimer = null
     const active = crossSel.value
-    if (!active || !active.turnPending) return
+    if (!active || !active.turnPending || scene?.busy) return
     active.turnPending = false
     active.end = movingBoundary(active.direction) ?? active.end
     cancelCrossHold()
@@ -696,7 +753,14 @@ function handleCrossMove(event: PointerEvent): void {
   if (!sel) return
   sel.pointer = { x: event.clientX, y: event.clientY }
   const point = caretPointAt(event.clientX, event.clientY)
-  if (point && pointBeyondAnchor(point, sel.anchor, sel.direction)) sel.end = point
+  if (point && !sel.turnPending && (verticalPointer !== null || pointBeyondAnchor(point, sel.anchor, sel.direction))) sel.end = point
+  if (verticalPointer !== null && !sel.turnPending) {
+    const direction = isTurnEdge(event.clientX, event.clientY, 1) ? 1
+      : isTurnEdge(event.clientX, event.clientY, -1) ? -1 : null
+    if (!direction || !pointBeyondAnchor(sel.end, sel.anchor, direction)) return cancelCrossHold()
+    if (direction !== sel.direction) cancelCrossHold()
+    sel.direction = direction
+  }
   if (sel.turnPending) return
   if (isTurnEdge(event.clientX, event.clientY, sel.direction)) {
     if (!crossHoldTimer) {
@@ -716,8 +780,13 @@ function finishCrossSelection(): void {
   crossSel.value = null
   if (!sel) return
   const [from, to] = orderSelection(sel.anchor, sel.end)
-  if (to.paragraph === from.paragraph && to.offset <= from.offset) return
+  if (!compareSelectionPoints(from, to)) return
+  if (verticalPointer !== null) verticalSelection.value = { anchor: sel.anchor, end: sel.end }
+  const startSource = from as Partial<VerticalSelectionPoint>
+  const endSource = to as Partial<VerticalSelectionPoint>
   const range: CrossSelectionRange = {
+    ...(startSource.chapterId !== undefined ? { startChapterId: startSource.chapterId, startSourceParagraph: startSource.sourceParagraph } : {}),
+    ...(endSource.chapterId !== undefined ? { endChapterId: endSource.chapterId, endSourceParagraph: endSource.sourceParagraph } : {}),
     startParagraph: from.paragraph,
     startOffset: from.offset,
     endParagraph: to.paragraph,
@@ -739,12 +808,17 @@ function cancelCrossSelection(): void {
 }
 
 // 一张纸落定后（flips 清空）把选区延伸到新页：指针还在外角就允许再翻一页。
+function visiblePageNumber(): number {
+  return props.rightPage?.pageNumber ?? props.leftPage?.pageNumber ?? 0
+}
+
 watch(
-  () => [props.leftPage?.pageNumber, props.rightPage?.pageNumber, props.flips.length] as const,
+  () => [props.leftPage?.pageNumber, props.rightPage?.pageNumber, props.flips.length, sceneBusy.value] as const,
   () => {
     const sel = crossSel.value
-    if (!sel || !sel.turnPending || props.flips.length > 0) return
-    const pageNow = props.rightPage?.pageNumber ?? props.leftPage?.pageNumber ?? 0
+    if (!sel || !sel.turnPending || props.flips.length > 0 || scene?.busy) return
+    const pageNow = visiblePageNumber()
+    if (props.rightBound && sel.turnFrom === pageNow) return
     if (crossTurnTimer) clearTimeout(crossTurnTimer)
     crossTurnTimer = null
     sel.turnPending = false
@@ -985,7 +1059,7 @@ function updateFlipText(): void {
   const layer = flipTextRef.value
   if (!layer) return
   // 窄屏卷页的正文由纹理携带：卷曲处 DOM 小段会叠在一起。
-  if (props.singlePage) {
+  if (props.singlePage || props.rightBound) {
     if (flyerTextNodes.length) {
       layer.textContent = ''
       flyerTextNodes = []
@@ -1076,10 +1150,15 @@ function onTextMouseup(event: MouseEvent): void {
   emit('select', event)
 }
 
+function syncPageSource(turned = props.turned ?? 0): void {
+  // 新版场景的第五参决定物理装订，四个旧参数仍是逻辑槽。
+  scene?.setPageSource(props.pageAt ?? null, Math.max(1, props.pageCount), props.singlePage, turned, props.rightBound)
+}
+
 function syncScene(): void {
   if (!scene) return
   scene.setPages(pages.value, textureStyle.value)
-  scene.setPageSource(props.pageAt ?? null, Math.max(1, props.pageCount), props.singlePage, props.turned ?? 0)
+  syncPageSource()
   scene.setView(props.tilt, props.zoom)
   scene.setOpen(props.open, false)
   scene.setProgress(props.progress, props.totalChars, props.pageCount)
@@ -1257,8 +1336,32 @@ function dragPhase(side: 1 | -1, u: number, directional: number): number {
 
 function onPointerDown(event: PointerEvent): void {
   scene?.noteInteraction()
+  if (verticalPointer !== null) return
+  if (props.rightBound) suppressMouseUp = false
   // 左键拖外缘翻页；右键 / Alt 拖动调整视角；正文拖拽留给选字。
   if (event.button === 0 && !event.altKey) {
+    if (props.rightBound) {
+      const point = verticalPointAt(event.clientX, event.clientY, true)
+      if (point) {
+        event.preventDefault()
+        suppressMouseUp = false
+        verticalPointer = event.pointerId
+        verticalSelection.value = null
+        emit('clear-selection')
+        window.getSelection()?.removeAllRanges()
+        crossSel.value = { anchor: point, end: point, direction: 1, pointer: { x: event.clientX, y: event.clientY }, turnPending: false, turnFrom: null }
+        ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+        return
+      }
+      // 有选区时，外口这一下先清选区，不抓纸。
+      if (verticalSelection.value) {
+        verticalSelection.value = null
+        suppressMouseUp = true
+        emit('clear-selection')
+        return
+      }
+      if (reducedMotion()) return
+    }
     // 与参考站一致：命中纸张抓取区就直接交给 BookModel 的解算器，纸跟手走。
     if (!scene?.beginDragAt(event.clientX, event.clientY)) return
     // 参考站 beginDrag 会清掉选区；否则松手后 Reader 的三分区会把这次拖页当成选字。
@@ -1289,6 +1392,7 @@ function onPointerDown(event: PointerEvent): void {
 
 function onPointerMove(event: PointerEvent): void {
   scene?.noteInteraction()
+  if (verticalPointer !== null && verticalPointer !== event.pointerId) return
   if (pageDrag) {
     const now = performance.now()
     const dt = Math.max(1, now - pageDrag.lastT) / 1000
@@ -1363,6 +1467,16 @@ function onWheel(e: WheelEvent): void {
 function onPointerUp(event: PointerEvent): void {
   scene?.noteInteraction()
   if (crossSel.value) {
+    if (verticalPointer !== null) {
+      if (verticalPointer !== event.pointerId) return
+      handleCrossMove(event)
+      finishCrossSelection()
+      verticalPointer = null
+      ;(event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId)
+      suppressMouseUp = true
+      event.stopPropagation()
+      return
+    }
     finishCrossSelection()
     event.stopPropagation()
     return
@@ -1387,7 +1501,9 @@ function onPointerUp(event: PointerEvent): void {
 }
 
 /** 指针被系统抢走（切窗口、手势中断）：按取消处理，纸回弹。 */
-function onPointerCancel(): void {
+function onPointerCancel(event: PointerEvent): void {
+  if (verticalPointer !== null && verticalPointer !== event.pointerId) return
+  verticalPointer = null
   cancelCrossSelection()
   if (pageDrag) scene?.cancelDrag()
   pageDrag = null
@@ -1404,9 +1520,19 @@ function onContextMenu(event: MouseEvent): void {
   event.preventDefault()
 }
 
+function reducedMotion(): boolean {
+  return props.rightBound && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 function setOpen(open: boolean): void {
   // 参考站 setOpen 是 psi 弹簧动画；落定后由 scene.onSettle 回报 update:open。
-  scene?.setOpen(open, true)
+  if (!scene) return
+  if (reducedMotion()) {
+    scene.setOpen(open, false)
+    emit('update:open', open)
+    return
+  }
+  scene.setOpen(open, true)
 }
 
 function toggleOpen(): void {
@@ -1429,9 +1555,17 @@ function requestTurn(direction: 1 | -1): void {
     setOpen(true)
     return
   }
-  if (scene.turn(direction, 1, true)) return
+  if (reducedMotion() && !scene.busy && scene.canTurn(direction)) {
+    const turned = scene.settledTurned + direction
+    scene.jumpTo(turned)
+    emit('spread-changed', turned)
+    wakeHitLoop()
+    return
+  }
+  if (!reducedMotion() && scene.turn(direction, 1, true)) return
   if (!scene.busy) {
     if (!scene.canTurn(direction)) {
+      if (props.rightBound && crossSel.value?.turnPending) return
       // 参考站：在第一叶继续往回翻是合上书，不是跳上一章。
       if (direction === -1 && scene.settledTurned === 0) {
         setOpen(false)
@@ -1447,7 +1581,12 @@ function requestTurn(direction: 1 | -1): void {
 function drainTurns(): void {
   const next = turnQueue[0]
   if (!next || !scene) return
-  if (scene.turn(next, 1, true)) {
+  if (reducedMotion() && !scene.busy && scene.canTurn(next)) {
+    turnQueue.shift()
+    requestTurn(next)
+    return
+  }
+  if (!reducedMotion() && scene.turn(next, 1, true)) {
     turnQueue.shift()
     return
   }
@@ -1469,12 +1608,36 @@ function prevPage(): void {
 defineExpose({
   /** 让 Reader 的三分区翻页按书体实际屏幕投影计算，而不是整块舞台。 */
   paperEl: hitRef,
+  isBusy: () => scene?.busy ?? false,
   setOpen,
   toggleOpen,
   setPitch,
   nextPage,
   prevPage,
 })
+
+function onWebglContextLost(event: Event): void {
+  if (!(event.target instanceof HTMLCanvasElement) || unsupported.value) return
+  verticalPointer = null
+  cancelCrossSelection()
+  unsupported.value = true
+  emit('unsupported')
+}
+
+function copyVerticalSelection(event: ClipboardEvent): void {
+  const range = verticalSelection.value
+  if (!props.rightBound || !range || !activeNow() || !event.clipboardData) return
+  const target = event.target
+  if (target instanceof Element && target.closest('input, textarea, [contenteditable]')) return
+  if (window.getSelection()?.toString()) return
+  const text = verticalSelectionText(range.anchor, range.end, (index) => props.paragraphText?.(index)
+    ?? [props.leftPage, props.rightPage].flatMap((page) => page?.items ?? [])
+      .find((item) => item.kind === 'text' && ((item as typeof item & { inputIndex?: number }).inputIndex ?? item.originalIndex) === index)?.text)
+  if (text === null) return
+  event.clipboardData.setData('text/plain', text)
+  event.preventDefault()
+}
+
 
 onMounted(async () => {
   if (typeof WebGL2RenderingContext === 'undefined' && typeof WebGLRenderingContext === 'undefined') {
@@ -1507,6 +1670,7 @@ onMounted(async () => {
       endpaper: props.endpaper,
       showThrough: props.showThrough,
       singlePage: props.singlePage,
+      rightBound: props.rightBound,
       tiltDeg: props.tilt,
       zoom: props.zoom,
       open: props.open,
@@ -1558,10 +1722,13 @@ onMounted(async () => {
     console.error('[realbook-webgl] init failed', error)
   }
 
+  window.addEventListener('copy', copyVerticalSelection)
   // Keyboard navigation (ArrowLeft/Right, PageUp/Down, Space)
-  const onKeyDown = (e: KeyboardEvent) => {
+  keydownListener = (e: KeyboardEvent) => {
     if (!canPageFrom(e.target, e.key)) return
-    const dir = pageKeyDirection(e.key, e.shiftKey)
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !activeNow()) return
+    if (e.key === 'Escape') verticalSelection.value = null
+    const dir = pageKeyDirection(e.key, e.shiftKey, props.rightBound)
     if (dir === 1) {
       e.preventDefault()
       nextPage()
@@ -1570,10 +1737,8 @@ onMounted(async () => {
       prevPage()
     }
   }
-  window.addEventListener('keydown', onKeyDown)
-  ;(hostRef.value as HTMLElement | null)?.addEventListener('keydown', onKeyDown)
-  // Store cleanup
-  ;(window as unknown as { __rbKeydown?: typeof onKeyDown }).__rbKeydown = onKeyDown
+  window.addEventListener('keydown', keydownListener)
+  hostRef.value?.addEventListener('keydown', keydownListener)
 })
 
 watch(pages, () => { syncScene(); wakeHitLoop() }, { deep: true })
@@ -1601,9 +1766,9 @@ watch(() => props.showThrough, () => {
   wakeHitLoop()
 })
 watch(
-  () => [props.pageAt, props.pageCount, props.turned, props.singlePage],
+  () => [props.pageAt, props.pageCount, props.turned, props.singlePage, props.rightBound],
   () => {
-    scene?.setPageSource(props.pageAt ?? null, Math.max(1, props.pageCount), props.singlePage, props.turned ?? 0)
+    syncPageSource()
     updateHitRect()
     updateTextLayer()
     wakeHitLoop()
@@ -1628,7 +1793,14 @@ watch(
   { deep: true },
 )
 watch(() => props.open, (open) => {
-  if (!open) scene?.setHoverPeel(null, 0, 1)
+  if (!open) {
+    scene?.setHoverPeel(null, 0, 1)
+    if (props.rightBound) {
+      verticalPointer = null
+      verticalSelection.value = null
+      cancelCrossSelection()
+    }
+  }
 })
 
 /**
@@ -1641,17 +1813,25 @@ watch(() => props.active, (active) => {
   applyActive(active && keptActive)
 }, { immediate: true })
 
+watch(() => props.rightBound, () => {
+  verticalPointer = null
+  verticalSelection.value = null
+  turnQueue.length = 0
+  cancelCrossSelection()
+})
+
 onBeforeUnmount(() => {
+  window.removeEventListener('copy', copyVerticalSelection)
+  cancelCrossSelection()
   mounted = false
   stopHitLoop()
   resizeObserver?.disconnect()
   resizeObserver = null
   scene?.dispose()
   scene = null
-  const kd = (window as unknown as { __rbKeydown?: (e: KeyboardEvent) => void }).__rbKeydown
-  if (kd) {
-    window.removeEventListener('keydown', kd)
-    ;(hostRef.value as HTMLElement | null)?.removeEventListener('keydown', kd)
+  if (keydownListener) {
+    window.removeEventListener('keydown', keydownListener)
+    hostRef.value?.removeEventListener('keydown', keydownListener)
   }
 })
 </script>
@@ -1661,6 +1841,7 @@ onBeforeUnmount(() => {
     ref="hostRef"
     class="real-book-webgl-stage"
     data-renderer="webgl"
+    @webglcontextlost.capture="onWebglContextLost"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
@@ -1670,8 +1851,20 @@ onBeforeUnmount(() => {
     @contextmenu="onContextMenu"
     @wheel="onWheel"
   >
-    <div ref="hitRef" class="real-book-webgl-hit" aria-hidden="true">
+    <div ref="hitRef" class="real-book-webgl-hit" :aria-hidden="props.rightBound ? undefined : true">
       <div v-show="showTextLayer" class="real-book-webgl-text-layer">
+        <template v-if="props.rightBound">
+          <!-- 按逻辑阅读序组织 DOM：第一逻辑槽在前；投影决定它实际在屏幕哪边。 -->
+          <div ref="rightTextRef" v-show="showRightTextPage" class="real-book-webgl-text-page" :style="textPageStyle">
+            <RealBookVerticalTextLayer v-if="rightVertical" :model="rightVertical" show-marks
+              :selection="activeVerticalSelection" @edit-note="emit('edit-note', $event)" />
+          </div>
+          <div ref="leftTextRef" v-show="!props.singlePage && showLeftTextPage" class="real-book-webgl-text-page" :style="textPageStyle">
+            <RealBookVerticalTextLayer v-if="leftVertical" :model="leftVertical" show-marks
+              :selection="activeVerticalSelection" @edit-note="emit('edit-note', $event)" />
+          </div>
+        </template>
+        <template v-else>
         <div
           ref="leftTextRef"
           v-show="!props.singlePage && showLeftTextPage"
@@ -1826,6 +2019,7 @@ onBeforeUnmount(() => {
             @mouseup.stop
           >注</button>
         </div>
+        </template>
       </div>
       <div
         ref="flipTextRef"
@@ -1841,7 +2035,7 @@ onBeforeUnmount(() => {
       role="status"
     >{{ crossSel?.turnPending ? '翻页中，请保持按住' : '保持按住，即将翻页…' }}</div>
     <div v-if="unsupported" class="real-book-webgl-fallback" role="status">
-      WebGL 不可用，已保留 CSS 3D 回退
+      {{ props.rightBound ? 'WebGL 不可用，已切换为平面显示' : 'WebGL 不可用，已保留 CSS 3D 回退' }}
     </div>
   </div>
 </template>

@@ -1,0 +1,20 @@
+/* 只装饰段落外侧；不占版心，不进入正文/批注的字符坐标。 */
+.reading-aid-gutter {
+  position: relative;
+  overflow-clip-margin: 6px;
+}
+.reading-aid-gutter::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -6px;
+  inset-block-start: 0.24em;
+  width: 2px;
+  height: min(1em, 70%);
+  border-radius: 2px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--reading-aid-hue) 65%, var(--reader-paper-text, currentColor));
+  opacity: 0.66;
+}
+.reading-aid-gutter-0 { --reading-aid-hue: #718bad; }
+.reading-aid-gutter-1 { --reading-aid-hue: #6f9b86; }
+.reading-aid-gutter-2 { --reading-aid-hue: #ad8466; }

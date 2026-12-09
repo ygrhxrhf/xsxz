@@ -16,7 +16,7 @@ describe('Reader visual surface contract', () => {
     // 左右侧翻章热区已去掉：切章只走章末卡片与快捷键，避免误点边缘跳章。
     expect(source).not.toContain('chapter-hotzone')
     expect(source).toContain('outline: 2px solid var(--r-focus)')
-    expect(source).toContain('行焦点')
+    expect(source).toContain('aria-label="专注模式"')
     expect(source).toContain('para-unfocused')
   })
 
