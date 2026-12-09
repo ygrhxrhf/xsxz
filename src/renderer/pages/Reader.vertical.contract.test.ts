@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest'
 describe('Reader vertical typesetting contract', () => {
   it('keeps the preference in the shared contract and the settings normalizer', async () => {
     const [types, settings] = await Promise.all([
-      readFile(join(process.cwd(), 'src/shared/types.ts'), 'utf-8'),
+      // types.ts 只是 re-export，实际定义按域拆在 types/reader.ts。
+      readFile(join(process.cwd(), 'src/shared/types/reader.ts'), 'utf-8'),
       readFile(join(process.cwd(), 'src/main/settings.ts'), 'utf-8'),
     ])
     expect(types).toContain("export type ReaderTextOrientation = 'horizontal' | 'vertical'")
