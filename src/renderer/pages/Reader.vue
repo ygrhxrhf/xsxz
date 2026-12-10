@@ -4008,10 +4008,24 @@ function updateViewportFocusAnchor() {
  * 否则用户点了没任何变化，还会以为开关坏了。
  */
 function setTextOrientation(value: ReaderTextOrientation): void {
+  if (value === textOrientation.value) return
+  // 换方向会把阅读轴从纵向换成横向：scrollTop / scrollLeft 互不相干，直接留着旧值
+  // 会让人「一切竖排就跳回章首」。所以在旧方向里先记下原文锚点，排好新版面再落回去。
+  const anchor = !pagedView.value && chapterReady.value ? paragraphAnchor() : null
   textOrientation.value = value
   if (value === 'vertical' && isClassic.value && readingMode.value === 'screen') {
     readingMode.value = 'scroll'
     message.info('竖排已开启，阅读方式切到连续滚动')
+  }
+  if (anchor) void nextTick(() => scrollToParagraphOffset(anchor.paragraphIndex, anchor.paragraphOffset, 0))
+}
+
+/** 屏幕翻页是横排书页：竖排偏好会留着，但这一页只能按横排显示，先说明白。 */
+function setReadingMode(value: ReaderReadingMode): void {
+  if (value === readingMode.value) return
+  readingMode.value = value
+  if (value === 'screen' && isClassic.value && textOrientation.value === 'vertical') {
+    message.info('竖排只在连续滚动里排版；屏幕翻页按横排显示。')
   }
 }
 
@@ -6096,13 +6110,14 @@ onUnmounted(() => {
               <template v-if="bookView === 'classic'">
                 <div class="control-label">阅读方式</div>
                 <div class="option-grid" role="group" aria-label="阅读方式">
-                  <button v-for="item in [{v:'scroll',l:'连续滚动'},{v:'screen',l:'屏幕翻页'}]" :key="item.v" :class="{ active: readingMode === item.v }" :aria-pressed="readingMode === item.v" @click="readingMode = item.v as ReaderReadingMode">{{ item.l }}</button>
+                  <button v-for="item in [{v:'scroll',l:'连续滚动'},{v:'screen',l:'屏幕翻页'}]" :key="item.v" :class="{ active: readingMode === item.v }" :aria-pressed="readingMode === item.v" @click="setReadingMode(item.v as ReaderReadingMode)">{{ item.l }}</button>
                 </div>
                 <div class="control-label">单双栏</div>
                 <div class="option-grid" role="group" aria-label="单双栏">
-                  <button type="button" :class="{ active: !classicDoubleColumn }" :aria-pressed="!classicDoubleColumn" @click="classicDoubleColumn && toggleClassicColumns()">单栏</button>
-                  <button type="button" :class="{ active: classicDoubleColumn }" :aria-pressed="classicDoubleColumn" @click="!classicDoubleColumn && toggleClassicColumns()">双栏</button>
+                  <button type="button" :class="{ active: !classicDoubleColumn }" :aria-pressed="!classicDoubleColumn" :disabled="verticalText" @click="classicDoubleColumn && toggleClassicColumns()">单栏</button>
+                  <button type="button" :class="{ active: classicDoubleColumn }" :aria-pressed="classicDoubleColumn" :disabled="verticalText" @click="!classicDoubleColumn && toggleClassicColumns()">双栏</button>
                 </div>
+                <div v-if="verticalText" class="control-label">竖排只有单列流：双栏会把从右往左的排布撕成两半。</div>
               </template>
               <div class="panel-section-title">文字</div>
               <div class="control-label">批注手写体</div>
@@ -6129,8 +6144,8 @@ onUnmounted(() => {
               <div class="control-label">文字间距 {{ letterSpacing }}px</div>
               <n-slider v-model:value="letterSpacing" :min="0" :max="6" :step="0.5" aria-label="文字间距" />
               <div class="control-label">字号 {{ fontSize }}</div><n-slider v-model:value="fontSize" :min="12" :max="36" :step="1" />
-              <div class="control-label">行距 {{ lineHeight.toFixed(1) }}</div><n-slider v-model:value="lineHeight" :min="1.2" :max="3" :step="0.1" />
-              <div class="control-label">列宽</div>
+              <div class="control-label">{{ verticalText ? '列距' : '行距' }} {{ lineHeight.toFixed(1) }}</div><n-slider v-model:value="lineHeight" :min="1.2" :max="3" :step="0.1" />
+              <div class="control-label">{{ verticalText ? '列高' : '列宽' }}</div>
               <div class="option-grid"><button v-for="item in [{v:'narrow',l:'窄'},{v:'medium',l:'中'},{v:'wide',l:'宽'}]" :key="item.v" :class="{ active: contentWidth === item.v }" :aria-pressed="contentWidth === item.v" @click="contentWidth = item.v as ReaderContentWidth">{{ item.l }}</button></div>
               <div class="control-label">段间距</div>
               <div class="option-grid"><button v-for="item in [{v:'compact',l:'紧凑'},{v:'normal',l:'标准'},{v:'relaxed',l:'宽松'}]" :key="item.v" :class="{ active: paragraphSpacing === item.v }" :aria-pressed="paragraphSpacing === item.v" @click="paragraphSpacing = item.v as ReaderParagraphSpacing">{{ item.l }}</button></div>

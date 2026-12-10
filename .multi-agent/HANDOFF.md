@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 经典竖排阅读打磨（2026-12-10）
+
+- 做了：①竖排章题改回竖排（题签整列 + 左缘竖线），不再在竖排流里横躺占掉一整列；②横排↔竖排切换先取原文锚点再落回，不再跳回章首；③竖排下排版面板「行距/列宽」改称「列距/列高」，双栏按钮禁用并给出说明；④竖排中切屏幕翻页给提示（竖排只在连续滚动排版）。计划见 plan/vertical-polish-2026-12-10.md。
+- 已验证证据：真机 Electron + CDP 探针量到 `ch-title` 从 `horizontal-tb`（136×61）变为 `vertical-rl`（宽 44 的整列题签），滚动总宽 2527→2461；切方向探针：横排可见段 15–21 → 竖排 15–25 → 回横排 16–22；`npm run typecheck` 0；`npx vitest run src/renderer/pages/Reader` 50 文件 / 492 条通过；`npm test` 2828 通过（仅 `chapterBodySessions` 因 Windows 非管理员建 symlink EPERM 失败，属环境）；`npm run format:changed` 通过。
+- 未验证项：Windows 150% 缩放下的题签竖线观感；竖排 + 双栏偏好在切回横排时的恢复（偏好仍保留，未做视觉复验）。
+- 下一步第一条命令：`npm run plan:status`
+
 ## 体检遗留项收口（2026-12-10，体检第 3/4/5 条）
 
 - 做了：①主进程日志落盘 + 崩溃兜底（#61）；②`persist:novel` 与渲染端 13 个 localStorage 键单点化（#62）；③oxlint/Prettier 基线 + 生产 CSP + 打包瘦身 + 跨平台打包脚本（#63）；④userData 状态文件定位层（#64）。计划见 plan/health-check-followups-2026-12-10.md。

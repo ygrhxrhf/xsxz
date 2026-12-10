@@ -3743,7 +3743,17 @@
 .reader-pane.reader-vertical::-webkit-scrollbar { width: 0; height: 0; }
 /* 块从右往左推进，列与列之间的间隙是物理左边距；行内缩进（text-indent）落在列首。 */
 .reader-pane.reader-vertical .para { margin: 0 0 0 var(--paragraph-spacing, .45em); }
-.reader-pane.reader-vertical .ch-title,
+/* 章题跟着竖排一起走：它自己是一列题签，左侧一条竖线隔开正文。
+   横排的 margin-bottom / border-bottom 在竖排里落在物理下方，会让题签底下多出
+   一条横线和一大段空列，所以整块换成竖排自己的边距与分隔线。 */
+.reader-pane.reader-vertical .ch-title {
+  writing-mode: vertical-rl;
+  margin: 0 0 0 1.1em;
+  padding: 0 0 0.8em;
+  border-bottom: 0;
+  border-left: 1px solid var(--classic-border);
+  text-align: start;
+}
 .reader-pane.reader-vertical .chapter-end-card,
 .reader-pane.reader-vertical .chapter-hint,
 .reader-pane.reader-vertical .chapter-error,
