@@ -23,6 +23,9 @@ npm run build
 - `npm run typecheck`：检查主进程、预加载和渲染进程的 TypeScript 类型
 - `npm test`：跑 vitest（不 watch）
 - `npm run build`：编译主进程 / 预加载 / 渲染进程
+- `npm run lint`：oxlint 静态检查（0 error 才算过，warning 只提示）
+- `npm run format`：对全仓跑 Prettier（一次性收存量的历史格式债）
+- `npm run format:changed`：只检查这次改动涉及的文件，新增文件必须合规
 - `npm run dist:local`：打 Windows 安装包（走 npmmirror 取 builder 二进制），产物在 `release/小说浏览器 Setup 0.1.0.exe`
 - `npm run pack:local`：只生成免安装目录 `release/win-unpacked/`
 

@@ -234,7 +234,7 @@ const emit = defineEmits<{
   (event: 'update:anchor', anchor: RealBookAnchor): void
   (event: 'update:page', page: number): void
   (event: 'update:page-count', count: number): void
-  (event: 'select', event: MouseEvent): void
+  (event: 'select', payload: MouseEvent): void
   (event: 'update:pitch', pitch: number): void
   (event: 'update:zoom', zoom: number): void
   /** WebGL 开合状态：Reader 底栏据此切换“合上/打开书籍”图标。 */

@@ -27,11 +27,13 @@
 
 - 现状：无 lint/format，无 CSP，electron-builder 打包整个 node_modules，`pack:local` 是 cmd 专有语法，无 `engines`。
 
-- [ ] C1. ESLint（扁平配置，只收能拦真 bug 的规则）+ Prettier 配置与 `lint`/`format` 脚本
-      - 验：`npm run lint` → 0 error；`npm run format:check` → 通过
-- [ ] C2. CI 增 `lint` job（不设必需检查，分支保护清单归仓库所有者）
+- [x] C1. 静态检查：`typescript-eslint` 与项目的 TS 7.0.2 冲突（peer 只到 <6.1），改用 oxlint + Prettier；只收能拦真 bug 的规则，风格类降为 warning
+      - 验：`npm run lint` → 0 error / 139 warning；`npm run format:changed` → 通过（13 个改动文件，6 个基线脏文件放行）
+- [x] C1b. 顺手修掉 lint 抓到的真问题：两处 `(event: 'select', event: MouseEvent)` 参数重名、`drawPlanInk` 的死变量 `tone`、测试里 emoji 字符类的歧义写法
+      - 验：`npx vitest run src/renderer/visualShell.contract.test.ts` → 5/5
+- [x] C2. CI 增 `lint` job（不设必需检查，分支保护清单归仓库所有者）
       - 验：PR 上 `lint` check 绿
-- [ ] C3. 渲染页加 CSP meta，生产构建后应用仍能启动、页面不白屏
-      - 验：`npm run build` + 起应用实测；`npm run e2e:ci` → 通过
-- [ ] C4. 打包不再整包 node_modules；`pack:local` / `dist:local` 改成跨平台；补 `engines`
-      - 验：`npm run pack` → `release/win-unpacked` 生成且应用可启动；`npm run pack:local` 在 PowerShell 下退出码 0
+- [x] C3. 生产构建注入 CSP（vite 插件，dev 不注入）：脚本只许 'self'，样式 'unsafe-inline'，图片/字体/地图走 spbf-* 协议
+      - 验：CDP 实测打包版：`#app` 渲染、书库封面 `spbf-cover://` 全部 naturalWidth>0、console 0 错误
+- [x] C4. 打包只带运行时依赖（devDependencies 不进包）；`pack:local`/`dist:local` 改走 `scripts/pack-local.mjs`；`engines.node >= 22`
+      - 验：`npm run pack` → app.asar 内 three/maplibre/tesseract/jsdom 在、typescript/vite/vitest/electron 不在；`npm run pack:local` 退出码 0

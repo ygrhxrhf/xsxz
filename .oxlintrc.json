@@ -1,0 +1,46 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "vue"],
+  "env": {
+    "browser": true,
+    "node": true,
+    "es2024": true
+  },
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "pedantic": "off",
+    "perf": "off",
+    "style": "off",
+    "nursery": "off",
+    "restriction": "off"
+  },
+  "ignorePatterns": [
+    "out/**",
+    "release/**",
+    "third_party/**",
+    "fixtures/**",
+    "cancri-covers/**",
+    "resources/**",
+    "build/**",
+    "**/*.min.js"
+  ],
+  "rules": {
+    "no-unused-vars": "warn",
+    "no-useless-escape": "warn",
+    "no-control-regex": "off",
+    "no-unused-expressions": "off",
+    "unicorn/no-useless-spread": "off",
+    "unicorn/prefer-string-starts-ends-with": "off",
+    "unicorn/no-new-array": "off",
+    "unicorn/no-useless-fallback-in-spread": "off",
+    "unicorn/no-useless-length-check": "off",
+    "vue/no-dupe-keys": "warn",
+    "unicorn/consistent-function-scoping": "off",
+    "unicorn/no-array-sort": "off",
+    "unicorn/prefer-add-event-listener": "off",
+    "unicorn/no-array-reverse": "off",
+    "eslint/no-shadow": "warn",
+    "eslint/no-underscore-dangle": "off"
+  }
+}

@@ -29,6 +29,28 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  # 静态检查：oxlint 只看能拦真 bug 的规则（correctness 为 error，风格类降成 warning）；
+  # 格式只查「这次改动有没有把文件弄脏」，存量 480 个不整齐的文件不在这一关重排。
+  lint:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - name: fetch base branch for format diff
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags origin +refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}
+      - run: npm run format:changed
+
   # 端到端烟囱：真起 Electron，验「应用能启动 + 启动兜底换库」这条最会静默坏掉的链路。
   # 只收本机与 CI runner 双验证 0 失败的脚本；其余 e2e 依赖 CDP HTTP，而 runner 上
   # DevTools 的 /json/list 整体不回包（端口 LISTENING、TCP 能连，HTTP 挂起，本机不复现），
