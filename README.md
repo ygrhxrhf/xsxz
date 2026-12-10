@@ -39,6 +39,12 @@ npm run build
 - 安装包只装程序，不含书库；书库仍在你设置的路径（默认 `%USERPROFILE%\spbf\library`），卸载不会删书。
 - 安装器是 NSIS（`oneClick: false`，可选安装目录、桌面/开始菜单快捷方式）。
 
+## 日志
+
+主进程的 `console.*` 会同时写到 `%APPDATA%\小说浏览器\logs\main.log`（超过 4 MB 滚成 `main.1.log`，只留一份旧的）。
+启动阶段崩溃、未捕获异常、未处理的 Promise 拒绝、渲染进程退出/假死都会留下记录——「打不开/闪退」时先看这个文件。
+`SPBF_LOG_LEVEL=debug` 启动可放开调试级输出。
+
 ## 书库路径
 
 默认书库在当前用户家目录下的 `spbf/library`（Windows 为 `%USERPROFILE%\spbf\library`）。设置页可改路径，立刻生效，不会把旧书搬过去；清空该项则回到默认目录。测试请改到临时目录，不要动用户已有书。

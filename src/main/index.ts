@@ -40,6 +40,7 @@ import {
   installMapProtocol,
   registerMapScheme,
 } from './mapProtocol'
+import { installMainLogging } from './logger'
 import {
   listBooks,
   bookDir,
@@ -471,6 +472,13 @@ function createWindow(): void {
   void view.webContents.loadURL('about:blank')
 
   mainWindow.on('resize', () => applyBrowseBounds())
+  // 崩溃/假死没有现场就无从复现：这两条事件直接进日志（渲染进程的 console 走不到主进程）。
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    console.error('渲染进程退出：', details.reason, `exitCode=${details.exitCode}`)
+  })
+  mainWindow.webContents.on('unresponsive', () => {
+    console.warn('渲染进程无响应（主窗口）')
+  })
   mainWindow.on('closed', () => {
     mainWindow = null
     releaseBrowse()
@@ -653,6 +661,9 @@ registerImageScheme()
 registerFontScheme()
 registerAtlasScheme()
 registerMapScheme()
+
+// 日志先于一切就绪：启动阶段崩掉时，磁盘上要留下现场（userData/logs/main.log）。
+installMainLogging()
 
 // 单实例锁：双开时两个进程都写书库，而书库的写锁只在进程内有效
 // （docs/agent-integration-design.md §6）。第二个实例直接退出；
