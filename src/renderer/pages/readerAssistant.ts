@@ -3,6 +3,7 @@ import type { Ref } from 'vue'
 import type { AiMindmapGenerateResponse, AiMindmapGetResponse } from '@shared/mindmap'
 import type { AiChatContextAnchor, Book, ChapterMeta, ReaderReadingMode, AiChatMessage, AiChatThreadSummary, AiResumeCardView, AiBookUsage, AiBudgetEstimate, AiBudgetEvent, AiChapterNote, AiCitation, AiEvidenceChatMessage, AiFollowCoverage, AiFollowMode, AiMaterialCoverage, AiMemoryBase, AiMemoryCharacter, AiMemoryFile, AiTimelineView, AiUsage } from '@shared/types'
 import { aiSaveRecoveryActive, runAiSaveRecovery } from '../aiSaveRecoveryLock'
+import { CHAT_RECALL_SCOPE_KEY } from '../storageKeys'
 import { clearRetriedAssistantSaveToken, describeAssistantStage, currentAssistantStage as resolveAssistantStage, type AssistantJobKind, type AssistantPanelTab, type AssistantSaveTokenState, type AssistantStageState } from './aiAssistantStatus'
 import { normalizeEvidenceChatHistory } from './aiEvidenceUi'
 import { appendChatStep, type ChatStep, type ReaderChatMessage } from './readerChatMessage'
@@ -167,7 +168,6 @@ const pendingSelectionAnchor = ref<AiChatContextAnchor | null>(null)
  * 读者在运行面板里关掉「可聊全书」后变成 'progress'，检索重新锁在已读前沿。
  * 存 localStorage：这是读者「我怕不怕被剧透」的偏好，不该每开一次面板就重设。
  */
-const CHAT_RECALL_SCOPE_KEY = 'spbf.chatRecallScope'
 function readChatRecallScope(): 'book' | 'progress' {
   try {
     return localStorage.getItem(CHAT_RECALL_SCOPE_KEY) === 'progress' ? 'progress' : 'book'

@@ -5,13 +5,14 @@
  * 这里只读写 localStorage，并在没有 WebGL2 的测试/旧机器上自动回退 CSS 3D。
  */
 
+import { REALBOOK_RENDERER_KEY } from '../storageKeys'
+
 export type RealBookRenderer = 'css' | 'webgl'
 
-const STORAGE_KEY = 'spore:reader-realbook-renderer:v1'
 
 export function readRealBookRenderer(): RealBookRenderer | null {
   try {
-    const value = localStorage.getItem(STORAGE_KEY)
+    const value = localStorage.getItem(REALBOOK_RENDERER_KEY)
     return value === 'webgl' || value === 'css' ? value : null
   } catch {
     return null
@@ -20,7 +21,7 @@ export function readRealBookRenderer(): RealBookRenderer | null {
 
 export function writeRealBookRenderer(value: RealBookRenderer): void {
   try {
-    localStorage.setItem(STORAGE_KEY, value)
+    localStorage.setItem(REALBOOK_RENDERER_KEY, value)
   } catch {
     // 隐私模式/无存储：本次会话仍按 ref 生效，不阻塞阅读。
   }

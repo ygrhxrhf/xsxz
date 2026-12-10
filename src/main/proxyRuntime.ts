@@ -1,5 +1,6 @@
 import { app, session } from 'electron'
 import type { ProxyKernelState, ProxySubscriptionState } from '../shared/types'
+import { NOVEL_SESSION_PARTITION } from '../shared/session'
 import { parseSubscription, buildSingBoxConfig, type ParsedNode } from './subscription'
 import {
   pickFreePort,
@@ -154,7 +155,7 @@ export async function startFromSubscription(
   // 把浏览与下载共用的会话指到内核上
   if (options.applyToSession !== false) {
     try {
-      const ses = session.fromPartition('persist:novel')
+      const ses = session.fromPartition(NOVEL_SESSION_PARTITION)
       // 走 applyProxyToSession 而不是裸 setProxy：它带着「先等再断连」的保护，
       // 否则内核刚换过时留在死端口上的连接会把 network service 打崩。
       const kernelPrefs = {

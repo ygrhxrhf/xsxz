@@ -1,5 +1,6 @@
 import { ref, watch } from 'vue'
 import { selectionRangeOffsets } from './selectionOffsets'
+import { SEL_PIN_STORAGE_KEY } from '../storageKeys'
 import { selectionPopupPosition } from './readerHelpers'
 
 /**
@@ -113,7 +114,6 @@ export function webSelectionActionIds(
  */
 export const SEL_BAR_SIZE = { width: 191, height: 30 }
 
-const SEL_PIN_STORAGE_KEY = 'spbf:selection-pinned'
 
 /**
  * 读到已保存的钉住列表（读盘失败/旧格式回退默认）。阅读器与网页阅读模式共用同一个键，

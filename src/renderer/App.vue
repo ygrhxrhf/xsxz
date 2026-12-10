@@ -11,6 +11,7 @@ const ReaderPage = defineAsyncComponent(() => import('./pages/Reader.vue'))
 const SettingsPage = defineAsyncComponent(() => import('./pages/Settings.vue'))
 import type { DownloadProgress } from '@shared/types'
 import TtsFloatBar from './components/TtsFloatBar.vue'
+import { SKIN_STORAGE_KEY } from './storageKeys'
 import { ttsBridge } from './pages/ttsBridge'
 
 type Tab = 'browse' | 'library' | 'reader' | 'settings'
@@ -128,7 +129,6 @@ const darkOverrides: GlobalThemeOverrides = {
 }
 
 // 本地快照决定首帧，settings.json 在加载后校正为权威值。
-const SKIN_STORAGE_KEY = 'spbf.skin'
 
 function normalizeCachedSkin(value: unknown): Skin {
   return value === 'dark' || value === 'night' ? 'dark' : 'light'

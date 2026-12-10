@@ -5,6 +5,8 @@
  * 选择结果写入 localStorage，存储被禁用时退回为会话内偏好。
  */
 
+import { MINDMAP_THEME_KEY } from '../storageKeys'
+
 export interface MindmapTheme {
   id: string
   name: string
@@ -30,7 +32,6 @@ export const MINDMAP_THEMES: readonly MindmapTheme[] = [
 
 export type MindmapThemeId = string
 
-export const MINDMAP_THEME_KEY = 'xsxz.mindmap.theme'
 export const DEFAULT_MINDMAP_THEME: MindmapThemeId = 'porcelain'
 
 export function normalizeMindmapThemeId(value: unknown): MindmapThemeId {

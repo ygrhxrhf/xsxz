@@ -5,6 +5,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { BookListItem, ChapterMeta, DownloadBlocked, DownloadProgress, FailCode, QualityIssue, QualityReport, ReadingStatsView, TrashItem, WebShelfBook } from '@shared/types'
 import { FAIL_CODE_ZH } from '@shared/types'
 import { aiSaveRecoveryActive } from '../aiSaveRecoveryLock'
+import { AUTO_UPDATE_DISMISS_KEY } from '../storageKeys'
 import {
   applyAddedChapterCount,
   checkUpdateMessage,
@@ -125,7 +126,6 @@ const checkErr = ref<Record<string, boolean>>({})
 /** 启动时自动追更的结果：摘要来自 settings.autoUpdateCheck，书库页负责展示一次。 */
 const autoUpdateSummary = ref('')
 const autoUpdateAt = ref('')
-const AUTO_UPDATE_DISMISS_KEY = 'spbf:auto-update-summary-dismissed'
 const dismissedAutoUpdateAt = ref(localStorage.getItem(AUTO_UPDATE_DISMISS_KEY) || '')
 const autoUpdateBanner = computed(
   () => Boolean(autoUpdateSummary.value && autoUpdateAt.value && autoUpdateAt.value !== dismissedAutoUpdateAt.value),

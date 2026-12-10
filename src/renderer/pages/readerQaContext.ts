@@ -10,6 +10,10 @@
  * 那份文件一 import 就依赖 window.api 与 naive-ui 的注入。
  */
 
+import { QA_CONTEXT_STORAGE_KEY } from '../storageKeys'
+
+export { QA_CONTEXT_STORAGE_KEY }
+
 export interface QaContextChips {
   chapter: boolean
   memory: boolean
@@ -23,7 +27,6 @@ const QA_CONTEXT_ITEMS: ReadonlyArray<{ key: keyof QaContextChips; label: string
   { key: 'notes', label: '我的批注' },
 ]
 
-export const QA_CONTEXT_STORAGE_KEY = 'spbf.qaContextChips'
 
 /** 指令的头尾只在这里定义一次：渲染与剥离共用，才不会两边对不上。 */
 const DIRECTIVE_PREFIX = '【参考：'
