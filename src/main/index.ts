@@ -41,6 +41,7 @@ import {
   registerMapScheme,
 } from './mapProtocol'
 import { installMainLogging } from './logger'
+import { STATE_FILE, statePath } from './stateFiles'
 import {
   listBooks,
   bookDir,
@@ -318,7 +319,7 @@ async function applySavedProxy(options: { settleMs?: number } = {}): Promise<voi
 
 /** 镜像状态文件：只保留最近一次任务，界面重开时能看到上次结果。 */
 function mirrorStatePath(): string {
-  return join(app.getPath('userData'), 'mirror-state.json')
+  return statePath(STATE_FILE.mirrorState)
 }
 
 /**

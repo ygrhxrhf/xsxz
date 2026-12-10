@@ -23,6 +23,9 @@
 - [x] B2. 渲染端 13 个 localStorage 键收成 `src/renderer/storageKeys.ts` 一份清单，`docs/renderer-local-state.md` 逐键登记「为什么留在渲染端」
       - 验：`npx vitest run src/renderer/storageKeys.contract.test.ts` → 4 条全过（查重名、查前缀、查清单外字面量、查文档登记）
 
+- [x] B3. 状态文件定位层：`src/main/stateFiles.ts` 点名 userData 下五个状态文件，路径由一个函数拼；browseState / craftPush / agentAudit / agentBridge / mirrorState 五处改用（模块自己的测试钩子保留，只取默认值）
+      - 验：`npx vitest run src/main/stateFiles.test.ts src/main/agentAudit.test.ts src/main/agentBridge.test.ts src/main/browseState.test.ts src/main/craftPush.test.ts` → 26 + 22 全过
+
 ## C. 工程化缺口（体检第 5 条）
 
 - 现状：无 lint/format，无 CSP，electron-builder 打包整个 node_modules，`pack:local` 是 cmd 专有语法，无 `engines`。

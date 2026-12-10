@@ -12,6 +12,7 @@
  */
 
 import { app, ipcMain } from 'electron'
+import { STATE_FILE, statePath } from './stateFiles'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { rm, writeFile } from 'node:fs/promises'
 import type { Server } from 'node:net'
@@ -404,7 +405,7 @@ function toolsFor(toolset: BridgeToolset): BridgeToolInfo[] {
 
 function bridgeInfoPath(): string {
   const override = process.env.SPBF_AGENT_BRIDGE_INFO
-  return override || join(app.getPath('userData'), 'agent-bridge.json')
+  return override || statePath(STATE_FILE.agentBridge)
 }
 
 async function writeBridgeInfo(): Promise<void> {

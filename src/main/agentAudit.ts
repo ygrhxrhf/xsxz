@@ -7,8 +7,8 @@
  */
 
 import { appendFile, mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { app } from 'electron'
+import { dirname } from 'node:path'
+import { STATE_FILE, statePath } from './stateFiles'
 
 export interface AgentAuditEntry {
   ts: string
@@ -37,7 +37,7 @@ export function setAgentAuditFileForTests(path: string | undefined): void {
 }
 
 function auditFile(): string {
-  return fileOverride ?? join(app.getPath('userData'), 'agent-audit.jsonl')
+  return fileOverride ?? statePath(STATE_FILE.agentAudit)
 }
 
 function normalizeEntry(entry: AgentAuditEntry): AgentAuditEntry {
