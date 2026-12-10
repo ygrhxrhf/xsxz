@@ -3771,3 +3771,13 @@
 }
 /* 章末卡片是横排块：在竖排流里给它一个有界的宽度，否则它会撑成横贯整列的大条。 */
 .reader-pane.reader-vertical .chapter-end-card { inline-size: min(100%, 24em); max-inline-size: 24em; }
+/* 章末导航、续读提示与重试按钮组也是界面件：整块回横排（flex 行轴才会回到左右向，
+   按钮里的字才不会竖排），宽度按内容收——否则会被竖流的块向撑成半列高的大竖条。 */
+.reader-pane.reader-vertical .classic-chapter-footer,
+.reader-pane.reader-vertical .ai-budget-status,
+.reader-pane.reader-vertical .n-space {
+  writing-mode: horizontal-tb;
+  width: max-content;
+  max-width: 100%;
+}
+.reader-pane.reader-vertical .classic-chapter-footer .chapter-end-card { inline-size: auto; max-inline-size: none; }
