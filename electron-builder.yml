@@ -7,16 +7,20 @@ directories:
 # 复用已解压的 Electron：解压 zip 后 default_app.asar 会被 Windows Defender 锁住，
 # 导致 electron-builder 的 rename/copy 持续 EPERM/EBUSY；直接复制本地 dist 可绕开。
 electronDist: node_modules/electron/dist
+# 只打 out/ 与运行时真的需要的依赖。electron-builder 默认就只带 package.json 的
+# dependencies（devDependencies 不进包），所以这里不再整包 node_modules——那会把
+# typescript/vite/vitest/@types 全塞进安装包，体积和攻击面都白涨。
 files:
   - out/**/*
-  - node_modules/**/*
-  - "!node_modules/**/{test,tests,__tests__}/**"
-  - "!node_modules/**/*.{md,ts,map}"
+  - '!node_modules/**/{test,tests,__tests__,docs,example,examples}/**'
+  - '!node_modules/**/*.{md,ts,map,txt}'
+  - '!node_modules/**/{README,CHANGELOG,LICENSE,LICENCE}*'
+  - '!node_modules/.bin/**'
 asar: true
 # tesseract.js 会在运行时 fork worker 脚本，必须解包；语言包随 resources 一起发
 asarUnpack:
-  - "**/node_modules/tesseract.js/**"
-  - "**/node_modules/tesseract.js-core/**"
+  - '**/node_modules/tesseract.js/**'
+  - '**/node_modules/tesseract.js-core/**'
 extraResources:
   - from: resources
     to: resources

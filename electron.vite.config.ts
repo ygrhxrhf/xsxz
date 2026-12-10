@@ -1,11 +1,44 @@
 import { resolve } from 'node:path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
+import type { Plugin } from 'vite'
 
 // electron-vite 5 的版本映射表只到 Electron 39，40+ 会静默回退到 chrome142/node22.20。
 // 钉死实际运行时版本，避免降级编译且不报错。
 const NODE_TARGET = 'node24'
 const CHROME_TARGET = 'chrome156'
+
+// 生产构建才注入 CSP：开发模式要放行 Vite 的 HMR 内联脚本与 ws 连接，硬套会直接把 dev 打死。
+// 渲染进程只加载本机资源：脚本全部来自打包产物；样式要 'unsafe-inline'（naive-ui 运行时注入 <style>）；
+// 图片/字体/地图走应用自己的 spbf-* 协议。
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: spbf-cover: spbf-image: spbf-atlas: spbf-font: https:",
+  "font-src 'self' data: spbf-font: spbf-image:",
+  "connect-src 'self' spbf-map: spbf-atlas: spbf-image: spbf-cover: data: blob:",
+  "media-src 'self' data: blob:",
+  "worker-src 'self' blob:",
+  "child-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join('; ')
+
+function productionCsp(): Plugin {
+  return {
+    name: 'spbf-production-csp',
+    apply: 'build',
+    transformIndexHtml(html) {
+      return html.replace(
+        '<head>',
+        `<head>
+    <meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}" />`,
+      )
+    },
+  }
+}
 
 export default defineConfig({
   main: {
@@ -53,7 +86,7 @@ export default defineConfig({
         '@shared': resolve('src/shared'),
       },
     },
-    plugins: [vue()],
+    plugins: [vue(), productionCsp()],
     // 首包 2.9MB 未压缩：minify 之后整站少一半字节，开机解析时间跟着降。
     esbuild: { keepNames: true },
     build: {

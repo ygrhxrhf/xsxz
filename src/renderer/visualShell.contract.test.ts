@@ -68,7 +68,7 @@ describe('shared visual shell contract', () => {
     expect(app).toContain('已下 {{ dlRunning.done }} / {{ dlRunning.total }} 章')
     expect(app).toContain('>取消</button>')
     expect(app).toContain(':aria-current="tab === item.id ? \'page\' : undefined"')
-    expect(app).not.toMatch(/[🧭📚📖⚙️📘🌸]/u)
+    expect(app).not.toMatch(/(🧭|📚|📖|⚙️|📘|🌸)/u)
     expect(settings).toContain('class="theme-toggle"')
     expect(styles).toContain('.nav-btn.active::after')
   })

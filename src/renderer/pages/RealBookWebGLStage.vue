@@ -146,7 +146,7 @@ const emit = defineEmits<{
   /** 跨页选择完成：两端坐标 + 松手位置。 */
   (event: 'select-range', range: CrossSelectionRange): void
   /** 文本层里选完字松手：交给 Reader 抬起划词工具条（停冒泡后由这里转发）。 */
-  (event: 'select', event: MouseEvent): void
+  (event: 'select', payload: MouseEvent): void
   /** 跨页选择请求翻页：只允许本章内翻页，不能触发续章。 */
   (event: 'cross-turn', direction: 1 | -1): void
   (event: 'unsupported'): void

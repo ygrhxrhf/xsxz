@@ -190,10 +190,7 @@ function drawMappedPage(plan: PageTexturePlan, style: RealBookTextureStyle, scal
       quoteDecoration = { x: quoteX, w: Math.max(0, quoteW) }
     }
 
-    // Determine tone for literary blocks
-    let tone: Line['tone'] | undefined
-    // In spbf, literary blocks would be marked differently; for now we don't have this info
-    // but we keep the field for upstream compatibility
+    // In spbf 文学块没有可用的分色信息，字段保留给上游对齐，但值始终为空。
 
     const refLine: Line = {
       y: lineY,
@@ -201,7 +198,7 @@ function drawMappedPage(plan: PageTexturePlan, style: RealBookTextureStyle, scal
       baseline,
       words,
       quoteDecoration,
-      tone,
+      tone: undefined,
     }
 
     // Convert marks to annotations
