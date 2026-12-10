@@ -7,11 +7,11 @@
 
 - 现状：主进程只有 31 处 `console.*`，无落盘，无 `uncaughtException` / `unhandledRejection`，崩溃拿不到现场。
 
-- [ ] A1. 主进程日志：`src/main/logger.ts` 把 console tee 到 `userData/logs/main.log`，4 MB 滚动，写盘失败不干扰主流程
+- [x] A1. 主进程日志：`src/main/logger.ts` 把 console tee 到 `userData/logs/main.log`，4 MB 滚动，写盘失败不干扰主流程
       - 验：`npx vitest run src/main/logger.test.ts` → 全过
-- [ ] A2. 异常兜底：`uncaughtException` 落盘后交回默认处理，`unhandledRejection` 落盘；渲染进程退出/假死进日志
+- [x] A2. 异常兜底：`uncaughtException` 落盘后交回默认处理，`unhandledRejection` 落盘；渲染进程退出/假死进日志
       - 验：`npm run typecheck` → 0；`npm run build` 后 `npm run e2e:ci` → 应用仍能启动
-- [ ] A3. README 写明日志位置与 `SPBF_LOG_LEVEL=debug`
+- [x] A3. README 写明日志位置与 `SPBF_LOG_LEVEL=debug`
       - 验：README 「## 日志」段落
 
 ## B. 硬编码与一致性（体检第 4 条）

@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 体检遗留项收口（2026-12-10，体检第 3/4/5 条）
+
+- 做了：①主进程日志落盘 + 崩溃兜底（#61）；②`persist:novel` 与渲染端 13 个 localStorage 键单点化（#62）；③oxlint/Prettier 基线 + 生产 CSP + 打包瘦身 + 跨平台打包脚本（#63）；④userData 状态文件定位层（#64）。计划见 plan/health-check-followups-2026-12-10.md。
+- 已验证证据：`npm run lint` 0 error / 141 warning；`npm run format:changed` 通过；`npm run typecheck` 0；`npm run pack` + 打包版 CDP 实测（首屏渲染、封面 `naturalWidth>0`、console 0 错误）；`npm run pack:local` 退出码 0；四条 PR 的 test / e2e / lint / hold-labels 全绿。
+- CI 新增 `lint` job（**非必需检查**，分支保护的必需清单归仓库所有者）。
+- 未验证项：CSP 下 `spbf-font:` 自定义字体与 `spbf-map:` 地图页的实测（协议已放行，但没有自动化打开路径）；Windows 真机 GPU 下的 WebGL 书页在 CSP 下未单独复验。
+- 已知未修（需产品决定）：版本号仍是 `0.1.0`，没有发布/签名体系——不做擅自变更。
+- 下一步第一条命令：`npm run plan:status`
+
 ## 测试与 CI 的断层（2026-12-09，分支 test-ci-gap）
 
 - 做了：②渲染端补 readerTail + realBookGutterFold 单测 13 条（51419666）；③ci.yml 新增独立 e2e job（完整依赖含 Electron、build 后跑 `npm run e2e:ci` = startup-fallback + auto-update 两条本机 0 失败的烟囱，失败上传 .multi-agent/e2e-artifacts/）。
