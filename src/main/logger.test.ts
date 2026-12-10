@@ -76,18 +76,20 @@ describe('formatError / formatArgs', () => {
 
 describe('isTransientNetworkError', () => {
   it('认出 undici 的 AssertionError 断言（网络层瞬时错误）', () => {
-    const error = new Error('The expression evaluated to a falsy value:\n  assert(!this.paused)\n')
-    error.name = 'AssertionError'
-    error.code = 'ERR_ASSERTION'
-    error.stack = 'AssertionError: ... at Parser.finish (node:internal/deps/undici/undici:7433:9)'
+    const error = Object.assign(new Error('The expression evaluated to a falsy value:\n  assert(!this.paused)\n'), {
+      name: 'AssertionError',
+      code: 'ERR_ASSERTION',
+      stack: 'AssertionError: ... at Parser.finish (node:internal/deps/undici/undici:7433:9)',
+    })
     expect(isTransientNetworkError(error)).toBe(true)
   })
 
   it('认出常见网络错误码', () => {
     for (const code of ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND']) {
-      const error = new Error('net error')
-      error.code = code
-      error.stack = `Error at TLSSocket.emit (node:events:526:24)`
+      const error = Object.assign(new Error('net error'), {
+        code,
+        stack: `Error at TLSSocket.emit (node:events:526:24)`,
+      })
       expect(isTransientNetworkError(error)).toBe(true)
     }
   })
@@ -98,9 +100,10 @@ describe('isTransientNetworkError', () => {
   })
 
   it('网络错误码但非网络层栈也不算（避免误吞真 bug）', () => {
-    const error = new Error('something else')
-    error.code = 'ECONNRESET'
-    error.stack = 'Error at Object.<anonymous> (src/main/library.ts:123:4)'
+    const error = Object.assign(new Error('something else'), {
+      code: 'ECONNRESET',
+      stack: 'Error at Object.<anonymous> (src/main/library.ts:123:4)',
+    })
     expect(isTransientNetworkError(error)).toBe(false)
   })
 })
@@ -109,10 +112,11 @@ describe('handleUncaughtException', () => {
   it('网络瞬时错误：不触发致命收场，只记 warn', () => {
     const fatal = vi.fn()
     const warn = vi.fn()
-    const error = new Error('assert(!this.paused)')
-    error.name = 'AssertionError'
-    error.code = 'ERR_ASSERTION'
-    error.stack = 'AssertionError at Parser.finish (node:internal/deps/undici/undici:7433:9)'
+    const error = Object.assign(new Error('assert(!this.paused)'), {
+      name: 'AssertionError',
+      code: 'ERR_ASSERTION',
+      stack: 'AssertionError at Parser.finish (node:internal/deps/undici/undici:7433:9)',
+    })
     const result = handleUncaughtException(error, fatal, { warn })
     expect(result).toBe(false) // 判定为非致命
     expect(fatal).not.toHaveBeenCalled()
