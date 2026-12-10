@@ -65,3 +65,8 @@ docs/书目清单.md
 .openbitfun/
 /.openbitfun/search/flashgrep-index/
 .alma-snapshots
+
+# .multi-agent 的证据/报告/日志类产物：只留本地，历史 md 记录与计划保留
+.multi-agent/evidence/
+.multi-agent/test-reports/
+.multi-agent/**/*.log
