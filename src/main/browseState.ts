@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { STATE_FILE, statePath } from './stateFiles'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteText } from './atomicFile'
@@ -33,7 +33,7 @@ let pending: Promise<void> = Promise.resolve()
 let overrideDir: string | null = null
 
 export function setBrowseStateDirForTests(dir: string | null): void { overrideDir = dir; state = null; pending = Promise.resolve() }
-function filePath(): string { return join(overrideDir ?? app.getPath('userData'), 'browse-state.json') }
+function filePath(): string { return statePath(STATE_FILE.browseState, overrideDir) }
 function validUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false
   try { return ['http:', 'https:'].includes(new URL(value).protocol) } catch { return false }

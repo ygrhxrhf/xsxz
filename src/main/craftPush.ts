@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { STATE_FILE, statePath } from './stateFiles'
 import { mkdir, readFile } from 'node:fs/promises'
-import { app, safeStorage } from 'electron'
+import { safeStorage } from 'electron'
 
 import type { CraftPushResult, CraftState } from '../shared/types'
 import { atomicWriteText } from './atomicFile'
@@ -69,7 +70,7 @@ export function setCraftDir(dir: string | null): void {
 }
 
 function configPath(): string {
-  return join(overrideDir ?? app.getPath('userData'), 'craft-push.json')
+  return statePath(STATE_FILE.craftPush, overrideDir)
 }
 
 async function readConfig(): Promise<ConfigFile> {
