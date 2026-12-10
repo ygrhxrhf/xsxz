@@ -17,6 +17,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import type { ReaderFocusMode, ReaderHandwritingFont, ReaderLineGuide, ReaderTextOrientation, ReaderTheme } from '@shared/types'
 import ReadingLineAid from './ReadingLineAid.vue'
 import { focusHalfWindow } from './readerHelpers'
+import { REALBOOK_PHONE_KEY } from '../storageKeys'
 import { chapterImageHeight, parseChapterImage } from '@shared/chapterImages'
 import { paginateReferenceChapter } from './referencePagination'
 import { paginateVerticalRealBook, type VerticalRealBookResult } from './verticalRealBookPagination'
@@ -407,7 +408,7 @@ const phone = ref(false)
 const layoutFontSize = computed(() => (phone.value && !verticalRequested.value ? 20 : Math.max(1, props.fontSize)))
 const forcePhone = (() => {
   try {
-    return localStorage.getItem('spore:reader-realbook-phone:v1') === '1'
+    return localStorage.getItem(REALBOOK_PHONE_KEY) === '1'
   } catch {
     return false
   }

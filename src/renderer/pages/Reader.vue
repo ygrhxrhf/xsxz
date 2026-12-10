@@ -3,6 +3,7 @@ import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch, nextTic
 import ReadingLineAid from './ReadingLineAid.vue'
 import './readingAidGutter.css'
 import { readerAxisOf, readerContentCoordinate, readerSpanOfElement, readerSpanOfRect, scrollReaderBy, setReaderScroll } from './readerAxis'
+import { AI_DRAWER_WIDTH_KEY, CLASSIC_COLUMNS_KEY, CLASSIC_MARK_STYLE_KEY, REALBOOK_CONT_KEY } from '../storageKeys'
 import type { ReaderAxis } from './readerAxis'
 import { NButton, NColorPicker, NConfigProvider, NDrawer, NDrawerContent, NEmpty, NInput, NList, NListItem, NModal, NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSlider, NSpace, NSwitch, NTabPane, NTabs, NTag, darkTheme, useMessage } from 'naive-ui'
 import { DEFAULT_READER_PREFS, FAIL_CODE_ZH } from '@shared/types'
@@ -332,7 +333,7 @@ function toggleClassicReadingMode() {
 }
 /** 经典模式双栏排布开关（微信读书式双栏阅读，与单栏共用正文 DOM 与锚点）。 */
 const classicDoubleColumn = ref<boolean>((() => {
-  try { return localStorage.getItem('xsxz.classic.columns') === 'double' } catch { return false }
+  try { return localStorage.getItem(CLASSIC_COLUMNS_KEY) === 'double' } catch { return false }
 })())
 function toggleClassicColumns() {
   if (pagedView.value) {
@@ -348,7 +349,7 @@ function toggleClassicColumns() {
     if (el) anchorPara = Number(el.dataset.p)
   }
   classicDoubleColumn.value = !classicDoubleColumn.value
-  try { localStorage.setItem('xsxz.classic.columns', classicDoubleColumn.value ? 'double' : 'single') } catch {}
+  try { localStorage.setItem(CLASSIC_COLUMNS_KEY, classicDoubleColumn.value ? 'double' : 'single') } catch {}
   if (anchorPara >= 0) {
     void nextTick(() => {
       const target = contentRef.value?.querySelector<HTMLElement>(`[data-p="${anchorPara}"]`)
@@ -365,7 +366,7 @@ const CLASSIC_MARK_STYLE_LABELS: Record<ClassicMarkStyle, string> = {
 }
 const classicMarkStyle = ref<ClassicMarkStyle>((() => {
   try {
-    const saved = localStorage.getItem('xsxz.classic.markStyle')
+    const saved = localStorage.getItem(CLASSIC_MARK_STYLE_KEY)
     if (saved === 'wavy' || saved === 'line' || saved === 'bg') return saved
   } catch {}
   return 'wavy'
@@ -373,7 +374,7 @@ const classicMarkStyle = ref<ClassicMarkStyle>((() => {
 /** 面板与划词条共用一个真源：改了就落盘，重启不丢。 */
 function setClassicMarkStyle(style: ClassicMarkStyle) {
   classicMarkStyle.value = style
-  try { localStorage.setItem('xsxz.classic.markStyle', style) } catch {}
+  try { localStorage.setItem(CLASSIC_MARK_STYLE_KEY, style) } catch {}
 }
 function cycleClassicMarkStyle() {
   const order: ClassicMarkStyle[] = ['wavy', 'line', 'bg']
@@ -1588,7 +1589,6 @@ const realBookVisibleParas = computed(() => visibleParaIndexes.value)
 const realBookParagraphTexts = computed(() => realBookVisibleParas.value.map((index) => paras.value[index] ?? ''))
 
 // —— 真实书籍「整本连排」：把包含当前章的一段连续已下载章合成一本物理书，翻页跨章不停顿 ——
-const REALBOOK_CONT_KEY = 'spore:reader-realbook-continuous:v1'
 const realBookContinuous = ref(localStorage.getItem(REALBOOK_CONT_KEY) !== '0')
 function setRealBookContinuous(on: boolean): void {
   realBookContinuous.value = on
@@ -4610,7 +4610,6 @@ async function restoreCleanedBody() {
 const AI_DRAWER_WIDTH_DEFAULT = 420
 const AI_DRAWER_WIDTH_MIN = 360
 const AI_DRAWER_WIDTH_MAX = 720
-const AI_DRAWER_WIDTH_KEY = 'spbf.aiDrawerWidth'
 function clampAiDrawerWidth(width: number): number {
   return Math.min(AI_DRAWER_WIDTH_MAX, Math.max(AI_DRAWER_WIDTH_MIN, Math.round(width)))
 }

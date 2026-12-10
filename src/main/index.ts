@@ -17,6 +17,7 @@ import {
 } from 'node:fs/promises'
 import type { MirrorProgress } from '../shared/types'
 
+import { NOVEL_SESSION_PARTITION } from '../shared/session'
 import { canonicalizeUrl } from '../shared/urlHash'
 import {
   installAtlasProtocol,
@@ -201,7 +202,7 @@ import {
   enableTtsMediaKeys,
 } from './mediaKeys'
 
-const PARTITION = 'persist:novel'
+const PARTITION = NOVEL_SESSION_PARTITION
 
 let mainWindow: BrowserWindow | null = null
 let browserAdRequestFilter: BrowserAdRequestFilter | null = null

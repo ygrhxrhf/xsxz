@@ -18,8 +18,10 @@
 
 - 现状：`persist:novel` 4 处独立字面量（index.ts / download.ts 两处 / proxyRuntime.ts），靠 AGENTS.md 纪律约束。
 
-- [ ] B1. 分区名单点化：`src/shared/session.ts` 导出 `NOVEL_SESSION_PARTITION`，四处引用同一常量
-      - 验：`npx vitest run src/main/download.test.ts` → 全过；`grep -rn "'persist:novel'" src/main/*.ts` 只剩定义处
+- [x] B1. 分区名单点化：`src/shared/session.ts` 导出 `NOVEL_SESSION_PARTITION`，四处引用同一常量
+      - 验：`npx vitest run src/main/download.test.ts src/main/sessionPartition.contract.test.ts` → 78 + 2 全过；主进程已无第二份字面量（契约测试守着）
+- [x] B2. 渲染端 13 个 localStorage 键收成 `src/renderer/storageKeys.ts` 一份清单，`docs/renderer-local-state.md` 逐键登记「为什么留在渲染端」
+      - 验：`npx vitest run src/renderer/storageKeys.contract.test.ts` → 4 条全过（查重名、查前缀、查清单外字面量、查文档登记）
 
 ## C. 工程化缺口（体检第 5 条）
 

@@ -7,8 +7,8 @@ import {
   type RealBookEndpaper,
 } from './realBookWebGLModel'
 import { DEFAULT_INK_SHOW_THROUGH } from './realBookPaperMaterial'
+import { REALBOOK_LOOK_KEY } from '../storageKeys'
 
-const STORAGE_KEY = 'spore:reader-realbook-look:v1'
 
 export interface RealBookLook {
   desk: RealBookDesk
@@ -28,7 +28,7 @@ export const REALBOOK_SHOW_THROUGH_OPTIONS: Array<{ value: number; label: string
 
 export function readRealBookLook(): RealBookLook {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(REALBOOK_LOOK_KEY)
     if (!raw) return { ...DEFAULT_REALBOOK_LOOK }
     const parsed = JSON.parse(raw) as Partial<RealBookLook>
     return {
@@ -49,7 +49,7 @@ export function readRealBookLook(): RealBookLook {
 
 export function writeRealBookLook(look: RealBookLook): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(look))
+    localStorage.setItem(REALBOOK_LOOK_KEY, JSON.stringify(look))
   } catch {
     // 无存储环境只保留本次会话状态。
   }

@@ -6,6 +6,7 @@ import { JSDOM } from './jsdomLazy'
 import { extractPage, extractCatalog, extractBody, findCatalogPageUrls } from './extract'
 import { attachChapterImages } from './chapterImages'
 import { stripImageTokens } from '../shared/chapterImageSource'
+import { NOVEL_SESSION_PARTITION } from '../shared/session'
 import { findSiteRuleForUrl, normalizeHost } from './siteRules'
 import {
   bookExists,
@@ -71,7 +72,7 @@ import {
   waitForChallengeClearance,
 } from './challengePage'
 
-export const DOWNLOAD_SESSION_PARTITION = 'persist:novel'
+export const DOWNLOAD_SESSION_PARTITION = NOVEL_SESSION_PARTITION
 /** Off the visible chrome so chapter crawl cannot flash over the guest slot. */
 export const HIDDEN_VIEW_BOUNDS = { x: -2400, y: -2400, width: 800, height: 600 }
 
@@ -751,7 +752,7 @@ async function waitChallengeClearance(): Promise<void> {
   if (testHtmlLoader) return
   await waitForChallengeClearance({
     hasClearance: async () => {
-      const cookies = await session.fromPartition('persist:novel').cookies.get({ name: CHALLENGE_COOKIE_NAME })
+      const cookies = await session.fromPartition(DOWNLOAD_SESSION_PARTITION).cookies.get({ name: CHALLENGE_COOKIE_NAME })
       return cookies.length > 0
     },
     wait: (ms) => interruptibleDelay(ms),
