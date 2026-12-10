@@ -39,7 +39,7 @@ await writeFile(join(bookDir, 'book.json'), JSON.stringify({
   id: bookId, title: '地图测试书', author: '测试', tags: [],
   sourceUrl: 'https://example.com/map/', sourceHost: 'example.com',
   importType: 'download', createdAt: now, updatedAt: now, status: 'ready',
-  chapters: [{ id: 'c0001', index: 1, title: '第一章 地图', url: 'https://example.com/map/1.html', file: '0001', status: 'ready' }],
+  chapters: [{ id: 'c0001', index: 1, title: '第一章 地图', url: 'https://example.com/map/1.html', file: 'chapters/0001.json', status: 'ready' }],
   progress: { chapterId: 'c0001', scrollRatio: 0, rest: undefined },
 }, null, 2), 'utf-8')
 await writeFile(join(bookDir, 'chapters', '0001.json'), JSON.stringify({
@@ -121,12 +121,13 @@ try {
   // 1) 书库 → 打开夹具书
   await waitFor(`[...document.querySelectorAll('.nav-label')].some((x) => x.textContent === '书库')`, 25000)
   await click(`[...document.querySelectorAll('.nav-btn')].find((b) => b.querySelector('.nav-label')?.textContent === '书库')`)
-  check('书库渲染出夹具书卡', await waitFor(`document.querySelector('.book-open-area')`, 12000))
-  await click(`document.querySelector('.book-open-area')`)
+  // 有阅读进度的书在书库顶部「最近在读」行里是 .shelf-recent-card，网格里不再出现 .book-open-area。
+  check('书库渲染出夹具书卡', await waitFor(`document.querySelector('.shelf-recent-card, .book-open-area')`, 12000))
+  await click(`document.querySelector('.shelf-recent-card') || document.querySelector('.book-open-area')`)
   check('打开书后阅读器正文出现', await waitFor(`document.querySelector('.reader-content')`, 15000))
 
   // 2) 标记抽屉入口：打开标记 → 点「书中地图」
-  await click(`[...document.querySelectorAll('.tool-button')].find((b) => b.getAttribute('aria-label') === '标记')`)
+  await click(`[...document.querySelectorAll('.bottom-button')].find((b) => b.getAttribute('aria-label') === '标记')`)
   // 必须在标记抽屉内部找按钮：设置页也常驻 DOM（v-show），那里同样有「书中地图」导航项。
   const marksEntry = await waitFor(
     `(() => { const d = [...document.querySelectorAll('.n-drawer')].find((x) => (x.textContent || '').includes('给本章加书签') || (x.textContent || '').includes('移除本章书签') || (x.textContent || '').includes('还没有标记')); return Boolean(d && [...d.querySelectorAll('button')].some((b) => b.textContent.trim() === '书中地图')); })()`,
@@ -158,8 +159,11 @@ try {
   check('关闭地图抽屉后地图页卸载', await waitFor(`!document.querySelector('.book-map-page')`, 8000))
 
   // 3) 顶部工具栏入口
-  await click(`[...document.querySelectorAll('.tool-button')].find((b) => b.getAttribute('aria-label') === '书中地图')`)
-  check('顶部工具栏入口同样打开书中地图页', await waitFor(`document.querySelector('.book-map-page')`, 8000))
+  // 顶栏只留系统项，阅读工具都在底栏／「更多」面板：第二个入口走「更多 → 书中地图」。
+  await click(`[...document.querySelectorAll('.bottom-button')].find((b) => b.getAttribute('aria-label') === '更多')`)
+  await waitFor(`document.querySelector('.bottom-panel')`, 8000)
+  await click(`[...document.querySelectorAll('.bottom-panel button')].find((b) => b.textContent.trim() === '书中地图')`)
+  check('「更多」面板入口同样打开书中地图页', await waitFor(`document.querySelector('.book-map-page')`, 8000))
 
   // 4) 去设置：空态按钮跳到设置页的「书中地图」分区
   await click(`document.querySelector('.book-map-overlay button')`)
