@@ -15,7 +15,7 @@
 | G1 | 全书进度按章节等权估算，失真 | `Reader.vue` `bookPercent` 注释「按章节估算」；`readerHelpers.approximateBookRatio` | 微信读书/掌阅按字数加权 |
 | G2 | 无「本章剩余阅读时间」 | Reader 无相关计算 | 起点读书章节剩余时间 |
 | G3 | 全书搜索只有章级命中+首个摘录，无章内命中导航、无全文高亮 | `src/main/search.ts` 每章 `count + excerpt`；点击只跳首命中段 | 浏览器 Ctrl+F / 微信读书逐命中翻查 |
-| G4 | 翻屏是量化滚动（一屏一页吸附），页边界切行 | `readerPager.ts` `ceil(scrollHeight/clientHeight)`；历史报告 `.multi-agent/dev-report-p3-true-pagination.md` 只是「视觉吸附」 | 微信读书/Kindle 排版级分页不切行 |
+| G4 | ~~翻屏切行~~ **已由现有书页模式覆盖（2026-12-01 复核撤销）** | P3 开工复核：经典「屏幕翻页」实际渲染书页 stage（`pagedView` = classic+screen → `RealBookStage` variant sheet，`realBookPager` 真分页不切行）；滚动容器翻屏分支只对遗留持久化 `bookView='sheet'` 可达。原分析把 Browse 覆层的量化翻屏误记成本地阅读器 | （无需实现） |
 | G5 | 无页边距档位、无文字间距、无自定义背景、字体只有内置四族不可导入 | `ReaderPrefs`（`types.ts`）无这些字段；网页覆层反而有 `pageMargin` | 静读天下/Legado 任意 ttf、自定义背景 |
 | G6 | 标注不能导出、无金句卡片 | Reader.vue 无导出/分享路径（网页侧 M3.2b 已有导出先例可复用） | Kindle clippings、微信读书笔记导出 |
 | G7 | 无定时自动夜间、无久坐/护眼提醒 | 全项目搜「定时」只命中 TTS 定时停止 | 成熟产品标配 |
