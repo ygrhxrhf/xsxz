@@ -132,8 +132,9 @@ try {
   // 1) 书库 → 阅读器
   await waitFor(`[...document.querySelectorAll('.nav-label')].some((x) => x.textContent === '书库')`, 25000)
   await click(`[...document.querySelectorAll('.nav-btn')].find((b) => b.querySelector('.nav-label')?.textContent === '书库')`)
-  await waitFor(`document.querySelector('.book-open-area')`, 12000)
-  await click(`document.querySelector('.book-open-area')`)
+  // 有阅读进度的书在顶部「最近在读」行里是 .shelf-recent-card；网格里才是 .book-open-area。
+  await waitFor(`document.querySelector('.shelf-recent-card, .book-open-area')`, 12000)
+  await click(`document.querySelector('.shelf-recent-card') || document.querySelector('.book-open-area')`)
   check('阅读器正文渲染', await waitFor(`document.querySelector('.reader-content')`, 15000))
 
   // 2) 抽屉 → 导图

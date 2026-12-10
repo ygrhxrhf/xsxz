@@ -6250,13 +6250,16 @@ onUnmounted(() => {
       </div>
 
       <!-- Chapter drawer -->
+      <!-- trap-focus 只在目录页签上开：导图页签里焦点要能进画布（全屏时导图 teleport 到 body，
+           抽屉的焦点陷阱会把它拽回去）。旧写法是 `!mindmapFullscreen`，但那个 prop 一变，Naive UI 的
+           VFocusTrap 会重建整个抽屉内容，ReaderMindmap 被卸载重挂，组件内的全屏状态当场复位成 false。 -->
       <n-drawer
         v-model:show="showDrawer"
         placement="left"
         :width="drawerTab === 'mindmap' ? 560 : 320"
         :theme="realBookDrawerTheme"
         :theme-overrides="realBookDrawerThemeOverrides"
-        :trap-focus="!mindmapFullscreen"
+        :trap-focus="drawerTab !== 'mindmap'"
       >
         <n-config-provider abstract :theme="realBookDrawerTheme" :theme-overrides="realBookDrawerThemeOverrides">
         <n-drawer-content :class="{ 'reader-drawer-realbook': isRealBook }" :title="drawerTab === 'mindmap' ? '章节导图' : '目录'">

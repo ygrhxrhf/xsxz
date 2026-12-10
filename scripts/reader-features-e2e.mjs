@@ -40,8 +40,8 @@ await writeFile(join(bookDir, 'book.json'), JSON.stringify({
   sourceUrl: 'https://example.com/r/', sourceHost: 'example.com',
   importType: 'download', createdAt: now, updatedAt: now, status: 'ready',
   chapters: [
-    { id: 'c0001', index: 1, title: '第一章', url: 'https://example.com/r/1.html', file: '0001', status: 'ready' },
-    { id: 'c0002', index: 2, title: '第二章', url: 'https://example.com/r/2.html', file: '0002', status: 'ready' },
+    { id: 'c0001', index: 1, title: '第一章', url: 'https://example.com/r/1.html', file: 'chapters/0001.json', status: 'ready' },
+    { id: 'c0002', index: 2, title: '第二章', url: 'https://example.com/r/2.html', file: 'chapters/0002.json', status: 'ready' },
   ],
   progress: { chapterId: 'c0002', scrollRatio: 0.5, paragraphIndex: 20, paragraphOffset: 0, updatedAt: now },
 }, null, 2), 'utf-8')
@@ -126,7 +126,9 @@ try {
   // 1) 进书库
   await waitFor(`[...document.querySelectorAll('.nav-label')].some((x) => x.textContent === '书库')`, 25000)
   await click(`[...document.querySelectorAll('.nav-btn')].find((b) => b.querySelector('.nav-label')?.textContent === '书库')`)
-  const cardSeen = await waitFor(`document.querySelector('.book-open-area')`, 12000)
+  // 书库把「最近在读」的书从书架网格里挪到了顶部一行：夹具书有进度，卡片是 .shelf-recent-card，
+  // 网格里不会再出现 .book-open-area。两种卡都认，顺序按用户实际看到的来。
+  const cardSeen = await waitFor(`document.querySelector('.shelf-recent-card, .book-open-area')`, 12000)
   check('夹具的书在书库列表里渲染成可打开的书卡', cardSeen)
 
   // 2) 点书卡进阅读器：进度在第二章 → 触发续读提示；dim=40 → 应叠压暗遮罩
@@ -138,7 +140,7 @@ try {
     mo.observe(document.body, { childList: true, subtree: true });
     return 'armed';
   `)
-  await click(`document.querySelector('.book-open-area')`)
+  await click(`document.querySelector('.shelf-recent-card') || document.querySelector('.book-open-area')`)
   const readerSeen = await waitFor(`document.querySelector('.reader-content')`, 15000)
   check('点书卡后阅读器正文渲染出来', readerSeen)
 
@@ -184,7 +186,7 @@ try {
   check('压暗层中心点仍可命中下层正文（未拦截指针）', hit !== 'dim-blocked' && hit !== 'nostage' && hit !== 'null', `命中=${hit}`)
 
   // 恢复默认后压暗遮罩消失（v-if dim>0 生效）——已确认视图里 dim 归 0
-  await click(`[...document.querySelectorAll('.bottom-button')].find((b) => b.textContent.trim() === '字体')`)
+  await click(`[...document.querySelectorAll('.bottom-button')].find((b) => (b.getAttribute('aria-label') || b.textContent.trim()) === '排版')`)
   await waitFor(`document.querySelector('.bottom-panel')`, 8000)
   await click(`[...document.querySelectorAll('.bottom-panel button')].find((b) => b.textContent.trim() === '恢复默认')`)
   const overlayGone = await waitFor(`!document.querySelector('.reader-dim')`, 6000)

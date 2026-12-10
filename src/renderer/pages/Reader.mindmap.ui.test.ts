@@ -123,6 +123,30 @@ describe('Reader 章节抽屉的导图入口', () => {
     app.unmount()
   })
 
+  it('导图全屏不会被抽屉的焦点陷阱打断：全屏状态在切页签与重渲染后仍站得住', async () => {
+    installReaderApi('classic', CLASSIC_BODY)
+    const app = await mountReader()
+    await openMindmapTab()
+
+    const section = () => document.querySelector('.reader-mindmap')
+    section()?.querySelector<HTMLButtonElement>('.reader-mindmap-fullscreen-toggle')?.click()
+    await nextTick(); await nextTick()
+
+    // 全屏后导图要 teleport 到 body，并且组件实例没有被卸载重挂（重挂会把 fullscreen ref 复位）。
+    const fullscreenSection = document.querySelector('.reader-mindmap.is-fullscreen')
+    expect(fullscreenSection).not.toBeNull()
+    expect(fullscreenSection?.parentElement).toBe(document.body)
+    expect(document.documentElement.style.overflow).toBe('hidden')
+
+    // 抽屉的 trap-focus 不能在导图页签上重渲染抽屉内容——那正是把导图实例打掉的元凶。
+    const drawer = document.querySelector<HTMLElement>('.n-drawer')
+    expect(drawer?.getAttribute('aria-modal')).toBe('true')
+    await nextTick()
+    expect(document.querySelector('.reader-mindmap.is-fullscreen')).toBe(fullscreenSection)
+
+    app.unmount()
+  })
+
   it('经典模式：点击句组节点滚到段内锚点', async () => {
     installReaderApi('classic', CLASSIC_BODY)
     const app = await mountReader()
