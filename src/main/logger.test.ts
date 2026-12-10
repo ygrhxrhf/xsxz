@@ -13,7 +13,9 @@ import {
   formatArgs,
   formatError,
   formatLogLine,
+  handleUncaughtException,
   installMainLogging,
+  isTransientNetworkError,
   logFilePath,
   resetLoggingForTests,
   shouldRotate,
@@ -69,6 +71,64 @@ describe('formatError / formatArgs', () => {
   it('多条参数按空格拼接', () => {
     expect(formatArgs(['启动失败', new Error('boom'), 42])).toContain('启动失败')
     expect(formatArgs(['a', 'b'])).toBe('a b')
+  })
+})
+
+describe('isTransientNetworkError', () => {
+  it('认出 undici 的 AssertionError 断言（网络层瞬时错误）', () => {
+    const error = Object.assign(new Error('The expression evaluated to a falsy value:\n  assert(!this.paused)\n'), {
+      name: 'AssertionError',
+      code: 'ERR_ASSERTION',
+      stack: 'AssertionError: ... at Parser.finish (node:internal/deps/undici/undici:7433:9)',
+    })
+    expect(isTransientNetworkError(error)).toBe(true)
+  })
+
+  it('认出常见网络错误码', () => {
+    for (const code of ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND']) {
+      const error = Object.assign(new Error('net error'), {
+        code,
+        stack: `Error at TLSSocket.emit (node:events:526:24)`,
+      })
+      expect(isTransientNetworkError(error)).toBe(true)
+    }
+  })
+
+  it('非网络层错误不误判', () => {
+    expect(isTransientNetworkError(new TypeError('Cannot read properties of undefined'))).toBe(false)
+    expect(isTransientNetworkError(new RangeError('index out of bounds'))).toBe(false)
+  })
+
+  it('网络错误码但非网络层栈也不算（避免误吞真 bug）', () => {
+    const error = Object.assign(new Error('something else'), {
+      code: 'ECONNRESET',
+      stack: 'Error at Object.<anonymous> (src/main/library.ts:123:4)',
+    })
+    expect(isTransientNetworkError(error)).toBe(false)
+  })
+})
+
+describe('handleUncaughtException', () => {
+  it('网络瞬时错误：不触发致命收场，只记 warn', () => {
+    const fatal = vi.fn()
+    const warn = vi.fn()
+    const error = Object.assign(new Error('assert(!this.paused)'), {
+      name: 'AssertionError',
+      code: 'ERR_ASSERTION',
+      stack: 'AssertionError at Parser.finish (node:internal/deps/undici/undici:7433:9)',
+    })
+    const result = handleUncaughtException(error, fatal, { warn })
+    expect(result).toBe(false) // 判定为非致命
+    expect(fatal).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it('致命错误：触发 fatal 收场（生产 rethrow 让进程终止）', () => {
+    const fatal = vi.fn()
+    const error = new TypeError('Cannot read properties of undefined')
+    const result = handleUncaughtException(error, fatal)
+    expect(result).toBe(true) // 判定为致命
+    expect(fatal).toHaveBeenCalledWith(error)
   })
 })
 
