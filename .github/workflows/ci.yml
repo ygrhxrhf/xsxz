@@ -28,3 +28,28 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+
+  # 端到端烟囱：真起 Electron，验「应用能启动 + 启动兜底换库」这条最会静默坏掉的链路。
+  # 只收本机与 CI runner 双验证 0 失败的脚本；其余 e2e 依赖 CDP HTTP，而 runner 上
+  # DevTools 的 /json/list 整体不回包（端口 LISTENING、TCP 能连，HTTP 挂起，本机不复现），
+  # 证据与修复路径见 issue SWO-1——根因清除前不把依赖 CDP 的脚本挂上去。
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run e2e:ci
+      - name: upload e2e artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: .multi-agent/e2e-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
