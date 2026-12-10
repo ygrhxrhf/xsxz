@@ -43,4 +43,29 @@ describe('Reader vertical typesetting contract', () => {
     expect(source).toContain('const isLargeChapter = computed(() => !verticalText.value && paras.value.length > LARGE_CHAPTER_PARAS)')
     expect(source).toContain('const effectiveClassicDouble = computed(() => classicDoubleColumn.value && !verticalText.value)')
   })
+
+  it('sets the chapter title vertically and keeps the horizontal-only cards horizontal', async () => {
+    const source = await readerSurface()
+    // 章题是正文排版的起点，必须跟着竖排走；留在横排会白白占掉一整列高度。
+    const titleRule = source.slice(source.indexOf('.reader-pane.reader-vertical .ch-title {'))
+    expect(titleRule.slice(0, 400)).toContain('writing-mode: vertical-rl')
+    // 竖排里 border-bottom 会画成题签底下的一条横线，分隔线换到物理左缘。
+    expect(titleRule.slice(0, 400)).toContain('border-bottom: 0')
+    expect(titleRule.slice(0, 400)).toContain('border-left: 1px solid var(--classic-border)')
+    // 提示卡、错误与加载文案是界面文字，仍保持横排。
+    expect(source).toContain('.reader-pane.reader-vertical .chapter-end-card,')
+    expect(source).toContain('.reader-pane.reader-vertical .loading-hint { writing-mode: horizontal-tb; }')
+  })
+
+  it('keeps the reading position when the direction flips', async () => {
+    const source = await readerSurface()
+    // 旧方向里先记原文锚点，换完版面再落回去；否则 scrollTop/scrollLeft 互不相干，会跳回章首。
+    expect(source).toContain('const anchor = !pagedView.value && chapterReady.value ? paragraphAnchor() : null')
+    expect(source).toContain('scrollToParagraphOffset(anchor.paragraphIndex, anchor.paragraphOffset, 0)')
+    // 竖排下双栏没有意义：面板里把两个按钮禁用并说明。
+    expect(source).toContain(':disabled="verticalText" @click="classicDoubleColumn && toggleClassicColumns()"')
+    // 排版面板在竖排下按中文习惯叫列距 / 列高。
+    expect(source).toContain("verticalText ? '列距' : '行距'")
+    expect(source).toContain("verticalText ? '列高' : '列宽'")
+  })
 })
