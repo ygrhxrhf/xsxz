@@ -70,3 +70,6 @@ docs/书目清单.md
 .multi-agent/evidence/
 .multi-agent/test-reports/
 .multi-agent/**/*.log
+
+# 临时快照/审计产物目录
+.tmp-agent/
