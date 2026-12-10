@@ -1,5 +1,13 @@
 # HANDOFF
 
+## 经典竖排阅读打磨第 2 轮（2026-12-10）
+
+- 做了：`reader.css` 竖排段：章末「上一章/下一章」导航、续读提示卡（`.ai-budget-status`）、错误重试按钮组（`.n-space`）整块强制回 `horizontal-tb` 并按内容收宽（`width: max-content`），footer 内的卡恢复 `inline-size: auto`——竖排里这些界面件不再被竖流拉成 336×590 的竖条、按钮不再竖叠；契约测试新增一条锁定该规则。计划见 plan/vertical-polish-2-2026-12-10.md。
+- 已验证证据：真机 Electron+CDP 探针修复前后对比——章末导航 `vertical-rl 336×590` → `horizontal-tb 199.5×80.8`，按钮行轴回左右向；换方向回落探针横排轴位 3752.8/4061 不回章首；划词工具条量测被钳在视口内、保持横排（无需改）；`npm run typecheck` 0；`npx vitest run src/renderer/pages/Reader` 493 条全过；`npm test` 2837/2838（唯一失败 `chapterBodySessions` 为 Windows 非管理员 symlink EPERM 环境问题，与改动无关）；`npm run format:changed` 通过。
+- 未验证项：Windows 150% 缩放下题签竖线观感（上轮遗留）；`.ai-budget-status` 规则靠契约测试锁定（真机要有续读卡数据才复现）；错误章的重试块没跑真机（同一 CSS 机制，footer 已实测）。
+- 环境发现（待另立任务）：章节正文真实布局是 `<lib>/<bookId>/<file>` 平铺（`library.ts#chapterPath`），`docs/disk-schema.md` 写的 `chapters\0001.json` 与 `scripts/reader-features-e2e.mjs` 等夹具均已过时——夹具书直接显示「这一章没有正文」，这就是 SWO-1「干净基线同样挂红」的一部分。
+- 下一步第一条命令：`npm run plan:status`
+
 ## 经典竖排阅读打磨（2026-12-10）
 
 - 做了：①竖排章题改回竖排（题签整列 + 左缘竖线），不再在竖排流里横躺占掉一整列；②横排↔竖排切换先取原文锚点再落回，不再跳回章首；③竖排下排版面板「行距/列宽」改称「列距/列高」，双栏按钮禁用并给出说明；④竖排中切屏幕翻页给提示（竖排只在连续滚动排版）。计划见 plan/vertical-polish-2026-12-10.md。

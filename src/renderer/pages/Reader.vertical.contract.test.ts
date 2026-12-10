@@ -68,4 +68,16 @@ describe('Reader vertical typesetting contract', () => {
     expect(source).toContain("verticalText ? '列距' : '行距'")
     expect(source).toContain("verticalText ? '列高' : '列宽'")
   })
+
+  it('lays interface blocks in the pane out horizontally and bounds them by content', async () => {
+    const style = await readFile(join(process.cwd(), 'src/renderer/pages/reader.css'), 'utf-8')
+    const start = style.indexOf('.reader-pane.reader-vertical .classic-chapter-footer,')
+    expect(start).toBeGreaterThan(0)
+    const rule = style.slice(start, start + 400)
+    // 章末导航 / 续读提示 / 重试按钮组是界面件：不随竖流写成竖条，flex 行轴回到左右向。
+    expect(rule).toContain('writing-mode: horizontal-tb')
+    expect(rule).toContain('width: max-content')
+    // 竖排里 inline-size: min(100%, 24em) 会把卡宽算到列向去，footer 里的卡恢复自然宽。
+    expect(style.slice(start, start + 900)).toContain('.reader-pane.reader-vertical .classic-chapter-footer .chapter-end-card { inline-size: auto')
+  })
 })
