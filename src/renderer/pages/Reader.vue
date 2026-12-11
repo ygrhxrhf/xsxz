@@ -3,7 +3,7 @@ import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch, nextTic
 import ReadingLineAid from './ReadingLineAid.vue'
 import './readingAidGutter.css'
 import { readerAxisOf, readerContentCoordinate, readerSpanOfElement, readerSpanOfRect, scrollReaderBy, setReaderScroll } from './readerAxis'
-import { AI_DRAWER_WIDTH_KEY, CLASSIC_COLUMNS_KEY, CLASSIC_MARK_STYLE_KEY, REALBOOK_CONT_KEY } from '../storageKeys'
+import { AI_DRAWER_WIDTH_KEY, CLASSIC_COLUMNS_KEY, CLASSIC_MARK_STYLE_KEY, MINDMAP_AUTO_GENERATE_KEY, REALBOOK_CONT_KEY } from '../storageKeys'
 import type { ReaderAxis } from './readerAxis'
 import { NButton, NColorPicker, NConfigProvider, NDrawer, NDrawerContent, NEmpty, NInput, NList, NListItem, NModal, NPopconfirm, NRadioButton, NRadioGroup, NSelect, NSlider, NSpace, NSwitch, NTabPane, NTabs, NTag, darkTheme, useMessage } from 'naive-ui'
 import { DEFAULT_READER_PREFS, FAIL_CODE_ZH } from '@shared/types'
@@ -159,6 +159,7 @@ import { voiceForSpeaker } from '@shared/ttsRoles'
 import { ttsBridge, type TtsBridgeCommands } from './ttsBridge'
 import { isTtsMediaKeyAction } from '@shared/ttsMediaKey'
 import { useReaderAssistant, fetchCachedChapterMindmap, requestChapterAiMindmap } from './readerAssistant'
+import { buildRecapTree, createAutoMindmapQueue, RECAP_CHAPTER_LIMIT, type RecapChapterEntry } from './readerMindmapRecap'
 import { selectionRangeOffsets } from './selectionOffsets'
 import type { Annotation, BookSearchHit } from '@shared/types'
 import AiBudgetConfirm from '../components/AiBudgetConfirm.vue'
@@ -191,7 +192,7 @@ import { createReaderProgressWriter } from './readerProgressWriter'
 import type { CapturedProgressWrite } from './readerProgressWriter'
 import { autoScrollSpeedPx, createAutoScroll } from './readingAutoScroll'
 
-import { buildMindmapTree, convertAiMindmapTree, type MindmapAnchor } from './readerMindmap'
+import { buildMindmapTree, convertAiMindmapTree, type MindmapAnchor, type MindmapNode } from './readerMindmap'
 import type { AiMindmapResult } from '@shared/mindmap'
 
 const props = defineProps<{ bookId?: string; appSkin?: string; active?: boolean }>()
@@ -3193,6 +3194,111 @@ const aiMindmapLoading = ref(false)
 const aiMindmapError = ref('')
 const canGenerateAiMindmap = computed(() => Boolean(window.api?.ai?.generateMindmap))
 
+/**
+ * 前情回顾：最近若干章已缓存 AI 导图聚成一棵跨章回顾树。
+ * 数据只读缓存磁盘，不主动花模型；占位章由读者单击时才现场生成。
+ */
+const mindmapView = ref<'chapter' | 'recap'>('chapter')
+const recapEntries = ref<RecapChapterEntry[]>([])
+const recapListLoading = ref(false)
+const recapGeneratingId = ref('')
+const autoMindmapEnabled = ref(localStorage.getItem(MINDMAP_AUTO_GENERATE_KEY) === '1')
+const autoMindmapQueue = createAutoMindmapQueue()
+watch(autoMindmapEnabled, (on) => {
+  localStorage.setItem(MINDMAP_AUTO_GENERATE_KEY, on ? '1' : '0')
+})
+
+const recapTree = computed(() =>
+  recapEntries.value.length ? buildRecapTree(recapEntries.value) : buildRecapTree([]))
+
+async function generateRecapChapterMindmap(chapterId: string): Promise<void> {
+  const bookId = book.value?.id
+  if (!bookId || !window.api?.ai?.generateMindmap || recapGeneratingId.value) return
+  recapGeneratingId.value = chapterId
+  try {
+    const res = await window.api.ai.generateMindmap(bookId, chapterId, false)
+    if (book.value?.id !== bookId) return
+    const index = recapEntries.value.findIndex((entry) => entry.chapterId === chapterId)
+    if (res.ok && index >= 0) {
+      recapEntries.value[index] = { ...recapEntries.value[index]!, result: res.result }
+      message.success('导图已生成，可以点剧情节点跳回原文')
+    } else if (!res.ok) {
+      message.warning(res.message || '导图生成失败')
+    }
+  } catch {
+    // 静默：回顾里的现场生成失败不打断阅读。
+  } finally {
+    if (recapGeneratingId.value === chapterId) recapGeneratingId.value = ''
+  }
+}
+
+async function loadRecapEntries(): Promise<void> {
+  const bookId = book.value?.id
+  if (!bookId || !window.api?.ai?.getMindmap || recapListLoading.value) return
+  const currentIndex = chapters.value.findIndex((ch) => ch.id === currentChapter.value?.id)
+  if (currentIndex <= 0) {
+    recapEntries.value = []
+    return
+  }
+  const start = Math.max(0, currentIndex - RECAP_CHAPTER_LIMIT)
+  const slice = chapters.value.slice(start, currentIndex)
+  recapListLoading.value = true
+  try {
+    const loaded = await Promise.all(slice.map(async (ch): Promise<RecapChapterEntry> => {
+      const res = await fetchCachedChapterMindmap(bookId, ch.id)
+      return { chapterId: ch.id, title: ch.title, result: res?.ok ? res.result : null }
+    }))
+    // 读者在加载途中换章，这份列表属于另一章的前情；丢弃。
+    const expectedIndex = chapters.value.findIndex((ch) => ch.id === currentChapter.value?.id)
+    if (book.value?.id !== bookId || currentIndex !== expectedIndex) return
+    recapEntries.value = loaded
+  } catch {
+    // 读取失败静默：保持现有列表。
+  } finally {
+    recapListLoading.value = false
+  }
+}
+
+async function onMindmapSelect(anchor: MindmapAnchor | null, node: MindmapNode): Promise<void> {
+  if (!anchor) {
+    if (node.chapterId) void generateRecapChapterMindmap(node.chapterId)
+    return
+  }
+  const chapterId = anchor.chapterId
+  if (!chapterId || chapterId === currentChapter.value?.id) {
+    jumpToTextAnchor(anchor)
+    return
+  }
+  // 跨章跳转：与划线跳转同一套 pending 落点（openChapter 接手等待与对齐）。
+  const ch = chapters.value.find((c) => c.id === chapterId)
+  if (!ch) return
+  pendingScrollPara = Number.isSafeInteger(anchor.paragraphIndex) ? anchor.paragraphIndex : -1
+  if (pagedView.value) {
+    pendingRealBookAnchor.value = pendingScrollPara >= 0
+      ? { paragraph: pendingScrollPara, offset: anchor.paragraphOffset ?? 0 }
+      : null
+  }
+  await openChapter(ch, 0)
+}
+
+/** 章末自动生成导图：默认关，开关在导图抽屉里；单飞 + 成功过的章不再重复。 */
+async function maybeAutoGenerateMindmap(bookId: string, chapterId: string): Promise<void> {
+  if (!autoMindmapEnabled.value) return
+  if (!window.api?.ai?.generateMindmap || !window.api?.ai?.getMindmap) return
+  if (!autoMindmapQueue.claim(bookId, chapterId)) return
+  try {
+    const cached = await window.api.ai.getMindmap(bookId, chapterId)
+    if (cached.ok && cached.result) {
+      autoMindmapQueue.settle(bookId, chapterId, true)
+      return
+    }
+    const res = await window.api.ai.generateMindmap(bookId, chapterId, false)
+    autoMindmapQueue.settle(bookId, chapterId, res.ok)
+  } catch {
+    autoMindmapQueue.settle(bookId, chapterId, false)
+  }
+}
+
 async function loadCachedChapterMindmap(): Promise<void> {
   const bookId = book.value?.id
   const chapterId = currentChapter.value?.id
@@ -3238,9 +3344,22 @@ watch(showDrawer, (open) => { if (!open) mindmapFullscreen.value = false })
 watch(
   [() => drawerTab.value, () => book.value?.id, () => currentChapter.value?.id],
   ([tab]) => {
-    if (tab === 'mindmap') void loadCachedChapterMindmap()
+    if (tab === 'mindmap') {
+      if (mindmapView.value === 'recap') void loadRecapEntries()
+      else void loadCachedChapterMindmap()
+    }
   },
 )
+
+// 进入回顾页签才取缓存；换书/换章后旧视图作废，回默认的本章视图。
+watch([() => drawerTab.value, mindmapView], ([tab, view]) => {
+  if (tab === 'mindmap' && view === 'recap') void loadRecapEntries()
+})
+watch(() => book.value?.id, () => {
+  mindmapView.value = 'chapter'
+  recapEntries.value = []
+  autoMindmapQueue.reset()
+})
 
 const chapterMindmap = computed(() => {
   if (!chapterReady.value) return null
@@ -5148,6 +5267,8 @@ watch(positionRatio, async (ratio) => {
   if (book.value?.id === target.id && currentChapter.value?.id === chapter.id) {
     void reportFinishedChapter({ bookId: target.id, chapterId: chapter.id, ratio })
   }
+  // 读完顺手攒回顾素材：只写章级导图缓存，不在阅读流里弹任何东西。
+  void maybeAutoGenerateMindmap(target.id, chapter.id)
 })
 watch(() => book.value?.id, () => finishedReported.clear())
 
@@ -6309,15 +6430,45 @@ onUnmounted(() => {
               </div>
             </div>
           </template>
+          <div v-else class="mindmap-view-switch" role="tablist" aria-label="导图视图">
+            <button
+              type="button"
+              role="tab"
+              class="drawer-tab"
+              data-mindmap-view="chapter"
+              :aria-selected="mindmapView === 'chapter'"
+              :class="{ active: mindmapView === 'chapter' }"
+              @click="mindmapView = 'chapter'"
+            >本章</button>
+            <button
+              type="button"
+              role="tab"
+              class="drawer-tab"
+              data-mindmap-view="recap"
+              :aria-selected="mindmapView === 'recap'"
+              :class="{ active: mindmapView === 'recap' }"
+              @click="mindmapView = 'recap'"
+            >前情回顾</button>
+            <label class="mindmap-auto-generate" title="读完一章自动在后台为该章生成 AI 导图，花你自己的 API 额度">
+              <n-switch
+                size="small"
+                data-mindmap-auto-generate
+                :value="autoMindmapEnabled"
+                @update:value="(on: boolean) => (autoMindmapEnabled = on)"
+              ></n-switch>
+              <span>章末自动生成</span>
+            </label>
+          </div>
           <ReaderMindmap
-            v-else
-            :root="chapterMindmap"
-            :mode="aiMindmapResult ? 'ai' : 'local'"
-            :loading="aiMindmapLoading"
-            :error="aiMindmapError"
-            :can-generate="canGenerateAiMindmap"
+            v-if="drawerTab === 'mindmap'"
+            :root="mindmapView === 'recap' ? recapTree : chapterMindmap"
+            :mode="mindmapView === 'recap' || aiMindmapResult ? 'ai' : 'local'"
+            :loading="mindmapView === 'recap' ? recapListLoading : aiMindmapLoading"
+            :error="mindmapView === 'recap' ? '' : aiMindmapError"
+            :can-generate="canGenerateAiMindmap && mindmapView === 'chapter'"
+            :recap="mindmapView === 'recap'"
             @fullscreen="(on: boolean) => (mindmapFullscreen = on)"
-            @select="jumpToTextAnchor"
+            @select="onMindmapSelect"
             @generate="generateChapterAiMindmap"
           />
         </n-drawer-content>

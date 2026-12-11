@@ -1247,6 +1247,24 @@
    白药丸配浅字、或深灰字看不清。这里显式换回奶油白低亮度。 */
 .reader-drawer-realbook .drawer-tabs { background: rgba(244, 235, 211, 0.08); }
 .reader-drawer-realbook .drawer-tab.active { background: rgba(244, 235, 211, 0.16); color: #f2d887; }
+
+/* 导图页签里的二级切换（本章 / 前情回顾）+ 章末自动生成开关 */
+.mindmap-view-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.mindmap-view-switch .drawer-tab { flex: initial; }
+.mindmap-auto-generate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
 .reader-drawer-realbook .ch-item.active { color: #f2d887; }
 .reader-drawer-realbook .mark-excerpt,
 .reader-drawer-realbook .mark-group-title,

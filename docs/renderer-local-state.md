@@ -25,6 +25,7 @@
 | `spore:reader-realbook-phone:v1` | `pages/RealBookStage.vue` | 手机版式开关 | 本机窗口形态 |
 | `xsxz.classic.columns` | `pages/Reader.vue` | 经典模式单栏 / 双栏 | 本机版式 |
 | `xsxz.classic.markStyle` | `pages/Reader.vue` | 下划线样式 | 纯外观 |
+| `spbf.mindmap.autoGenerate` | `pages/Reader.vue` | 读完一章后自动为该章生成 AI 导图 | 本机阅读习惯开关；章末触发点在渲染端，触发与开关同处一层 |
 
 ## 三族前缀的来历
 

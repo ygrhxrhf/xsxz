@@ -26,11 +26,19 @@ const LARGE_CHAPTER_BODY = Array.from({ length: 2001 }, (_, i) => `第${i + 1}�
 
 type BookView = 'classic' | 'realbook'
 
-function installReaderApi(bookView: BookView, body: string) {
-  const chapters = [{ id: 'c1', index: 1, title: '第一章', file: '0001.json', status: 'ready' as const }]
+function installReaderApi(
+  bookView: BookView,
+  body: string,
+  opts: {
+    chapters?: Array<{ id: string; index: number; title: string }>
+    progress?: { chapterId: string; scrollRatio: number; updatedAt: string }
+    ai?: Record<string, unknown>
+  } = {},
+) {
+  const chapters = opts.chapters ?? [{ id: 'c1', index: 1, title: '第一章', file: '0001.json', status: 'ready' as const }]
   const book = {
     id: 'book-1', title: '导图书', author: '', tags: [] as string[], importType: 'txt' as const,
-    createdAt: '', updatedAt: '', status: 'ready' as const, chapters, progress: null,
+    createdAt: '', updatedAt: '', status: 'ready' as const, chapters, progress: opts.progress ?? null,
   }
   Object.defineProperty(window, 'api', {
     configurable: true,
@@ -63,6 +71,7 @@ function installReaderApi(bookView: BookView, body: string) {
         getMaterialCoverage: async () => ({ ok: true, coverage: null }),
         getUsage: async () => ({ ok: true, usage: { calls: 0 } }),
         chapterFinished: async () => ({ ok: false, message: '测试桩：不追剧' }),
+        ...(opts.ai ?? {}),
       },
     },
   })
@@ -290,5 +299,95 @@ describe('Reader 章节抽屉的导图入口', () => {
     // 目标段真的出现在摊开的书页里，而不只是页码变了。
     expect(document.querySelector('.real-book-stage [data-p="1999"]')).not.toBeNull()
     app.unmount()
+  })
+})
+
+describe('Reader 前情回顾视图', () => {
+  const BEFORE_CHAPTERS = [
+    { id: 'c1', index: 1, title: '第一章' },
+    { id: 'c2', index: 2, title: '第二章' },
+    { id: 'c3', index: 3, title: '第三章' },
+  ]
+  const CACHED_C1 = {
+    title: '第一章', generatedAt: 1, model: 'test', tree: { text: '第一章', children: [
+      { text: '王林拜入山门', paragraphIndex: 0, paragraphOffset: 0, children: [] },
+    ] },
+  }
+
+  it('切到前情回顾：最近章节的缓存导图聚成回顾树，缺缓存的章是虚线占位', async () => {
+    installReaderApi('classic', CLASSIC_BODY, {
+      chapters: BEFORE_CHAPTERS,
+      progress: { chapterId: 'c3', scrollRatio: 0, updatedAt: '2026-12-11' },
+      ai: { getMindmap: async (_b: unknown, chapterId: string) => ({ ok: true, result: chapterId === 'c1' ? CACHED_C1 : null }) },
+    })
+    const app = await mountReader()
+    await openMindmapTab()
+
+    const recapTab = () => document.querySelector<HTMLElement>('[data-mindmap-view="recap"]')
+    expect(recapTab()).not.toBeNull()
+    recapTab()?.click()
+    await nextTick(); await flush(); await nextTick()
+
+    expect(document.querySelector('.reader-mindmap-badge')?.textContent).toContain('前情回顾')
+    expect(document.querySelector('[data-mindmap-recap-note]')).not.toBeNull()
+    // 当前章（第三章）不算前情；第一章有缓存的剧情分支，第二章是占位。
+    expect(mindmapNode('recap-c1-0')).not.toBeUndefined()
+    expect(document.querySelector('.reader-mindmap-node.is-recap-missing')?.getAttribute('data-node-id')).toBe('recap-c2')
+    expect(mindmapNode('recap-c3')).toBeUndefined()
+    app.unmount()
+  })
+
+  it('占位章单击后现场生成：generateMindmap 只打这一章，生成后回顾树就地更新', async () => {
+    const generated: string[] = []
+    installReaderApi('classic', CLASSIC_BODY, {
+      chapters: BEFORE_CHAPTERS,
+      progress: { chapterId: 'c3', scrollRatio: 0, updatedAt: '2026-12-11' },
+      ai: {
+        getMindmap: async (_b: unknown, chapterId: string) => ({ ok: true, result: chapterId === 'c1' ? CACHED_C1 : null }),
+        generateMindmap: async (_b: unknown, chapterId: string) => {
+          generated.push(chapterId)
+          return { ok: true, cached: false, result: {
+            title: '第二章', generatedAt: 2, model: 'test', tree: { text: '第二章', children: [
+              { text: '铁柱开山', paragraphIndex: 1, paragraphOffset: 0, children: [] },
+            ] },
+          } }
+        },
+      },
+    })
+    const app = await mountReader()
+    await openMindmapTab()
+    document.querySelector<HTMLElement>('[data-mindmap-view="recap"]')?.click()
+    await nextTick(); await flush(); await nextTick()
+
+    clickNode('recap-c2')
+    await nextTick(); await flush(); await nextTick()
+
+    expect(generated).toEqual(['c2'])
+    expect(mindmapNode('recap-c2-0')?.getAttribute('aria-label')).toContain('铁柱开山')
+    // 占位样式随生成结果消失，不再有虚线章。
+    expect(document.querySelector('.reader-mindmap-node.is-recap-missing')).toBeNull()
+    app.unmount()
+  })
+
+  it('章末自动生成开关写入 localStorage，重开抽屉后状态保留', async () => {
+    localStorage.removeItem('spbf.mindmap.autoGenerate')
+    installReaderApi('classic', CLASSIC_BODY)
+    const app = await mountReader()
+    await openMindmapTab()
+
+    // NSwitch 根元素本身挂 data-mindmap-auto-generate（属性透传）。
+    const toggle = () => document.querySelector<HTMLElement>('[data-mindmap-auto-generate]')
+    expect(toggle()).not.toBeNull()
+    expect(localStorage.getItem('spbf.mindmap.autoGenerate')).toBeNull()
+    toggle()?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick(); await flush(); await nextTick()
+    expect(localStorage.getItem('spbf.mindmap.autoGenerate')).toBe('1')
+
+    document.querySelector<HTMLElement>('[data-drawer-tab="catalog"]')?.click()
+    await nextTick(); await flush()
+    document.querySelector<HTMLElement>('[data-drawer-tab="mindmap"]')?.click()
+    await nextTick(); await flush()
+    app.unmount()
+    localStorage.removeItem('spbf.mindmap.autoGenerate')
   })
 })

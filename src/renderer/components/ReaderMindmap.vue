@@ -39,6 +39,7 @@ import {
   saveMindmapThemeId,
   type MindmapThemeId,
 } from '../pages/readerMindmapThemes'
+import { RECAP_CHAPTER_LIMIT } from '../pages/readerMindmapRecap'
 
 const props = withDefaults(defineProps<{
   root: MindmapNode | null
@@ -52,16 +53,19 @@ const props = withDefaults(defineProps<{
   error?: string
   /** 是否显示「AI 提炼 / 重新生成」按钮。 */
   canGenerate?: boolean
+  /** 前情回顾模式：树是跨章聚合的，占位章节点单击用来现场生成。 */
+  recap?: boolean
 }>(), {
   minWidth: 720,
   mode: 'local',
   loading: false,
   error: '',
   canGenerate: false,
+  recap: false,
 })
 
 const emit = defineEmits<{
-  (event: 'select', anchor: MindmapAnchor, node: MindmapNode): void
+  (event: 'select', anchor: MindmapAnchor | null, node: MindmapNode): void
   (event: 'generate', force: boolean): void
   /** 全屏状态变化：外层用它禁掉抽屉自己的 Esc 关闭，否则一按 Esc 连抽屉一起关。 */
   (event: 'fullscreen', on: boolean): void
@@ -78,6 +82,7 @@ const tree = ref<MindmapNode | null>(props.root)
 // 叠上每节点一根色条，就成了“乱”的根源。
 // -------------------------------------------------------------------------
 const NODE_WIDTH = [216, 208, 176] as const
+const recapWindow = RECAP_CHAPTER_LIMIT
 const NODE_RADIUS = [20, 12, 8] as const
 const NODE_PAD_X = [20, 16, 8] as const
 const NODE_PAD_Y = [16, 10, 5] as const
@@ -828,8 +833,8 @@ function all(collapsed: boolean): void {
 }
 
 function select(node: MindmapNode): void {
-  const anchor = mindmapAnchor(node)
-  if (anchor) emit('select', anchor, node)
+  // 占位章节点没有正文锚点：外层（回顾模式）靠 null + node.chapterId 触发现场生成。
+  emit('select', mindmapAnchor(node), node)
 }
 
 function onNodeClick(node: MindmapNode): void {
@@ -859,7 +864,8 @@ function onNodeKeydown(event: KeyboardEvent, node: MindmapNode): void {
 function nodeClass(item: PositionedNode): string {
   const level = `mindmap-node-level-${clampLevel(item.node.level)}`
   const side = item.side < 0 ? ' is-left-side' : item.side > 0 ? ' is-right-side' : ''
-  return `${level}${side}`
+  const missing = props.recap && item.node.level === 1 && !item.node.children.length ? ' is-recap-missing' : ''
+  return `${level}${side}${missing}`
 }
 
 function linkClass(link: MindmapLink): string {
@@ -886,7 +892,8 @@ function linkClass(link: MindmapLink): string {
   >
     <div class="reader-mindmap-toolbar">
       <span class="reader-mindmap-count">{{ visibleCount }} 个节点</span>
-      <span v-if="mode === 'ai'" class="reader-mindmap-badge">AI 提炼</span>
+      <span v-if="recap" class="reader-mindmap-badge">前情回顾</span>
+      <span v-else-if="mode === 'ai'" class="reader-mindmap-badge">AI 提炼</span>
       <button
         v-if="canGenerate"
         type="button"
@@ -943,7 +950,10 @@ function linkClass(link: MindmapLink): string {
         </div>
       </div>
     </div>
-    <p v-if="mode === 'ai' && tree" class="reader-mindmap-hint" data-mindmap-plot-note>
+    <p v-if="recap && tree" class="reader-mindmap-hint" data-mindmap-recap-note>
+      最近 {{ recapWindow }} 章已缓存的 AI 剧情导图聚成这棵回顾树。虚线章是还没生成的：单击就地在后台补这一章（花你自己的 API 额度）；其余剧情节点双击或 Alt+Enter 直达原文。
+    </p>
+    <p v-else-if="mode === 'ai' && tree" class="reader-mindmap-hint" data-mindmap-plot-note>
       本章剧情梳理 · 包含本章全文，可能透露尚未读到的情节。当前可见 {{ locatedCount }} 个节点可回原文；有来源的节点可双击或按 Alt+Enter 定位。摘录位置已核对，剧情解读仍需结合原文。
       <span v-if="!locatedCount">当前结果没有可定位来源，可点击「重新生成」尝试补充剧情结构与原文来源。</span>
     </p>
@@ -1318,6 +1328,18 @@ function linkClass(link: MindmapLink): string {
 }
 .reader-mindmap-dot { fill: var(--node-color); opacity: 0.85; }
 .reader-mindmap-accent { fill: var(--node-color); }
+
+/* 回顾树里还没生成导图的章：虚线卡片，一眼和已生成的章分开 */
+.reader-mindmap-node.is-recap-missing .reader-mindmap-card {
+  fill: transparent;
+  stroke: color-mix(in srgb, var(--map-ink) 30%, transparent);
+  stroke-dasharray: 4 3;
+}
+.reader-mindmap-node.is-recap-missing .reader-mindmap-label {
+  fill: color-mix(in srgb, var(--map-ink) 62%, var(--map-canvas));
+  font-weight: 400;
+}
+.reader-mindmap-node.is-recap-missing:hover .reader-mindmap-card { stroke-width: 1.5; }
 
 /* hover：叶子没有盒子，用文字变色 + 圆点放大表示可点 */
 .reader-mindmap-node:hover .reader-mindmap-card {

@@ -15,11 +15,11 @@
       - 验：`npx vitest run src/renderer/pages/readerMindmap.test.ts`
 - [x] 3. 新建 readerMindmapRecap.ts：`RECAP_CHAPTER_LIMIT`、`buildRecapTree(entries)`（缓存章的 AI 分支按章挂载、缺失章占位、纯函数无 Vue/IPC）；`createAutoMindmapQueue`（单飞 + 已试集合，供章末钩子用）。
       - 验：`npx vitest run src/renderer/pages/readerMindmapRecap.test.ts`
-- [ ] 4. ReaderMindmap.vue：`recap` prop——回顾提示文案、未生成占位节点样式、`select` 事件允许 null anchor（占位章点击用于现场生成）。
+- [x] 4. ReaderMindmap.vue：`recap` prop——回顾提示文案、未生成占位节点样式、`select` 事件允许 null anchor（占位章点击用于现场生成）。
       - 验：`npx vitest run src/renderer/components/ReaderMindmap.ui.test.ts`
-- [ ] 5. Reader.vue 接线：导图页签内「本章 / 前情回顾」切换、回顾数据按需加载（最近 ≤10 章）、跨章跳转、占位点击生成、章末自动生成开关（localStorage，默认关，开时章末后台补当前章缓存）。
+- [x] 5. Reader.vue 接线：导图页签内「本章 / 前情回顾」切换、回顾数据按需加载（最近 ≤10 章）、跨章跳转、占位点击生成、章末自动生成开关（localStorage，默认关，开时章末后台补当前章缓存）。
       - 验：`npx vitest run src/renderer/pages/Reader.mindmap.ui.test.ts`
-- [ ] 6. 文档：docs/renderer-local-state.md 登记新键；storageKeys.ts 加 `spbf.mindmap.autoGenerate`。
+- [x] 6. 文档：docs/renderer-local-state.md 登记新键；storageKeys.ts 加 `spbf.mindmap.autoGenerate`。
       - 验：`npx vitest run src/renderer/components/ReaderMindmap.ui.test.ts src/renderer/pages/Reader.mindmap.ui.test.ts`
 - [ ] 7. 全量回归：typecheck + 全部单测 + build。
       - 验：`npm run typecheck && npm test && npm run build`
