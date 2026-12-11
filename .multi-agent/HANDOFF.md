@@ -1130,3 +1130,12 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 分页适配显式拒绝章节标题、图片与批注；静态页 DOM 文字／选区、源锚点映射、右订页序翻叶与 WebGL 失效降级尚未接入。Canvas 竖排标点仍用水平字形，纵中横只有两端 caret；未做真实字体视觉、Worker 字体一致性及 Windows Electron 验证。不能作为可发布竖排入口。
 - 验证：`npm run typecheck`、9 个竖排及横排定向测试文件共 68 条、`npm run build` 通过；测试画布为模拟对象，非真机视觉。工作树未提交。
 - 下一步先处理章题／图片／批注完整语义及静态文字层与选择几何，再接 `RealBookStage.vue` 与 `RealBookWebGLStage.vue`；保持横排与原文位置不受影响。
+
+## 2026-12-11 导图改造「前情回顾」（PR 进行中）
+
+- 用户结论：章级导图平常用不到 → 按方案 A 改造。章级 AI 导图保留并改为章末自动生成（默认关、localStorage 开关 `spbf.mindmap.autoGenerate`，抽屉里开），新增抽屉「导图」页签内的「本章 / 前情回顾」二级切换：最近 ≤10 章（当前章之前）已缓存 AI 导图聚成一棵回顾树，缺缓存的章为虚线占位（单击现场生成，单飞）；剧情节点带 chapterId，双击/Alt+Enter 跨章自动换章并按段内偏移落点（划线跳转同一套 pending 机制）。
+- 纯数据层 `src/renderer/pages/readerMindmapRecap.ts`（buildRecapTree / createAutoMindmapQueue / RECAP_CHAPTER_LIMIT）；readerMindmap.ts 增 MindmapNode.chapterId、prepareMindmapTree、trimMindmapLabel 导出。
+- 无新 IPC、不动 shared/types、不动 preload；Reader.pagination.contract 白名单补了回图直接用的两通道。
+- 验证：typecheck 0；定向 readerMindmap/readerMindmapRecap/Reader.mindmap/ReaderMindmap.ui/storageKeys.contract 通过；全量 2852 条中 2 失败=1) chapterBodySessions symlink EPERM（Windows 本机无符号链接权限，预存在环境限制）2) pagination contract 缺白名单（已修，复跑过）。npm run build 0。
+- 下一步第一条命令：`git push -u origin capy/mindmap-recap && gh pr create --base master`（用 Capy 的 pr_create 流程开 PR 并挂 auto-merge squash）。
+- 未验证项：真机 e2e（章末自动生成触发、真实书籍跨章落页）；回顾入口 UI 的真机观感。

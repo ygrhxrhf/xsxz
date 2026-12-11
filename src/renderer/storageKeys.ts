@@ -27,6 +27,9 @@ export const CHAT_RECALL_SCOPE_KEY = 'spbf.chatRecallScope'
 /** 人物图谱主题。 */
 export const MINDMAP_THEME_KEY = 'xsxz.mindmap.theme'
 
+/** 前情回顾：读完一章后自动在后台为该章生成 AI 导图；默认关（花用户自己的 API 额度）。 */
+export const MINDMAP_AUTO_GENERATE_KEY = 'spbf.mindmap.autoGenerate'
+
 /** 问答上下文开关（章节 / 标注 / 额外）。 */
 export const QA_CONTEXT_STORAGE_KEY = 'spbf.qaContextChips'
 

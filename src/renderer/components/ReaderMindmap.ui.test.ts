@@ -3,6 +3,7 @@ import { createApp, h, nextTick, ref } from 'vue'
 import { afterEach, describe, expect, it } from 'vitest'
 import ReaderMindmap from './ReaderMindmap.vue'
 import { buildMindmapTree, convertAiMindmapTree, type MindmapAnchor, type MindmapNode } from '../pages/readerMindmap'
+import { buildRecapTree } from '../pages/readerMindmapRecap'
 
 class ResizeObserverStub { observe() {}; unobserve() {}; disconnect() {} }
 Object.defineProperty(window, 'ResizeObserver', { value: ResizeObserverStub, configurable: true })
@@ -46,15 +47,15 @@ function dragViewport(startX: number, startY: number, endX: number, endY: number
 }
 
 describe('ReaderMindmap（SVG 思维导图）', () => {
-  it('AI 剧情节点可双击或用 Alt+Enter 回原文，无来源的节点不跳转', async () => {
+  it('AI 剧情节点可双击或用 Alt+Enter 回原文，无来源的节点只发出空锚点（回顾模式靠它触发生成）', async () => {
     const root = convertAiMindmapTree({ text: '山门', children: [
       { text: '王林决定留下', paragraphIndex: 3, paragraphOffset: 8, children: [{ text: '动机待明', children: [] }] },
       { text: '旧节点无来源', children: [] },
     ] })
-    const selected: MindmapAnchor[] = []
+    const selected: Array<MindmapAnchor | null> = []
     const host = document.createElement('div')
     document.body.appendChild(host)
-    const app = createApp({ render: () => h(ReaderMindmap, { root, mode: 'ai', onSelect: (anchor: MindmapAnchor) => selected.push(anchor) }) })
+    const app = createApp({ render: () => h(ReaderMindmap, { root, mode: 'ai', onSelect: (anchor: MindmapAnchor | null) => selected.push(anchor) }) })
     app.mount(host)
     await nextTick()
     try {
@@ -77,6 +78,7 @@ describe('ReaderMindmap（SVG 思维导图）', () => {
       expect(selected).toEqual([
         { paragraphIndex: 3, paragraphOffset: 8 },
         { paragraphIndex: 3, paragraphOffset: 8 },
+        null,
       ])
     } finally {
       app.unmount()
@@ -144,17 +146,17 @@ describe('ReaderMindmap（SVG 思维导图）', () => {
     app.unmount()
   })
 
-  it('双击带正文锚点的节点发出跳转事件，无锚点节点不报错', async () => {
+  it('双击带正文锚点的节点发出跳转事件，无锚点节点发空锚点不报错', async () => {
     const { app, selected } = await mountMindmap()
     // 带锚点的句组节点：双击应发出 select
     node('p0-s1')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     await nextTick()
     expect(selected).toEqual([{ paragraphIndex: 0, paragraphOffset: 4 }])
 
-    // 无锚点的根节点：双击不应报错，也不应发 select
+    // 无锚点的根节点：双击不报错，发空锚点（外层按空锚点忽略或触发生成）。
     node('root')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     await nextTick()
-    expect(selected).toEqual([{ paragraphIndex: 0, paragraphOffset: 4 }])
+    expect(selected).toEqual([{ paragraphIndex: 0, paragraphOffset: 4 }, null])
     app.unmount()
   })
 
@@ -389,6 +391,41 @@ describe('ReaderMindmap（SVG 思维导图）', () => {
     app.mount(host)
     await nextTick()
     expect(document.querySelector('.reader-mindmap-empty')?.textContent).toContain('没有可生成')
+    app.unmount()
+  })
+
+  it('前情回顾模式：占位章标虚线、徽标与提示就位，单击占位章发出空锚点选择', async () => {
+    const root = buildRecapTree([
+      { chapterId: 'c1', title: '第一章', result: { tree: { text: '第一章', children: [
+        { text: '王林拜山', children: [] },
+      ] }, title: '第一章', generatedAt: 0, model: 'test' } },
+      { chapterId: 'c2', title: '第二章', result: null },
+    ])
+    type Selection = { anchor: MindmapAnchor | null; chapterId?: string }
+    const selections: Selection[] = []
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(ReaderMindmap, {
+        root,
+        recap: true,
+        'onSelect': (anchor: MindmapAnchor | null, node: MindmapNode) => selections.push({ anchor, chapterId: node.chapterId }),
+      }),
+    })
+    app.mount(host)
+    await nextTick()
+    expect(document.querySelector('[data-mindmap-recap-note]')?.textContent).toContain('回顾树')
+    expect(document.querySelector('.reader-mindmap-badge')?.textContent).toContain('前情回顾')
+    const missing = document.querySelector('.reader-mindmap-node.is-recap-missing')
+    expect(missing?.getAttribute('data-node-id')).toBe('recap-c2')
+    click(missing ?? undefined)
+    await nextTick()
+    expect(selections).toEqual([{ anchor: null, chapterId: 'c2' }])
+
+    // 有导图的章是普通章节点：单击只折叠，不发 select。
+    click(document.querySelector('[data-node-id="recap-c1"]') ?? undefined)
+    await nextTick()
+    expect(selections).toHaveLength(1)
     app.unmount()
   })
 })

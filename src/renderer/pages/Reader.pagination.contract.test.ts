@@ -29,6 +29,8 @@ const EXISTING_API_CHANNELS = new Set([
   'window.api.ai.followSet',
   'window.api.ai.getChat',
   'window.api.ai.getMemory',
+  'window.api.ai.getMindmap',
+  'window.api.ai.generateMindmap',
   'window.api.ai.getMaterialCoverage',
   'window.api.ai.getUsage',
   'window.api.ai.getSummaries',
