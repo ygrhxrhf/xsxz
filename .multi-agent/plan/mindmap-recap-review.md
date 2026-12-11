@@ -9,7 +9,7 @@
 
 ## 步骤
 
-- [ ] 1. 调查：现有章级导图/前情/追剧链路已摸清——章级导图数据走 `ai.getMindmap/generateMindmap`（无新 IPC 需求）；跨章跳转沿用 `jumpToAnnotation`/`jumpToHit` 的 pendingScrollPara + pendingRealBookAnchor 模式；章末判定点在 Reader.vue `finishedReported` watch。
+- [x] 1. 调查：现有章级导图/前情/追剧链路已摸清——章级导图数据走 `ai.getMindmap/generateMindmap`（无新 IPC 需求）；跨章跳转沿用 `jumpToAnnotation`/`jumpToHit` 的 pendingScrollPara + pendingRealBookAnchor 模式；章末判定点在 Reader.vue `finishedReported` watch。
       - 验：本文件「方案要点」与上文引用 → 结论落到文件。
 - [x] 2. readerMindmap.ts 扩展：MindmapNode/MindmapAnchor 增加可选 `chapterId`；导出 `prepareMindmapTree`（默认展开层级 + 节点预算，供回顾树复用）。
       - 验：`npx vitest run src/renderer/pages/readerMindmap.test.ts`
