@@ -1139,3 +1139,4 @@ Windows 上后台任务（原子写 + rename）落盘期间删临时目录会撞
 - 验证：typecheck 0；定向 readerMindmap/readerMindmapRecap/Reader.mindmap/ReaderMindmap.ui/storageKeys.contract 通过；全量 2852 条中 2 失败=1) chapterBodySessions symlink EPERM（Windows 本机无符号链接权限，预存在环境限制）2) pagination contract 缺白名单（已修，复跑过）。npm run build 0。
 - 下一步第一条命令：`git push -u origin capy/mindmap-recap && gh pr create --base master`（用 Capy 的 pr_create 流程开 PR 并挂 auto-merge squash）。
 - 未验证项：真机 e2e（章末自动生成触发、真实书籍跨章落页）；回顾入口 UI 的真机观感。
+- 收尾：xsxz#70 已 squash 合入 master（CI test/lint/e2e 全绿自动合并）。计划勾账见 mindmap-recap-review.md。
