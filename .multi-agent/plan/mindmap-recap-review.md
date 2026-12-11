@@ -23,7 +23,7 @@
       - 验：`npx vitest run src/renderer/components/ReaderMindmap.ui.test.ts src/renderer/pages/Reader.mindmap.ui.test.ts`
 - [x] 7. 全量回归：typecheck + 全部单测 + build。
       - 验：`npm run typecheck && npm test && npm run build`
-- [ ] 8. 交付：每步一提交，PR 开向 master 并挂 auto-merge squash；HANDOFF 记录。
+- [x] 8. 交付：每步一提交，PR 开向 master 并挂 auto-merge squash；HANDOFF 记录。
       - 验：`git log --oneline -5` + PR 链接。
 
 ## 不做（显式出范围）
@@ -42,6 +42,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：进行中
+- 状态：已交付（xsxz#70 squash 合入 master）
 - 下一步第一条命令：`git checkout -b capy/mindmap-recap`
-- 未验证项：步骤 2–8
+- 未验证项：真机手测（章末自动生成触发、真实书籍跨章落页）
