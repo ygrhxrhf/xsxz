@@ -4,8 +4,10 @@ import {
   convertAiMindmapTree,
   flattenVisibleNodes,
   mindmapAnchor,
+  prepareMindmapTree,
   setAllCollapsed,
   setNodeCollapsed,
+  type MindmapNode,
 } from './readerMindmap'
 
 describe('readerMindmap（章节思维导图树模型）', () => {
@@ -91,5 +93,27 @@ describe('readerMindmap（章节思维导图树模型）', () => {
     const root = buildMindmapTree('章节', [text], [12], { maxLabelLength: 5 })
     expect(root.children[0]!.label).toBe('一二三四…')
     expect(mindmapAnchor(root.children[0]!.children[0]!)).toEqual({ paragraphIndex: 12, paragraphOffset: 0 })
+  })
+
+  it('chapterId 跟随节点进入锚点，章内树不受影响', () => {
+    const root = buildMindmapTree('章节', ['第一段。'])
+    expect(mindmapAnchor(root.children[0]!)).toEqual({ paragraphIndex: 0, paragraphOffset: 0 })
+    const withChapter: MindmapNode = { ...root.children[0]!, chapterId: 'c2' }
+    expect(mindmapAnchor(withChapter)).toEqual({ paragraphIndex: 0, paragraphOffset: 0, chapterId: 'c2' })
+    expect(mindmapAnchor(root)).toBeNull()
+  })
+
+  it('prepareMindmapTree 对外部拼好的树应用默认展开与预算', () => {
+    const root: MindmapNode = {
+      id: 'x-root', label: '根', level: 0, children: [], collapsed: false,
+    }
+    root.children = Array.from({ length: 30 }, (_, i) => ({
+      id: `x-${i}`, label: `段${i}`, level: 1,
+      children: [{ id: `x-${i}-s`, label: '句', level: 2, children: [], collapsed: false }],
+      collapsed: false,
+    }))
+    prepareMindmapTree(root, { nodeBudget: 40 })
+    expect(root.children[0]!.collapsed).toBe(true)
+    expect(flattenVisibleNodes(root)).toHaveLength(31)
   })
 })

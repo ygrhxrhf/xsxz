@@ -13,6 +13,8 @@ import type { AiMindmapNode } from '@shared/mindmap'
 export interface MindmapAnchor {
   paragraphIndex: number
   paragraphOffset: number
+  /** 节点所属章节；跨章回顾树的节点带它，跳转时据此先换章。 */
+  chapterId?: string
 }
 
 export interface MindmapNode {
@@ -25,9 +27,11 @@ export interface MindmapNode {
   paragraphOffset?: number
   children: MindmapNode[]
   collapsed: boolean
+  /** 跨章回顾树里的节点标出所属章节；本章节 树不带它。 */
+  chapterId?: string
 }
 
-interface MindmapBuildOptions {
+export interface MindmapBuildOptions {
   /** 默认展开到此层级；根为 0，默认展开到句组层（2）。 */
   expandedThroughLevel?: number
   /** 长标签最大显示字符数；不改变原文坐标，只影响节点文案。 */
@@ -50,6 +54,11 @@ const DEFAULT_MAX_LABEL_LENGTH = 48
  */
 const DEFAULT_NODE_BUDGET = 90
 const SENTENCE_END = /[。！？!?；;]+/u
+
+/** 节点文案截断：外部拼树（回顾树）也要一份同规则。 */
+export function trimMindmapLabel(text: string, maxLength = DEFAULT_MAX_LABEL_LENGTH): string {
+  return labelOf(text, maxLength)
+}
 
 function labelOf(text: string, maxLength: number): string {
   const compact = text.replace(/\s+/gu, ' ').trim()
@@ -99,13 +108,12 @@ function resolveExpandedLevel(root: MindmapNode, preferred: number, budget: numb
   return level
 }
 
-/** 根据章节标题与原始段落下标构建导图树。 */
-export function buildMindmapTree(
-  chapterTitle: string,
-  paragraphs: readonly string[],
-  paragraphIndexes: readonly number[] = paragraphs.map((_, index) => index),
-  options: MindmapBuildOptions = {},
-): MindmapNode {
+/** 解析建树选项：非法值一律回默认，行为跟旧版逐字对齐。 */
+function resolveOptions(options: MindmapBuildOptions): {
+  expandedThroughLevel: number
+  maxLabelLength: number
+  budget: number
+} {
   const expandedThroughLevel = Number.isFinite(options.expandedThroughLevel)
     ? Math.max(0, Math.floor(options.expandedThroughLevel as number))
     : DEFAULT_EXPANDED_LEVEL
@@ -113,6 +121,27 @@ export function buildMindmapTree(
     ? Math.floor(options.maxLabelLength as number)
     : DEFAULT_MAX_LABEL_LENGTH
   const budget = Number.isFinite(options.nodeBudget) ? Math.floor(options.nodeBudget as number) : DEFAULT_NODE_BUDGET
+  return { expandedThroughLevel, maxLabelLength, budget }
+}
+
+/**
+ * 对一棵已经拼好的树应用默认展开层级与节点预算（回顾树等外部拼树方复用）。
+ * 修改 node.collapsed 就地生效；返回传入的根节点。
+ */
+export function prepareMindmapTree(root: MindmapNode, options: MindmapBuildOptions = {}): MindmapNode {
+  const { expandedThroughLevel, budget } = resolveOptions(options)
+  applyDefaultExpansion(root, resolveExpandedLevel(root, expandedThroughLevel, budget))
+  return root
+}
+
+/** 根据章节标题与原始段落下标构建导图树。 */
+export function buildMindmapTree(
+  chapterTitle: string,
+  paragraphs: readonly string[],
+  paragraphIndexes: readonly number[] = paragraphs.map((_, index) => index),
+  options: MindmapBuildOptions = {},
+): MindmapNode {
+  const maxLabelLength = resolveOptions(options).maxLabelLength
 
   const paragraphNodes: MindmapNode[] = paragraphs.map((text, inputIndex) => {
     const paragraphIndex = paragraphIndexes[inputIndex] ?? inputIndex
@@ -143,7 +172,7 @@ export function buildMindmapTree(
     children: paragraphNodes,
     collapsed: false,
   }
-  applyDefaultExpansion(root, resolveExpandedLevel(root, expandedThroughLevel, budget))
+  prepareMindmapTree(root, options)
   return root
 }
 
@@ -185,13 +214,7 @@ export function convertAiMindmapTree(
   aiRoot: AiMindmapNode,
   options: MindmapBuildOptions = {},
 ): MindmapNode {
-  const expandedThroughLevel = Number.isFinite(options.expandedThroughLevel)
-    ? Math.max(0, Math.floor(options.expandedThroughLevel as number))
-    : DEFAULT_EXPANDED_LEVEL
-  const maxLabelLength = Number.isFinite(options.maxLabelLength) && (options.maxLabelLength as number) > 0
-    ? Math.floor(options.maxLabelLength as number)
-    : DEFAULT_MAX_LABEL_LENGTH
-  const budget = Number.isFinite(options.nodeBudget) ? Math.floor(options.nodeBudget as number) : DEFAULT_NODE_BUDGET
+  const maxLabelLength = resolveOptions(options).maxLabelLength
 
   const walk = (node: AiMindmapNode, id: string, level: number): MindmapNode => ({
     id,
@@ -206,7 +229,7 @@ export function convertAiMindmapTree(
   })
 
   const root = walk(aiRoot, 'ai-root', 0)
-  applyDefaultExpansion(root, resolveExpandedLevel(root, expandedThroughLevel, budget))
+  prepareMindmapTree(root, options)
   return root
 }
 
@@ -218,5 +241,6 @@ export function mindmapAnchor(node: MindmapNode): MindmapAnchor | null {
     paragraphOffset: Number.isSafeInteger(node.paragraphOffset) && node.paragraphOffset! >= 0
       ? node.paragraphOffset!
       : 0,
+    ...(node.chapterId ? { chapterId: node.chapterId } : {}),
   }
 }

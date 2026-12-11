@@ -11,9 +11,9 @@
 
 - [ ] 1. 调查：现有章级导图/前情/追剧链路已摸清——章级导图数据走 `ai.getMindmap/generateMindmap`（无新 IPC 需求）；跨章跳转沿用 `jumpToAnnotation`/`jumpToHit` 的 pendingScrollPara + pendingRealBookAnchor 模式；章末判定点在 Reader.vue `finishedReported` watch。
       - 验：本文件「方案要点」与上文引用 → 结论落到文件。
-- [ ] 2. readerMindmap.ts 扩展：MindmapNode/MindmapAnchor 增加可选 `chapterId`；导出 `prepareMindmapTree`（默认展开层级 + 节点预算，供回顾树复用）。
+- [x] 2. readerMindmap.ts 扩展：MindmapNode/MindmapAnchor 增加可选 `chapterId`；导出 `prepareMindmapTree`（默认展开层级 + 节点预算，供回顾树复用）。
       - 验：`npx vitest run src/renderer/pages/readerMindmap.test.ts`
-- [ ] 3. 新建 readerMindmapRecap.ts：`RECAP_CHAPTER_LIMIT`、`buildRecapTree(entries)`（缓存章的 AI 分支按章挂载、缺失章占位、纯函数无 Vue/IPC）；`createAutoMindmapQueue`（单飞 + 已试集合，供章末钩子用）。
+- [x] 3. 新建 readerMindmapRecap.ts：`RECAP_CHAPTER_LIMIT`、`buildRecapTree(entries)`（缓存章的 AI 分支按章挂载、缺失章占位、纯函数无 Vue/IPC）；`createAutoMindmapQueue`（单飞 + 已试集合，供章末钩子用）。
       - 验：`npx vitest run src/renderer/pages/readerMindmapRecap.test.ts`
 - [ ] 4. ReaderMindmap.vue：`recap` prop——回顾提示文案、未生成占位节点样式、`select` 事件允许 null anchor（占位章点击用于现场生成）。
       - 验：`npx vitest run src/renderer/components/ReaderMindmap.ui.test.ts`
