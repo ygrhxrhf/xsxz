@@ -10,11 +10,17 @@ import {
 
 function resultOf(chapterTitle: string, text: string, paragraphIndex = 3): AiMindmapResult {
   return {
-    tree: { text: chapterTitle, children: [
-      { text, paragraphIndex, paragraphOffset: 0, children: [
-        { text: `${text}·伏笔`, paragraphIndex, paragraphOffset: 2, children: [] },
-      ] },
-    ] },
+    tree: {
+      text: chapterTitle,
+      children: [
+        {
+          text,
+          paragraphIndex,
+          paragraphOffset: 0,
+          children: [{ text: `${text}·伏笔`, paragraphIndex, paragraphOffset: 2, children: [] }],
+        },
+      ],
+    },
     title: chapterTitle,
     generatedAt: 0,
     model: 'test',
