@@ -3269,16 +3269,19 @@ async function onMindmapSelect(anchor: MindmapAnchor | null, node: MindmapNode):
     jumpToTextAnchor(anchor)
     return
   }
-  // 跨章跳转：与划线跳转同一套 pending 落点（openChapter 接手等待与对齐）。
+  // 跨章跳转：与划线跳转同一套 pending 落点（openChapter 接手等待与对齐），
+  // 滚动视图再补一次段内偏移对齐，让落点和章内跳转一致。
   const ch = chapters.value.find((c) => c.id === chapterId)
   if (!ch) return
-  pendingScrollPara = Number.isSafeInteger(anchor.paragraphIndex) ? anchor.paragraphIndex : -1
+  const paragraph = Number.isSafeInteger(anchor.paragraphIndex) ? anchor.paragraphIndex : -1
   if (pagedView.value) {
-    pendingRealBookAnchor.value = pendingScrollPara >= 0
-      ? { paragraph: pendingScrollPara, offset: anchor.paragraphOffset ?? 0 }
-      : null
+    pendingRealBookAnchor.value = paragraph >= 0 ? { paragraph, offset: anchor.paragraphOffset ?? 0 } : null
+    await openChapter(ch, 0)
+    return
   }
+  pendingScrollPara = paragraph
   await openChapter(ch, 0)
+  if (paragraph >= 0) scrollToParagraphOffset(paragraph, anchor.paragraphOffset ?? 0, 0)
 }
 
 /** 章末自动生成导图：默认关，开关在导图抽屉里；单飞 + 成功过的章不再重复。 */
