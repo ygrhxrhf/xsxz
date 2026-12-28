@@ -163,8 +163,9 @@ try {
   // 1) 书库 → 打开夹具书，等真实书籍书台出现
   await waitFor(`[...document.querySelectorAll('.nav-label')].some((x) => x.textContent === '书库')`, 25000)
   await click(`[...document.querySelectorAll('.nav-btn')].find((b) => b.querySelector('.nav-label')?.textContent === '书库')`)
-  check('书库渲染出夹具书卡', await waitFor(`document.querySelector('.book-open-area')`, 12000))
-  await click(`document.querySelector('.book-open-area')`)
+  // 夹具书有进度，只出现在「最近在读」行；网格里才用 .book-open-area。
+  check('书库渲染出夹具书卡', await waitFor(`document.querySelector('.shelf-recent-card, .book-open-area')`, 12000))
+  await click(`document.querySelector('.shelf-recent-card') || document.querySelector('.book-open-area')`)
   const stageReady = await waitFor(`document.querySelector('.real-book-stage .real-book-para')`, 15000)
   check('真实书籍书台出现', stageReady)
   await sleep(1200)

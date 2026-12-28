@@ -247,8 +247,9 @@ try {
   // 1) 书库 → 打开夹具书，等真实书籍书台出现
   await waitFor(`[...document.querySelectorAll('.nav-label')].some((x) => x.textContent === '书库')`, 25000)
   await click(`[...document.querySelectorAll('.nav-btn')].find((b) => b.querySelector('.nav-label')?.textContent === '书库')`)
-  check('书库渲染出夹具书卡', await waitFor(`document.querySelector('.book-open-area')`, 12000))
-  await click(`document.querySelector('.book-open-area')`)
+  // 夹具书有进度，只出现在「最近在读」行；网格里才用 .book-open-area。
+  check('书库渲染出夹具书卡', await waitFor(`document.querySelector('.shelf-recent-card, .book-open-area')`, 12000))
+  await click(`document.querySelector('.shelf-recent-card') || document.querySelector('.book-open-area')`)
   const stageReady = await waitFor(`document.querySelector('.real-book-stage .real-book-para')`, 15000)
   check('真实书籍书台出现', stageReady)
   if (!stageReady) {
@@ -268,7 +269,7 @@ try {
   }
   await sleep(800)
 
-  const measureAt = async (label, endIndex = 24, tolerance = 12, mode = 'rect') => {
+  const measureAt = async (label, endIndex = 24, tolerance = 12) => {
     await sleep(300)
     const result = await ev(MEASURE_SELECTION.replaceAll('__END__', String(endIndex)))
     if (result?.error) {
@@ -278,16 +279,9 @@ try {
     console.log(`      ${label} 详情：${JSON.stringify(result)}`)
     // 工具条必须贴在「caret 求解出的真实选区带」下沿，而不是贴在矩形下沿：
     // 俯仰下矩形本身偏低一行，贴在矩形上就等于压住了下一行文字。
+    // 俯仰下工具条同样跟随选区（不再固定到视口底部），所以各角度用同一套贴合检查，
+    // 只是 35° 时 caret 求解开始失真，容差放宽到 40px（≈1.2 行）。
     const gapToTrue = result.popupRect.top - result.trueBand.bottom
-    if (mode === 'fixed') {
-      // 俯仰下工具条不读选区几何：固定贴在视口底部居中，既不会压住选中文字，也不会随角度漂移。
-      const centerX = result.popupRect.left + result.popupRect.width / 2
-      const centered = Math.abs(centerX - result.viewport[0] / 2) <= 2
-      const bottomGap = result.viewport[1] - (result.popupRect.top + result.popupRect.height)
-      check(`${label}：工具条固定在视口底部居中`, centered && result.inViewport && bottomGap >= 80 && bottomGap <= 140,
-        `中心 ${Math.round(centerX)} / ${Math.round(result.viewport[0] / 2)}，距底 ${Math.round(bottomGap)}`)
-      return result
-    }
     if (!result.trueBand.found) {
       // 俯仰 35° 实测 caret 求解会返回别的文本节点，真实选区带无从判定，只记录不断言。
       console.log(`      ${label}：caret 求解未给出可判定的真实选区带，跳过贴合检查`)
@@ -340,7 +334,7 @@ try {
   }
   // 现在真实书籍没有「平放」按钮：底栏收起时是 inert 横条，舞台自己的
   // .real-book-toolbar 又只在非真实书籍下渲染（Reader.vue 的 :show-toolbar）。
-  // 回到 0° 只能向上拖——读当前角度，按 0.1°/px 反算位移。
+  // 工具坞上「更多 → 平放」只在面板打开时可用；脚本更稳妥地读当前角度向上拖回 0°。
   const resetFlat = async () => {
     const deg = Number.parseFloat(String(await readPitch()))
     if (!Number.isFinite(deg) || deg <= 0) return
@@ -365,9 +359,8 @@ try {
     // 35° 是俯仰上限：实测该角度下 caret 求解开始失真，锚点修正会主动放弃，
     // 只保证工具条仍在真实选区一行之内（容差 40px ≈ 1.2 行）。
     const tolerance = px >= 350 ? 40 : 12
-    const mode = 'fixed'
-    measured.push(await measureAt(`俯仰 ${pitchValue} 单行`, 24, tolerance, mode))
-    measured.push(await measureAt(`俯仰 ${pitchValue} 多行`, 90, tolerance, mode))
+    measured.push(await measureAt(`俯仰 ${pitchValue} 单行`, 24, tolerance))
+    measured.push(await measureAt(`俯仰 ${pitchValue} 多行`, 90, tolerance))
   }
 
   // 俯仰状态截图：核对文字与工具条在屏幕上的真实位置

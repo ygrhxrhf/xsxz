@@ -71,7 +71,10 @@ await writeFile(join(userData, 'settings.json'), JSON.stringify({
 
 console.log(`夹具：书库=${lib}\n      userData=${userData}\n      截图=${shotDir}`)
 
-const child = spawn(electronPath, [root, '--no-sandbox', `--user-data-dir=${userData}`, `--remote-debugging-port=${PORT}`, '--window-size=1440,900'], {
+// 无硬件 GPU 的 Linux（Xvfb/CI）默认把 WebGL 列入黑名单；显式允许 SwiftShader
+// 软件渲染，真机 Windows 不加这组参数。
+const softwareGlFlags = process.platform === 'linux' ? ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'] : []
+const child = spawn(electronPath, [root, '--no-sandbox', `--user-data-dir=${userData}`, `--remote-debugging-port=${PORT}`, '--window-size=1440,900', ...softwareGlFlags], {
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 let appOutput = ''
@@ -156,8 +159,9 @@ try {
   const openBook = async () => {
     await waitFor(`[...document.querySelectorAll('.nav-label')].some((x) => x.textContent === '书库')`, 25000)
     await click(`[...document.querySelectorAll('.nav-btn')].find((b) => b.querySelector('.nav-label')?.textContent === '书库')`)
-    await waitFor(`document.querySelector('.book-open-area')`, 12000)
-    await click(`document.querySelector('.book-open-area')`)
+    // 有阅读进度的书只出现在「最近在读」行（.shelf-recent-card），网格里不再重复画 .book-open-area。
+    await waitFor(`document.querySelector('.shelf-recent-card, .book-open-area')`, 12000)
+    await click(`document.querySelector('.shelf-recent-card') || document.querySelector('.book-open-area')`)
     await waitFor(`document.querySelector('.real-book-webgl-stage')`, 25000)
     await sleep(1600)
     // 参考站的第一屏是标题页（没有正文/选字）。先确认它确实出现了，再翻到正文第一页，
@@ -176,6 +180,27 @@ try {
   // 底栏默认收在底边横条后面，先展开再点里面的按钮。
   const expandDock = async () => {
     await ev(`document.querySelector('.real-book-dock')?.click(); await new Promise((r) => setTimeout(r, 250)); return true;`)
+  }
+  const bookBusy = () => ev(`return window.__rbBookProbe?.()?.busy === true;`)
+  const waitBookIdle = (timeout = 12000) => waitFor(`window.__rbBookProbe?.()?.busy !== true`, timeout)
+  // 真实书籍的外观面板收在「更多 → 排版」下（工具坞不再单列「外观」按钮）。
+  const openAppearance = async (tab) => {
+    await expandDock()
+    return ev(`
+      if (!document.querySelector('.bottom-panel[aria-label="外观"]')) {
+        const more = document.querySelector('[data-rb-action="more"]');
+        if (!more) return { error: 'no more button' };
+        more.click();
+        await new Promise((r) => setTimeout(r, 250));
+        const entry = [...document.querySelectorAll('.bottom-panel button')].find((b) => b.textContent.trim() === '排版');
+        if (!entry) return { error: 'no appearance entry' };
+        entry.click();
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      document.querySelector('[data-appearance-tab="${tab}"]')?.click();
+      await new Promise((r) => setTimeout(r, 150));
+      return { ok: true };
+    `)
   }
   // 飞页正文片段：拖住半程时应当有可见片段、贴面矩阵、正反面分配。
   const flipTextInfo = () => ev(`
@@ -248,18 +273,27 @@ try {
   check('真实书籍顶栏容器是零高度的隐藏锚点', chrome?.realbook && parseFloat(chrome?.height || '1') < 2, JSON.stringify(chrome))
   check('顶栏里没有应用标题与搜索入口', !chrome?.title && !chrome?.searchEntry, JSON.stringify(chrome))
 
+  // 软件渲染（SwiftShader）下翻页帧率远低于真机，固定 sleep 会踩到动画中途。
+  // 用书体探针与页码轮询等动画真正落定，再断言。
+  const labelNow = () => ev(`return document.querySelector('.real-book-page-label')?.textContent || '';`)
+  const labelIsPage = (page) => `Number(/第\\s*(\\d+)/.exec(document.querySelector('.real-book-page-label')?.textContent || '')?.[1]) === ${page}`
+  const waitLabelPage = (page, timeout = 12000) => waitFor(labelIsPage(page), timeout)
   await expandDock()
-  const beforeLabel = await ev(`return document.querySelector('.real-book-page-label')?.textContent || '';`)
+  const beforeLabel = await labelNow()
   await click(`document.querySelector('.reader-bottombar [aria-label="下一页"]')`)
-  await sleep(1500)
+  await waitFor(`(document.querySelector('.real-book-page-label')?.textContent || '') !== ${JSON.stringify(beforeLabel)}`, 12000)
+  await waitBookIdle()
+  await sleep(200)
   const afterLabel = await ev(`return { label: document.querySelector('.real-book-page-label')?.textContent || '', canvas: Boolean(document.querySelector('.real-book-webgl-canvas')) };`)
   check('WebGL 翻页后页码推进', afterLabel.canvas && afterLabel.label !== beforeLabel, JSON.stringify({ beforeLabel, afterLabel }))
   await shot('webgl-next.png')
 
-  const beforeBackLabel = await ev(`return document.querySelector('.real-book-page-label')?.textContent || '';`)
+  const beforeBackLabel = await labelNow()
   await click(`document.querySelector('.reader-bottombar [aria-label="上一页"]')`)
-  await sleep(1500)
-  const backLabel = await ev(`return document.querySelector('.real-book-page-label')?.textContent || '';`)
+  await waitLabelPage(pageNumberOf(beforeLabel))
+  await waitBookIdle()
+  await sleep(200)
+  const backLabel = await labelNow()
   // 双页摊开：正向翻一张 +2（1 → 3），反向翻一张 -2（3 → 1），所以回到 beforeLabel。
   // 总页数会在字体分片加载后重排（例如 3 → 5），只比当前页号，不比整串。
   check('反向翻页落定回到原页', pageNumberOf(backLabel) === pageNumberOf(beforeLabel), JSON.stringify({ beforeLabel, beforeBackLabel, backLabel }))
@@ -267,7 +301,6 @@ try {
   // 拖页：手指按住外缘拉纸。飞页正文必须贴着纸面一起弯（matrix3d），
   // 正反面都要印着字；半程松手弹回、越过阈值落定。
   const hitRect = () => ev(`const r = document.querySelector('.real-book-webgl-hit')?.getBoundingClientRect(); return r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;`)
-  const labelNow = () => ev(`return document.querySelector('.real-book-page-label')?.textContent || '';`)
   const beginPeel = async (direction) => {
     const r = await hitRect()
     const y = Math.round(r.top + r.height / 2)
@@ -292,7 +325,8 @@ try {
   const peelBaseline = await labelNow()
   let peel = await beginPeel(1)
   let endX = await peelTo(peel, 70)
-  await sleep(250)
+  await waitFor(`window.__rbBookProbe?.()?.busy === true`, 5000)
+  await sleep(150)
   // 参考站的飞行页正文在页面纹理里（BookModel 用 LeafMesh 双面贴图），
   // DOM 只做透明选字层；所以这里查书体状态与页码，不再查 .real-book-flip-line。
   const heldBook = await ev(`return window.__rbBookProbe?.() ?? null;`)
@@ -300,33 +334,43 @@ try {
   check('拖页半程页码不提前提交', pageNumberOf(await labelNow()) === pageNumberOf(peelBaseline), JSON.stringify({ peelBaseline, now: await labelNow() }))
   await shot('webgl-drag-hold.png')
   await releasePeel(endX, peel.y)
-  await sleep(900)
+  await waitBookIdle()
+  await sleep(250)
   const afterCancel = await labelNow()
   check('拖页不到阈值松手：纸弹回、页码不动', pageNumberOf(afterCancel) === pageNumberOf(peelBaseline), JSON.stringify({ peelBaseline, afterCancel }))
 
+  // 拖到书脊附近（约半张纸宽）：位置本身就越过 46% 落定阈值，不依赖松手瞬间的甩速。
   peel = await beginPeel(1)
-  endX = await peelTo(peel, 300)
+  endX = await peelTo(peel, 420)
+  await waitFor(`window.__rbBookProbe?.()?.busy === true`, 5000)
   await releasePeel(endX, peel.y)
-  await sleep(1200)
+  await waitLabelPage(pageNumberOf(peelBaseline) + 2)
+  await waitBookIdle()
+  await sleep(200)
   const afterForward = await labelNow()
   check('拖页越过阈值落定：正向翻一页', pageNumberOf(afterForward) === pageNumberOf(peelBaseline) + 2, JSON.stringify({ peelBaseline, afterForward }))
 
   peel = await beginPeel(-1)
   endX = await peelTo(peel, 80)
-  await sleep(200)
+  await waitFor(`window.__rbBookProbe?.()?.busy === true`, 5000)
+  await sleep(150)
   const backHeld = await ev(`return window.__rbBookProbe?.() ?? null;`)
   check('往回拖页时书体处于翻页状态', backHeld?.busy === true, JSON.stringify(backHeld))
-  endX = await peelTo(peel, 300)
+  endX = await peelTo(peel, 420)
   await releasePeel(endX, peel.y)
-  await sleep(1200)
+  await waitLabelPage(pageNumberOf(peelBaseline))
+  await waitBookIdle()
+  await sleep(200)
   const afterBack = await labelNow()
   check('往回拖页落定：回到原页', pageNumberOf(afterBack) === pageNumberOf(peelBaseline), JSON.stringify({ peelBaseline, afterBack }))
 
   // 合上 / 打开移入视角面板。
   await expandDock()
   await click(`document.querySelector('[data-rb-action="view"]')`)
+  await waitFor(`Boolean(document.querySelector('.reader-bottombar [aria-label="合上书籍"]'))`, 5000)
   await click(`document.querySelector('.reader-bottombar [aria-label="合上书籍"]')`)
-  await sleep(1200)
+  await waitFor(`Boolean(document.querySelector('.reader-bottombar [aria-label="打开书籍"]'))`, 12000)
+  await sleep(300)
   const closed = await ev(`return {
     canvas: Boolean(document.querySelector('.real-book-webgl-canvas')),
     openButton: Boolean(document.querySelector('.reader-bottombar [aria-label="打开书籍"]')),
@@ -334,7 +378,9 @@ try {
   check('WebGL 合上书籍', closed.canvas && closed.openButton, JSON.stringify(closed))
   await shot('webgl-closed.png')
   await click(`document.querySelector('.reader-bottombar [aria-label="打开书籍"]')`)
-  await sleep(1200)
+  await waitFor(`Boolean(document.querySelector('.reader-bottombar [aria-label="合上书籍"]'))`, 12000)
+  await waitBookIdle()
+  await sleep(300)
 
   // 视角与纸面各归其位。
   const viewPanel = await ev(`return {
@@ -344,8 +390,8 @@ try {
   };`)
   check('视角集中提供预设、适配和全屏', viewPanel.pitch === 3 && viewPanel.fit && viewPanel.fullscreen, JSON.stringify(viewPanel))
   await click(`[...document.querySelectorAll('.bottom-panel button')].find((b) => b.textContent.trim() === '斜视')`)
-  await click(`document.querySelector('[data-rb-action="font"]')`)
-  await click(`document.querySelector('[data-appearance-tab="paper"]')`)
+  const appearance = await openAppearance('paper')
+  check('能从「更多 → 排版」打开外观面板', !appearance?.error, JSON.stringify(appearance))
   const panel = await ev(`return {
     desk: document.querySelectorAll('[aria-label="书桌材质"] button').length,
     endpaper: document.querySelectorAll('[aria-label="衬纸颜色"] button').length,
@@ -368,9 +414,9 @@ try {
     check(`更多菜单有「${label}」`, more?.buttons?.includes(label), JSON.stringify(more?.buttons))
   }
   const tools = await ev(`return [...document.querySelectorAll('.rb-tool')].map((b) => b.getAttribute('aria-label'));`)
-  check('常用功能文字直接可见', JSON.stringify(tools) === JSON.stringify(['目录', '搜索', '标记', '听书', 'AI 助手', '外观', '视角', '更多']), JSON.stringify(tools))
+  check('常用功能文字直接可见', JSON.stringify(tools) === JSON.stringify(['目录', '搜索', '标记', '听书', 'AI 助手', '视角', '更多']), JSON.stringify(tools))
   await shot('webgl-more.png')
-  await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true;`)
+  await ev(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true;`)
   await sleep(400)
 
   // 听书面板从工具坞上方展开，Esc 返回入口，不再留在隐藏顶栏。
@@ -379,7 +425,7 @@ try {
     const r = p?.getBoundingClientRect(); const b = bar?.getBoundingClientRect();
     return { host: Boolean(p?.closest('#real-book-panel-host')), visible: !!r && r.top >= 0 && r.bottom <= b.top, title: p?.textContent.includes('听书') };`)
   check('听书面板可见且定位在工具坞上方', ttsPanel.host && ttsPanel.visible && ttsPanel.title, JSON.stringify(ttsPanel))
-  await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true;`)
+  await ev(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true;`)
   const ttsClosed = await ev(`return { closed: !document.querySelector('.real-book-tool-panel'), focus: document.activeElement?.getAttribute('data-rb-action') };`)
   check('Esc 关闭听书并还原入口焦点', ttsClosed.closed && ttsClosed.focus === 'tts', JSON.stringify(ttsClosed))
 
@@ -387,8 +433,7 @@ try {
   for (const [width, height] of [[1440, 900], [900, 700], [640, 620], [420, 540], [900, 420]]) {
     await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     await sleep(300)
-    await expandDock()
-    await click(`document.querySelector('[data-rb-action="font"]')`)
+    await openAppearance('paper')
     await sleep(250)
     const layout = await ev(`const bar = document.querySelector('.reader-bottombar'); const panel = document.querySelector('.bottom-panel');
       const r = bar?.getBoundingClientRect(); const p = panel?.getBoundingClientRect();
