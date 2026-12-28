@@ -101,6 +101,26 @@ describe('importEpub', () => {
     expect(ch1.body).not.toContain('<head>')
   })
 
+  it('按 EPUB3 同文件锚点拆章，保留短后记和首锚点前的文字', async () => {
+    const src = join(dir, 'fragments.epub')
+    const zip = new JSZip()
+    zip.file('META-INF/container.xml', CONTAINER)
+    zip.file('OEBPS/content.opf', OPF.replace('href="toc.ncx"', 'href="toc/contents.xhtml" properties="nav"'))
+    zip.file('OEBPS/toc/contents.xhtml', '<nav epub:type="toc"><a href="../ch1.xhtml#one"><span>第一章</span></a><a href="../ch1.xhtml#two">第二章</a><a href="../ch2.xhtml">后记</a></nav>')
+    zip.file('OEBPS/ch1.xhtml', '<body>题记<h2 id="one">第一章</h2><p>甲</p><h2 id="two">第二章</h2><p>乙</p></body>')
+    zip.file('OEBPS/ch2.xhtml', '<p>写于初夏。</p>')
+    await writeFile(src, await zip.generateAsync({ type: 'nodebuffer' }))
+    const { bookId } = await importEpub(src)
+    const book = await loadBook(bookId)
+    expect(book.chapters.map(c => c.title)).toEqual(['第一章', '第二章', '后记'])
+    const bodies = await Promise.all(book.chapters.map(async c => JSON.parse(await readFile(join(dir, bookId, c.file), 'utf8')).body))
+    expect(bodies[0]).toContain('题记')
+    expect(bodies[0]).toContain('甲')
+    expect(bodies[0]).not.toContain('乙')
+    expect(bodies[1]).toContain('乙')
+    expect(bodies[2]).toBe('写于初夏。')
+  })
+
   it('把 EPUB 内的图片抽到 images/，正文留 [图] 标记', async () => {
     // 1×1 透明 PNG：宽高能从文件头读出来，够验证抽取与标记。
     const png = Buffer.from(
