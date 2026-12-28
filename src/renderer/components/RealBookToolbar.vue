@@ -3,6 +3,8 @@ defineProps<{
   chapterTitle: string
   page: number
   pageCount: number
+  /** 整本页码文案（分批窗口只有这一批的页数，印「/ N 页」会谎报全章页数）。 */
+  pageLabel?: string
   percent: number
   active: string | null
   listening: boolean
@@ -28,7 +30,7 @@ const tools = [
       <span class="rb-chapter" :title="chapterTitle">{{ chapterTitle || '正在打开章节…' }}</span>
       <div class="rb-pages" role="group" aria-label="翻页">
         <button type="button" class="rb-control" aria-label="上一页" title="上一页" @click="emit('action', 'prev')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg></button>
-        <span class="rb-page-number">第 {{ page + 1 }} / {{ Math.max(1, pageCount) }} 页</span>
+        <span class="rb-page-number">{{ pageLabel || `第 ${page + 1} / ${Math.max(1, pageCount)} 页` }}</span>
         <button type="button" class="rb-control" aria-label="下一页" title="下一页" @click="emit('action', 'next')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6" /></svg></button>
       </div>
       <button type="button" class="rb-control rb-progress-entry" data-rb-action="progress" aria-label="进度" :aria-expanded="active === 'progress'" :class="{ active: active === 'progress' }" @click="emit('action', 'progress')"><span>进度 {{ percent }}%</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>

@@ -38,6 +38,11 @@ interface MountOptions {
   showNotes?: boolean
   handwritingFont?: 'none' | 'kai' | 'xingshu'
   bookId?: string
+  /** 版式：`sheet` 走瞬间换页，省掉飞页动画的等待 */
+  variant?: 'book' | 'sheet'
+  /** 页表只是章内一批（超长章分批）：末页/首页翻页改发 batch 事件 */
+  batchHead?: boolean
+  batchTail?: boolean
 }
 
 async function mountStage(options: MountOptions = {}) {
@@ -67,6 +72,9 @@ async function mountStage(options: MountOptions = {}) {
       showNotes: showNotes.value,
       handwritingFont: options.handwritingFont ?? 'none',
       bookId: options.bookId ?? '',
+      variant: options.variant ?? 'book',
+      batchHead: options.batchHead ?? false,
+      batchTail: options.batchTail ?? false,
       'onUpdate:anchor': (anchor: unknown) => events.push({ type: 'anchor', payload: anchor }),
       'onUpdate:page': (page: number) => events.push({ type: 'page', payload: page }),
       'onUpdate:page-count': (count: number) => events.push({ type: 'page-count', payload: count }),
@@ -76,6 +84,10 @@ async function mountStage(options: MountOptions = {}) {
       },
       'onEditNote': (id: string) => events.push({ type: 'edit-note', payload: id }),
       onBack: () => events.push({ type: 'back', payload: null }),
+      onNextChapter: () => events.push({ type: 'next-chapter', payload: null }),
+      onPrevChapter: () => events.push({ type: 'prev-chapter', payload: null }),
+      'onBatchForward': () => events.push({ type: 'batch-forward', payload: null }),
+      'onBatchBackward': () => events.push({ type: 'batch-backward', payload: null }),
     }),
   })
   app.mount(host)
@@ -388,6 +400,55 @@ describe('RealBookStage（真实书籍舞台）', () => {
     const right = document.querySelectorAll('.real-book-block-right i')
     expect(left.length).toBeGreaterThanOrEqual(3)
     expect(right).toHaveLength(0)
+    app.unmount()
+  })
+
+  it('分批窗口：末页往后翻发 batch-forward，不当成章末去换章', async () => {
+    // 分批窗口的末页只是这一批的末页：发 next-chapter 会让读者在章中间跳到下一章。
+    const { app, events, stage } = await mountStage({ variant: 'sheet', batchTail: true })
+    for (let i = 0; i < 40 && stage.hasNextPage; i += 1) {
+      stage.nextPage()
+      await nextTick()
+    }
+    expect(stage.hasNextPage).toBe(false)
+    events.length = 0
+    stage.nextPage()
+    await nextTick()
+    expect(events.filter((event) => event.type === 'batch-forward')).toHaveLength(1)
+    expect(events.some((event) => event.type === 'next-chapter')).toBe(false)
+    app.unmount()
+  })
+
+  it('末页往后翻：不是分批窗口时照旧换章', async () => {
+    const { app, events, stage } = await mountStage({ variant: 'sheet' })
+    for (let i = 0; i < 40 && stage.hasNextPage; i += 1) {
+      stage.nextPage()
+      await nextTick()
+    }
+    expect(stage.hasNextPage).toBe(false)
+    events.length = 0
+    stage.nextPage()
+    await nextTick()
+    expect(events.filter((event) => event.type === 'next-chapter')).toHaveLength(1)
+    expect(events.some((event) => event.type === 'batch-forward')).toBe(false)
+    app.unmount()
+  })
+
+  it('分批窗口：首页往回翻发 batch-backward，批首之前还有正文', async () => {
+    const { app, events, stage } = await mountStage({ variant: 'sheet', batchHead: true })
+    events.length = 0
+    stage.prevPage()
+    await nextTick()
+    expect(events.filter((event) => event.type === 'batch-backward')).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('第一批首页往回翻：没有上一批，什么也不发', async () => {
+    const { app, events, stage } = await mountStage({ variant: 'sheet' })
+    events.length = 0
+    stage.prevPage()
+    await nextTick()
+    expect(events.some((event) => event.type === 'batch-backward')).toBe(false)
     app.unmount()
   })
 

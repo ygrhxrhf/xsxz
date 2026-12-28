@@ -128,6 +128,18 @@ const props = withDefaults(defineProps<{
   pitch?: number
   /** 每次换章/重进递增：即使锚点没变也要重新落位 */
   restoreToken?: number
+  /**
+   * 页表只是章内一批（超长章分批）：末页翻过去不是换章，交给父级接着喂下一批。
+   * 为 true 时「下一页」在末页改发 `batch-forward`，而不是 `next-chapter`。
+   */
+  batchTail?: boolean
+  /** 同上但方向相反：首页往回翻改发 `batch-backward`，而不是什么都不做。 */
+  batchHead?: boolean
+  /**
+   * 是否让竖排页表带章题。默认带；分批时只有第一批带，
+   * 否则每换一批都会重排一张「章名大标题」页。
+   */
+  chapterHeading?: boolean
   /** 整本书正文字符数：决定这本书的基础厚度。 */
   totalChars?: number
   /** 整本书阅读进度（0–1）：决定左右两侧厚度分配。 */
@@ -204,6 +216,9 @@ const props = withDefaults(defineProps<{
   startAnchor: null,
   startRatio: 0,
   restoreToken: 0,
+  batchTail: false,
+  batchHead: false,
+  chapterHeading: true,
   theme: 'paper',
   showToolbar: true,
   backVisible: true,
@@ -245,6 +260,10 @@ const emit = defineEmits<{
   (event: 'select-range', range: CrossSelectionRange): void
   (event: 'next-chapter'): void
   (event: 'prev-chapter'): void
+  /** 分批窗口：末页继续往后翻（父级换下一批，不换章）。 */
+  (event: 'batch-forward'): void
+  /** 分批窗口：首页继续往回翻（父级换上一批）。 */
+  (event: 'batch-backward'): void
   (event: 'clear-selection'): void
   /** 左上角圆形返回键：回到书库 */
   (event: 'back'): void
@@ -714,9 +733,34 @@ let rebuildPending = false
 
 /** 待落位：换章后要回到旧位置，等页表重排完再执行。 */
 let pendingRestore = false
+/** 落位锚点不在当前页表时允许再等一次重排（换批的段落 props 晚一拍到达）；0 表示还没等过。 */
+let restoreWaitRebuilds = 0
+
+/**
+ * 锚点这一段是否已经在当前页表里（连排窗口按合并下标算）。
+ *
+ * 分批窗口换批时父层先换段落、再抬 restoreToken，两侧谁先落地不确定：
+ * token 先到时舞台手里还是上一批的段落，此时按锚点落位必然找不到这一段。
+ */
+function anchorInPageTable(anchor: RealBookAnchor): boolean {
+  if (continuousWindow.value) return mergedIndexForOriginal(anchor.paragraph, anchor.chapterId) >= 0
+  return inputIndexOf(anchor.paragraph) >= 0
+}
 
 function applyRestore(): void {
   if (!pendingRestore) return
+  // 目标段还不在页表里：含它的那一批还没到，先别清标记、也别退回页首——
+  // 清掉标记会让下一次重排走「沿用旧页锚点」，旧页锚点（换批后常是第 0 段）
+  // 会被父层当成「读者回到章首」而把窗口滑回去。
+  if (props.startAnchor && !anchorInPageTable(props.startAnchor) && restoreWaitRebuilds < 3) {
+    // 含这一段的那一批还没到（父层先换批、再抬 restoreToken，同帧落地时顺序不定）。
+    // 先别清标记、也别退回页首：清掉标记会让下一次重排走「沿用旧页锚点」，
+    // 而旧页锚点（换批后常常是第 0 段）会被父层当成「读者回到章首」把窗口滑回去。
+    // 等有限次重排，等不到就按现有页表落位，别把舞台卡在「待落位」上。
+    restoreWaitRebuilds += 1
+    return
+  }
+  restoreWaitRebuilds = 0
   pendingRestore = false
   if (props.startAnchor) {
     goToAnchor(props.startAnchor)
@@ -847,7 +891,8 @@ function rebuildVerticalPages(): void {
       })),
     })) ?? [{
       chapterId: props.currentChapterId || 'chapter',
-      title: props.chapterTitle,
+      // 分批窗口只有第一批带章题：每换一批都重排一张章名大标题页会很跳。
+      title: props.chapterHeading ? props.chapterTitle : '',
       paragraphs: props.paragraphs.map((text, index) => ({ text, paragraph: props.paragraphIndexes[index] ?? index, inputIndex: index })),
     }]
     const notes = !props.showNotes ? [] : props.verticalNotes ?? props.notes.map((note) => ({ ...note, chapterId: props.currentChapterId || 'chapter' }))
@@ -873,6 +918,13 @@ function rebuildVerticalPages(): void {
     verticalLayoutError.value = ''
     verticalLayout.value = { ...result, font: { em, columnWidth, family, fontEpoch } }
     pages.value = result.pages
+    // e2e 探针：分批窗口只能靠「这一批覆盖哪些原始段」判断，页面文字层读不出段落边界。
+    ;(window as unknown as Record<string, unknown>).__rbVertProbe = {
+      pages: result.pages.length,
+      paragraphs: props.paragraphIndexes.length,
+      first: props.paragraphIndexes[0] ?? -1,
+      last: props.paragraphIndexes[props.paragraphIndexes.length - 1] ?? -1,
+    }
     if (pendingRestore) applyRestore()
     else if (oldAnchor) goToAnchor(oldAnchor)
     else currentPage.value = alignPageIndex(currentPage.value)
@@ -975,6 +1027,9 @@ function anchorOf(page: RealBookPage | undefined): RealBookAnchor | null {
 }
 
 function syncAnchor(): void {
+  // 落位未落地时当前页还是旧页表的页：此时报出的锚点是旧位置（换批后常常是「新批第 0 段」），
+  // 父层会把它当成「读者回到章首」而把批次迁回去。等 applyRestore 落位后再报。
+  if (pendingRestore) return
   const index = verticalBook.value && !phone.value && currentPage.value > 0 ? currentPage.value - 1 : currentPage.value
   const anchor = anchorOf(pages.value[index])
   if (anchor) {
@@ -1183,6 +1238,32 @@ function stopFlipAnimation(): void {
   flipFrameAt = 0
 }
 
+/**
+ * 页表翻到头：章内分批时交给父级换批，否则才换章。
+ *
+ * 分批窗口的末页不是章末，直接发 `next-chapter` 会让读者在章中间跳到下一章。
+ */
+function forwardPastLastPage(): void {
+  emit(props.batchTail ? 'batch-forward' : 'next-chapter')
+}
+
+/** 页表翻到首页：分批窗口里往回换一批；第一批到头就什么都不做。 */
+function backwardPastFirstPage(): void {
+  if (props.batchHead) emit('batch-backward')
+}
+
+/**
+ * WebGL 书体自己翻到第一页时发 `prev-chapter`：分批窗口里改成换上一批，
+ * 否则照旧交给父级换上一章（WebGL 本来就有这个行为，不能顺手删掉）。
+ */
+function onWebglPrevChapter(): void {
+  if (props.batchHead) {
+    emit('batch-backward')
+    return
+  }
+  emit('prev-chapter')
+}
+
 function nextPage(): void {
   // WebGL：书体与飞页由参考站 BookModel 自己推进，父层只接收落定后的页。
   // 不在翻页前赶着排下一页：排页会改 pageCount、重建书体，把正在起的飞页吞掉。
@@ -1201,8 +1282,8 @@ function nextPage(): void {
   if (!instantFlip() && flips.value.length < maxFlipRuns()) {
     const target = flipTargetFor(1)
     if (target === null) {
-      // 链上已经到本章最后一页：把「下一页」交给父组件换下一章。
-      if (!flips.value.length) emit('next-chapter')
+      // 链上已经到本章最后一页：把「下一页」交给父组件换下一章（分批窗口里是换下一批）。
+      if (!flips.value.length) forwardPastLastPage()
       return
     }
     if (startFlipRun(1, target)) return
@@ -1210,7 +1291,7 @@ function nextPage(): void {
   if (instantFlip()) {
     // 减动效 / 书页版式没有飞页：直接换页（goToPage 自己会走瞬间分支）。
     if (!hasNextPage.value) {
-      emit('next-chapter')
+      forwardPastLastPage()
       return
     }
     goToPage(currentPage.value + advance.value, true)
@@ -1221,16 +1302,31 @@ function nextPage(): void {
 
 function prevPage(): void {
   if (effectiveRenderer.value) {
+    // 分批窗口的批首不是章首：参考站书体在第一叶往回翻会「合上书」，
+    // 而这里后面还有上一批正文，必须换批而不是合书。
+    if (props.batchHead && currentPage.value <= 0) {
+      emit('batch-backward')
+      return
+    }
     webglRef.value?.prevPage()
     return
   }
   if (!instantFlip() && flips.value.length < maxFlipRuns()) {
     const target = flipTargetFor(-1)
-    // 已经在第一页：没有可往回翻的页，什么也不做（不要留在队列里反复触发）。
-    if (target === null) return
+    // 已经在第一页：没有可往回翻的页（分批窗口里交给父级换上一批），
+    // 不要留在队列里反复触发。
+    if (target === null) {
+      backwardPastFirstPage()
+      return
+    }
     if (startFlipRun(-1, target)) return
   }
   if (instantFlip()) {
+    // 竖排是一页一页瞬间换的，`goToPage` 会把负页码夹回 0——先判断再走。
+    if (currentPage.value <= 0) {
+      backwardPastFirstPage()
+      return
+    }
     goToPage(currentPage.value - advance.value, true)
     return
   }
@@ -2285,6 +2381,7 @@ watch(() => props.restoreToken, () => {
   turnQueue.value = []
   peel.value = null
   pendingRestore = true
+  restoreWaitRebuilds = 0
   positionAnchor = null
   void nextTick(() => rebuildPages())
 })
@@ -2587,8 +2684,8 @@ defineExpose({
         @update:open="onWebglOpen"
         @spread-changed="onWebglSpreadChanged"
         @clear-selection="emit('clear-selection')"
-        @next-chapter="emit('next-chapter')"
-        @prev-chapter="emit('prev-chapter')"
+        @next-chapter="forwardPastLastPage"
+        @prev-chapter="onWebglPrevChapter"
         @page-turn="onWebglPageTurn"
         @peel-start="onPeelStart"
         @peel-progress="onPeelProgress"
