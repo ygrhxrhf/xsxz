@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch, nextTick, computed } from 'vue'
+import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch, watchEffect, nextTick, computed } from 'vue'
 import ReadingLineAid from './ReadingLineAid.vue'
 import './readingAidGutter.css'
 import { readerAxisOf, readerContentCoordinate, readerSpanOfElement, readerSpanOfRect, scrollReaderBy, setReaderScroll } from './readerAxis'
@@ -100,6 +100,12 @@ import {
   type RealBookWindow,
   type RealBookWindowChapter,
 } from './realBookWindow'
+import {
+  REALBOOK_BATCH_SIZE,
+  realBookBatchBack,
+  realBookBatchFollow,
+  realBookBatchWindow,
+} from './realBookBatchWindow'
 import RealBookStage from './RealBookStage.vue'
 import type { RealBookAnchor } from './realBookPager'
 import {
@@ -1091,6 +1097,9 @@ const inlineNoteRevealToken = ref(0)
 function revealRealBookNote(id: string) {
   if (!id) return
   showInlineNotes.value = true
+  // 分批窗口里批注卡片只在本批内排得出来：先把批次迁到它所在的段，再让舞台定位。
+  const note = realBookBatchedChapter.value ? realBookInlineNotes.value.find((item) => item.id === id) : undefined
+  if (note) gotoRealBookAnchor({ paragraph: note.paragraph, offset: note.offset })
   inlineNoteRevealId.value = id
   inlineNoteRevealToken.value += 1
 }
@@ -1589,6 +1598,147 @@ const pendingRealBookAnchor = ref<RealBookAnchor | null>(null)
 const realBookVisibleParas = computed(() => visibleParaIndexes.value)
 const realBookParagraphTexts = computed(() => realBookVisibleParas.value.map((index) => paras.value[index] ?? ''))
 
+// —— 竖排超长章分批窗口 ——
+// 竖排页表是整章同步排的，超长章（几百上千段）一次性交给舞台会拖长打开时间、页表常驻内存也线性涨。
+// 超过一批段数时只把当前批（约 REALBOOK_BATCH_SIZE 段）喂给舞台；读到批尾按锚点自动前移、
+// 往回翻到批首自动后移，位置靠原段落锚点回位（与进度、划线、批注同一套坐标）。
+const realBookBatchedChapter = computed(
+  () =>
+    isRealBook.value &&
+    realBookTextOrientation.value === 'vertical' &&
+    realBookParagraphTexts.value.length > REALBOOK_BATCH_SIZE,
+)
+/** 当前批起点（可见段落列表下标，不是原段落号）。 */
+const realBookBatchStart = ref(0)
+
+/** 原段落号在可见段落列表（升序）里的下标；找不到返回 -1。 */
+function realBookVisibleIndexFor(paragraph: number): number {
+  const list = realBookVisibleParas.value
+  let low = 0
+  let high = list.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (list[middle]! < paragraph) low = middle + 1
+    else high = middle
+  }
+  return low < list.length && list[low] === paragraph ? low : -1
+}
+
+/** 锚点跟随：踩到批尾阈值或跳出当前批时把批次迁到锚点附近（同步按原段落号定位）。 */
+function followRealBookBatch(paragraph: number, allowBackward = true): void {
+  if (!realBookBatchedChapter.value) return
+  const visible = realBookVisibleIndexFor(paragraph)
+  if (visible < 0) return
+  // 舞台报上来的锚点永远取自当前页表，只可能落在窗内或（重排途中）落在旧页的位置。
+  // 后一种不能当成「读者往回翻」——否则换批瞬间会被旧页锚点一路滑回第一批。
+  if (!allowBackward && visible < realBookBatchWindow(realBookParagraphTexts.value.length, realBookBatchStart.value).start) return
+  const next = realBookBatchFollow(realBookBatchStart.value, realBookParagraphTexts.value.length, visible)
+  if (next !== null) realBookBatchStart.value = next
+}
+
+const realBookBatch = computed(() => {
+  if (!realBookBatchedChapter.value) return null
+  const win = realBookBatchWindow(realBookParagraphTexts.value.length, realBookBatchStart.value)
+  if (win.end <= win.start) return null
+  return {
+    start: win.start,
+    end: win.end,
+    paragraphs: realBookParagraphTexts.value.slice(win.start, win.end),
+    paragraphIndexes: realBookVisibleParas.value.slice(win.start, win.end),
+  }
+})
+/** 批首之前还有正文：舞台在首页往回翻时要换上一批，而不是什么都不做。 */
+const realBookBatchHead = computed(() => !!realBookBatch.value && realBookBatch.value.start > 0)
+/** 批尾之后还有正文：舞台在末页往后翻时要换下一批，而不是换章。 */
+const realBookBatchTail = computed(
+  () => !!realBookBatch.value && realBookBatch.value.end < realBookVisibleParas.value.length,
+)
+
+/**
+ * 真实书籍落位：分批窗口里先把批次迁到锚点附近，再让舞台带新段落重排后按锚点落位。
+ *
+ * 批次没动就直接交给舞台翻页——重排整批比翻一页贵得多。
+ */
+function gotoRealBookAnchor(anchor: RealBookAnchor): void {
+  const stage = realBookStageRef.value
+  if (!stage) {
+    realBookRestoreAnchor.value = anchor
+    return
+  }
+  if (!realBookBatchedChapter.value) {
+    stage.goToAnchor(anchor)
+    return
+  }
+  const before = realBookBatchStart.value
+  followRealBookBatch(anchor.paragraph)
+  if (realBookBatchStart.value === before) {
+    stage.goToAnchor(anchor)
+    return
+  }
+  // 批次刚迁：舞台手里的旧页表没有这一段，等新批次重排完再落位。
+  realBookRestoreAnchor.value = anchor
+  realBookRestoreToken.value += 1
+}
+
+/** 舞台在批末继续往后翻：窗口整体前移一窗，落到旧批之后的第一段。 */
+function onRealBookBatchForward(): void {
+  const batch = realBookBatch.value
+  if (!batch || batch.end >= realBookVisibleParas.value.length) return
+  const next = realBookBatchFollow(realBookBatchStart.value, realBookVisibleParas.value.length, batch.end)
+  if (next === null) return
+  realBookBatchStart.value = next
+  const paragraph = realBookVisibleParas.value[batch.end]
+  if (paragraph === undefined) return
+  realBookRestoreAnchor.value = { paragraph, offset: 0 }
+  realBookRestoreToken.value += 1
+}
+
+/** 舞台在批首继续往回翻：窗口后移一窗，落到旧批首之前那一段的段末。 */
+function onRealBookBatchBackward(): void {
+  const batch = realBookBatch.value
+  if (!batch || batch.start <= 0) return
+  const next = realBookBatchBack(realBookBatchStart.value, realBookVisibleParas.value.length)
+  if (next === null) return
+  const paragraph = realBookVisibleParas.value[batch.start - 1]
+  if (paragraph === undefined) return
+  realBookBatchStart.value = next
+  realBookRestoreAnchor.value = { paragraph, offset: (paras.value[paragraph] ?? '').length }
+  realBookRestoreToken.value += 1
+}
+
+/** 舞台只拿当前批的批注：竖排分页遇到批外批注会因找不到锚点整章失败。 */
+const realBookStageNotes = computed(() => {
+  const batch = realBookBatch.value
+  if (!batch) return realBookInlineNotes.value
+  const inBatch = new Set(batch.paragraphIndexes)
+  return realBookInlineNotes.value.filter((note) => inBatch.has(note.paragraph))
+})
+
+/** 顶栏页码：分批窗口的「总页数」只是这一批的页数，读成全书页数会误导，只报当前页。 */
+const realBookPageLabel = computed(() =>
+  realBookBatchedChapter.value
+    ? `第 ${realBookPage.value + 1} 页`
+    : `第 ${realBookPage.value + 1} / ${Math.max(1, realBookPageCount.value)} 页`,
+)
+
+/** 换书/换章把批次收回章首（进度/跳转恢复会再按锚点迁批）。 */
+watch([() => book.value?.id, () => currentChapter.value?.id], () => {
+  realBookBatchStart.value = 0
+})
+
+// e2e 探针：分批窗口的边界只有 Reader 知道——舞台只看到「一批段落」，
+// 看不出这一批在整章里的位置，页数也只是一个批的页数。
+watchEffect(() => {
+  ;(window as unknown as Record<string, unknown>).__rbBatchProbe = {
+    batched: realBookBatchedChapter.value,
+    start: realBookBatch.value?.start ?? -1,
+    end: realBookBatch.value?.end ?? -1,
+    total: realBookVisibleParas.value.length,
+    anchor: realBookAnchor.value?.paragraph ?? -1,
+    page: realBookPage.value,
+  }
+})
+
 // —— 真实书籍「整本连排」：把包含当前章的一段连续已下载章合成一本物理书，翻页跨章不停顿 ——
 const realBookContinuous = ref(localStorage.getItem(REALBOOK_CONT_KEY) !== '0')
 function setRealBookContinuous(on: boolean): void {
@@ -1631,6 +1781,7 @@ const realBookContinuousActive = computed(
   () =>
     supportsRealBookWindow.value &&
     realBookContinuous.value &&
+    !realBookBatchedChapter.value &&
     !!realBookWindow.value &&
     realBookWindow.value.length > 1,
 )
@@ -1638,10 +1789,18 @@ const mergedRealBook = computed(() =>
   realBookContinuousActive.value && realBookWindow.value ? mergedWindowParagraphs(realBookWindow.value) : null,
 )
 const effectiveRealBookParagraphs = computed<string[]>(() =>
-  mergedRealBook.value ? mergedRealBook.value.paragraphs : realBookParagraphTexts.value,
+  mergedRealBook.value
+    ? mergedRealBook.value.paragraphs
+    : realBookBatch.value
+      ? realBookBatch.value.paragraphs
+      : realBookParagraphTexts.value,
 )
 const effectiveRealBookParagraphIndexes = computed<number[]>(() =>
-  mergedRealBook.value ? mergedRealBook.value.paragraphIndexes : realBookVisibleParas.value,
+  mergedRealBook.value
+    ? mergedRealBook.value.paragraphIndexes
+    : realBookBatch.value
+      ? realBookBatch.value.paragraphIndexes
+      : realBookVisibleParas.value,
 )
 const effectiveRealBookWindowChapters = computed<RealBookWindowChapter[]>(() =>
   realBookContinuousActive.value && realBookWindow.value ? realBookWindow.value.chapters : [],
@@ -1684,6 +1843,13 @@ async function loadRealBookWindow(): Promise<void> {
       realBookWindowInputs.value = new Map()
       realBookWindowKey = ''
     }
+    return
+  }
+  // 超长章走章内分批窗口：不再预读相邻章拼连排窗口（整章本来就要切成批，连排没有意义）。
+  if (realBookBatchedChapter.value) {
+    realBookWindow.value = null
+    realBookWindowInputs.value = new Map()
+    realBookWindowKey = ''
     return
   }
   const bookId = book.value.id
@@ -1745,6 +1911,8 @@ async function loadRealBookWindow(): Promise<void> {
 /** 连排：当前摊开页所属章变了就路由 currentChapter/chapterBody（进度/TTS/划线/批注都跟它走）。 */
 function onRealBookAnchorUpdate(anchor: RealBookAnchor | null): void {
   realBookAnchor.value = anchor
+  // 舞台自己的锚点只往前跟随：往回迁窗只由用户动作触发（翻到批首、跳转、批注落位）。
+  if (anchor && realBookBatchedChapter.value) followRealBookBatch(anchor.paragraph, false)
   if (!anchor || !realBookContinuousActive.value) return
   const targetId = anchor.chapterId
   if (!targetId || targetId === currentChapter.value?.id) return
@@ -1756,10 +1924,18 @@ function onRealBookAnchorUpdate(anchor: RealBookAnchor | null): void {
 }
 
 watch(
-  () => [supportsRealBookWindow.value, book.value?.id, currentChapter.value?.id, chapters.value],
+  () => [supportsRealBookWindow.value, book.value?.id, currentChapter.value?.id, chapters.value, realBookBatchedChapter.value],
   () => {
     void loadRealBookWindow()
   },
+)
+// 恢复/跳转锚点落到批外时先迁批，再让舞台带新段落重排落位（同步 flush 保证与 restoreToken 同帧生效）。
+watch(
+  realBookRestoreAnchor,
+  (anchor) => {
+    if (anchor) followRealBookBatch(anchor.paragraph)
+  },
+  { flush: 'sync' },
 )
 watch(realBookContinuous, (on) => {
   if (on) void loadRealBookWindow()
@@ -3612,6 +3788,11 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
       resolveCurrentAnnotations()
       await nextTick()
       if (pagedView.value) {
+        // 回翻上一章（比例 1）没有段落锚点：分批窗口里比例会落到第一批的末页，
+        // 得先把批次放到最后一窗，页表末页才是这一章真正的结尾。
+        if (realBookBatchedChapter.value && !pendingRealBookAnchor.value && scrollRatio >= 0.999) {
+          realBookBatchStart.value = Math.max(0, realBookParagraphTexts.value.length - REALBOOK_BATCH_SIZE)
+        }
         // 分页渲染层的恢复走页表：先把锚点交给舞台，页表重排后自行落位。
         realBookRestoreAnchor.value = pendingRealBookAnchor.value
           ?? (progress && progress.paragraphIndex !== undefined
@@ -3911,8 +4092,7 @@ function jumpToTextAnchor(anchor: MindmapAnchor): void {
       chapterId: currentChapter.value?.id,
     }
     // 书台已挂载就翻到那一页；切模式途中还没挂载时登记恢复请求，页表就绪后再落位。
-    if (realBookStageRef.value) realBookStageRef.value.goToAnchor(target)
-    else realBookRestoreAnchor.value = target
+    gotoRealBookAnchor(target)
     return
   }
   scrollToParagraphOffset(anchor.paragraphIndex, anchor.paragraphOffset, 0)
@@ -5714,7 +5894,7 @@ onUnmounted(() => {
              页码只留一条隐藏文本：视觉上不占位，E2E 与测试仍能读到当前位置。
              经典 / 书页的顶栏只留语境（书名、章节）与系统项（后台任务、沉浸、书架），
              阅读工具全部住在底栏 / 竖栏与「更多」面板里。 -->
-        <span v-if="isRealBook" class="real-book-page-label" aria-hidden="true">第 {{ realBookPage + 1 }} / {{ Math.max(1, realBookPageCount) }} 页</span>
+        <span v-if="isRealBook" class="real-book-page-label" aria-hidden="true">{{ realBookPageLabel }}</span>
         <template v-if="!isRealBook">
         <div class="reader-book-title" :title="book.title">{{ book.title }}</div>
         <span v-if="isClassic && currentChapter?.title" class="classic-chapter-subtitle" :title="currentChapter.title">{{ currentChapter.title }}</span>
@@ -5929,7 +6109,7 @@ onUnmounted(() => {
             :custom-font-ready="isRealBook ? 0 : customFontReady"
             :paragraph-gap="spacingEmValues[paragraphSpacing]"
             :paragraph-indent="paragraphIndent"
-            :notes="realBookInlineNotes"
+            :notes="realBookStageNotes"
             :vertical-notes="realBookVerticalAnnotations?.notes"
             :vertical-highlights="realBookVerticalAnnotations?.highlights"
             :show-notes="showInlineNotes"
@@ -5937,6 +6117,9 @@ onUnmounted(() => {
             :start-anchor="realBookRestoreAnchor"
             :start-ratio="scrollRatioView"
             :restore-token="realBookRestoreToken"
+            :batch-head="realBookBatchHead"
+            :batch-tail="realBookBatchTail"
+            :chapter-heading="!realBookBatch || realBookBatch.start === 0"
             :reveal-note-id="inlineNoteRevealId"
             :reveal-note-token="inlineNoteRevealToken"
             @update:anchor="onRealBookAnchorUpdate($event)"
@@ -5952,6 +6135,8 @@ onUnmounted(() => {
             @clear-selection="closeSelectionTools"
             @next-chapter="nextChapter"
             @prev-chapter="prevChapter"
+            @batch-forward="onRealBookBatchForward"
+            @batch-backward="onRealBookBatchBackward"
             @back="emit('back')"
           />
         </div>
@@ -6006,6 +6191,7 @@ onUnmounted(() => {
           :chapter-title="currentChapter?.title ?? ''"
           :page="realBookPage"
           :page-count="realBookPageCount"
+          :page-label="realBookPageLabel"
           :percent="bookPercent"
           :active="realBookActiveTool"
           :listening="ttsSpeaking"
