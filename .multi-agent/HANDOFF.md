@@ -1,5 +1,13 @@
 # HANDOFF
 
+## 真实书籍超长章分批分页（2026-12-28，PR #75）
+
+- 做了：①超长竖排章（可见段数 > 320）只把当前批（`REALBOOK_BATCH_SIZE=320`）喂给 `RealBookStage`，翻到批尾/翻回批首按段落锚点自动换批（`realBookBatchFollow`/`realBookBatchBack`，LEAD=24、BACK_STEP=248 防振荡）；②Reader 接线：分批判定、批切片、批注按批过滤（批外锚点会让竖排分页 throw）、恢复/跳转落位、换章重置；③Stage：`batchHead/batchTail/chapterHeading` 闸门与 `batch-forward/batch-backward`，分批时只在第一批排章题，`pendingRestore` 期间 `syncAnchor` 不上报旧页锚点，`applyRestore` 锚点不在页表时最多等 3 次重排；④断掉换批反馈环：Reader 的锚点跟随只往前迁窗，往回迁窗只由用户动作触发；⑤分批页码只报当前页，头部与工具栏一致（新增 `RealBookToolbar.pageLabel`）；⑥新增 `scripts/realbook-long-book-e2e.mjs` 与 `npm run e2e:realbook-long-book`。
+- 已验证证据：`npm run typecheck` 通过；`npx vitest run src/renderer/pages/realBookBatchWindow.test.ts` 11 条、3 个相关文件 57 条、`src/renderer/pages/` 126 文件 / 1077 条全过；`npm run lint` 0 error；`npm run format:changed` 通过；`npm run build` 通过；`DISPLAY=:101 npm run e2e:realbook-long-book` 通过 17 项 / 失败 0 项（只喂 320 段、43 页不随章长涨、批尾换批 `0→578`、批首换批 `578→330`、搜索跳章末 `first=580..899`、批尾即章末换章到第二章、短章不分批、无渲染进程异常）。
+- 未验证项：Windows 真机 GPU 下的纹理上传时序与拖页延迟；软渲染下换批后纸面纹理约 10 秒才出字（DOM 正文层与页码即时正确，属渲染时序）；分批换批后开页奇偶可能变化（`alignPageIndex` 竖排按偶数逻辑页对齐）。
+- 计划见 `plan/realbook-long-book-batch.md`（5 步全勾）。本轮不做：分块读取 IPC 替换整章加载、纯正文纸页流/有限页缓存接线、横排分批。
+- 下一步第一条命令：`npm run plan:status`
+
 ## 真实书籍 4 套 e2e 收口（2026-12-28，PR #73）
 
 - 做了：①4 套 `realbook-*` e2e 打开书卡选择器兼容 `.shelf-recent-card`（#69 后同类锈蚀）；②annotations 外观入口改走「更多 → 排版」（工具坞已无 `data-rb-action="font"`），新增 `openRealBookAppearance` helper；③selection-pitch 删除「工具条固定视口底部」过期断言，俯仰各角度统一检查贴合真实选区下沿（与 `readerSelection.applySelPopupPosition` 现状一致）；④webgl 套：外观入口改「更多 → 排版」、工具坞文字期望收敛 7 项（与 `RealBookToolbar.ui.test.ts` 一致）、翻页/拖页改轮询书体探针与页码落定、越阈拖页拖到书脊附近（位置判据，不依赖甩速）、Escape 派发到 `document.body`（合成事件 target 为 window 时 Browse 全局 keydown 取 `closest` 会抛异常）、Linux 无 GPU 加 `--ignore-gpu-blocklist --enable-unsafe-swiftshader`（仅 linux，Windows 真机不受影响）。
