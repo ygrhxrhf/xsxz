@@ -11,7 +11,7 @@ export interface SyncAccountState {
   signedIn: boolean
   /** 显示用的账号标识（邮箱或用户名）；未登录为空串。 */
   account: string
-  /** 令牌所在存储的同步端点；未登录为空串。 */
+  /** 用户自己的同步端点；未登录或只有旧版占位地址时为空串。 */
   endpoint: string
 }
 
@@ -28,7 +28,7 @@ export interface SyncResult {
   message: string
 }
 
-/** 云同步传输的数据包：设置快照 + 站点规则 + 标注摘要。 */
+/** 云同步传输的数据包：设置白名单快照 + 站点规则。 */
 export interface SyncBundle {
   version: 1
   updatedAt: string

@@ -40,11 +40,21 @@ async function signIn() {
     message.error('请填写访问令牌')
     return
   }
+  // 没有自营同步服务：端点必须由用户填写，留空不再回落到占位地址。
+  const target = endpoint.value.trim()
+  if (!target) {
+    message.error('请填写同步端点（你自己的 HTTP 服务地址）')
+    return
+  }
+  if (!/^https?:\/\//i.test(target)) {
+    message.error('同步端点必须是 http(s) 绝对地址')
+    return
+  }
   signingIn.value = true
   try {
     const res = await window.api.sync.signIn({
       token: value,
-      endpoint: endpoint.value.trim() || undefined,
+      endpoint: target,
       account: account.value.trim() || undefined,
     })
     if (!res.ok) {
@@ -113,11 +123,14 @@ onMounted(loadStatus)
         placeholder="访问令牌（只存在本机）"
       />
       <n-input v-model:value="account" placeholder="账号标识（邮箱或用户名，可留空）" />
-      <n-input v-model:value="endpoint" placeholder="同步端点（可留空，用默认端点）" />
+      <n-input v-model:value="endpoint" placeholder="同步端点（你自己的 HTTP 服务地址，必填）" />
       <n-button type="primary" :loading="signingIn" @click="signIn">登录</n-button>
     </template>
 
     <template v-else>
+      <n-alert v-if="!state.endpoint" type="warning" :bordered="false">
+        还没有配置同步端点。请退出登录后重新填写自己的同步服务地址。
+      </n-alert>
       <n-space>
         <n-button type="primary" :loading="syncing" @click="run">立即同步</n-button>
         <n-button :loading="signingIn" @click="signOut">退出登录</n-button>

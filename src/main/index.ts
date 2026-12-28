@@ -56,6 +56,7 @@ import {
 
 import {
   getSettings,
+  normalizeSettingsUpdatePayload,
   updateSettings,
   getProxyPassword,
 } from './settings'
@@ -544,6 +545,15 @@ function registerIpc(): void {
       return res.text()
     },
     readSettings: async () => getSettings(),
+    // 云端设置走与设置页相同的落盘和联动路径；写不进去要抛给同步层，
+    // 由 sync.run 如实返回失败，不能吞掉后报成功。
+    applyRemoteSettings: async (remoteSettings) => {
+      const next = await updateSettings(normalizeSettingsUpdatePayload(remoteSettings))
+      bookOverview.settingsChanged(next.ai?.autoBookOverview !== false)
+      void aiReadingFollow.settingsChanged()
+      if (remoteSettings.proxy) await applySavedProxy()
+    },
+    isLibraryRestoring,
     credentials: createSafeStorageCredentialStore(),
     account: createAccountStore(),
   })

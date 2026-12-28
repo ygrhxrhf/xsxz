@@ -469,13 +469,15 @@
 | 频道 | 方向 | 请求 | 响应 |
 |---|---|---|---|
 | `sync.status` | invoke | 无 | `{ ok: true; state: SyncAccountState }` |
-| `sync.signIn` | invoke | `{ token: string; endpoint?: string; account?: string }` | `{ ok: true; state: SyncAccountState } \| { ok: false; message: string }` |
+| `sync.signIn` | invoke | `{ token: string; endpoint: string; account?: string }` | `{ ok: true; state: SyncAccountState } \| { ok: false; message: string }` |
 | `sync.signOut` | invoke | 无 | `{ ok: true; state: SyncAccountState }` |
 | `sync.run` | invoke | 无 | `{ ok: true; result: SyncResult } \| { ok: false; message: string }` |
 
 - 未登录也能用全部功能；`signedIn` 为 false 时 `sync.run` 返回「未登录」的中文提示，不做静默上传。
+- 项目没有自营同步服务：`endpoint` 必填，必须是 http(s) 绝对地址且不带账号密码；旧版本写入的占位地址 `https://sync.spbf.app` 视为未配置，`sync.run` 返回「同步端点未配置」并提示重新登录。
 - 令牌只存在本机（`safeStorage` 加密，与 `apiKeyEnc` 同一条路径），**不写入同步数据包，也不返回给渲染层**。
-- 同步数据包 `SyncBundle` 只含设置白名单字段与站点规则；任一字段含凭据形状（Key / token / password）时在主进程被剔除。
+- 同步数据包 `SyncBundle` 只含设置白名单字段与站点规则；任一字段含凭据形状（Key / token / password）时在主进程被剔除。云端返回的设置同样按白名单过滤，`baseUrl` / `model` / `libraryPath` 等白名单外字段不会写回本机。
+- 拉回的设置经与设置页相同的 `updateSettings` 落盘并触发概览、阅读跟随与代理联动；设置或任一规则写盘失败时 `sync.run` 返回 `{ ok: false, message }`，不报成功。
 - `sync.signOut` 只清本机令牌，不动云端已存的数据。
 - 登录与同步状态落盘在 `%APPDATA%/spbf/sync-account.json`（与 `settings.json` 同目录）。
 

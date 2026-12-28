@@ -27,3 +27,5 @@
 - 4. 质量、下载、IPC 契约及 Library 相关 137 项通过，导入书检查入口与质量检查定向 45 项通过。在线核对需手动点击，默认只读本机。
 
 - 5. 批量导入 TXT / EPUB / 文件夹：新增 LibraryImport 面板（多选、文件夹递归收集、逐本预览编码 / 章数 / 前 12 章目录 / 400 字样本、TXT 指定编码与整本一章、已在书库自动排除、本次跳过 AI、可停止后续）。`importTxt` / `importEpub` 支持 previewOnly（不建书、不落图片、不调 AI）、expectedId 校验文件未变更、existing 区分重复导入；主进程 IPC 在 preview / existing / skipAi 时不再触发概览与封面。定向新增 14 项（dialog 4、import IPC 7、LibraryImport UI 3），计划指定 suites 566 项通过；typecheck、format:changed 通过，lint 仅有存量 warning。Electron 手测留到第 7 步 build 后一起做。
+
+- 6a. 云同步先修基础（第 6 步其余未动）：去掉占位默认端点，`sync.signIn` 要求用户自己的 http(s) 端点，旧 `sync.spbf.app` 视为未配置；主进程接上 `applyRemoteSettings`（与设置页同一 `updateSettings` 路径 + 概览/阅读跟随/代理联动）；云端设置按白名单过滤，写回设置或任一规则失败时 `sync.run` 返回失败而不是成功；书库恢复期间拒绝同步。同步/规则/面板/契约定向 84 项通过，第 6 步计划 suites 71 项通过，typecheck、lint、format:changed 通过。阅读进度、书签、批注仍默认不同步，是否开启等用户确认。

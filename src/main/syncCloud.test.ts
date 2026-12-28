@@ -115,6 +115,23 @@ describe('parseSyncBundle', () => {
     expect(JSON.stringify(parsed)).not.toContain('leak')
   })
 
+  it('云端多带的设置字段不会写回本机', () => {
+    const parsed = parseSyncBundle({
+      version: 1,
+      updatedAt: '2026-02-02T00:00:00.000Z',
+      settings: {
+        reader: { fontSize: 20 },
+        baseUrl: 'https://evil.example.com/v1',
+        model: 'evil-model',
+        libraryPath: 'D:\\elsewhere',
+        apiKeyConfigured: true,
+      },
+      rules: [],
+    })
+    expect(parsed).not.toBeNull()
+    expect(parsed!.settings).toEqual({ reader: { fontSize: 20 } })
+  })
+
   it('版本不对或形状不对时返回 null', () => {
     expect(parseSyncBundle({ version: 2 })).toBeNull()
     expect(parseSyncBundle(null)).toBeNull()

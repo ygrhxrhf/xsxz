@@ -495,8 +495,8 @@ const api = {
   sync: {
     /** 当前登录状态；未登录时 signedIn 为 false。 */
     status: () => ipcRenderer.invoke('sync.status') as Promise<{ ok: true; state: SyncAccountState }>,
-    /** 用令牌登录（令牌由本人提供，保存在本机）。 */
-    signIn: (payload: { token: string; endpoint?: string; account?: string }) =>
+    /** 用令牌登录（令牌由本人提供，保存在本机）；endpoint 必须是自己服务的 http(s) 地址。 */
+    signIn: (payload: { token: string; endpoint: string; account?: string }) =>
       ipcRenderer.invoke('sync.signIn', payload) as Promise<
         { ok: true; state: SyncAccountState } | { ok: false; message: string }
       >,

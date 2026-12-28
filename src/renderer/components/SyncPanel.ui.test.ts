@@ -96,6 +96,32 @@ describe('SyncPanel（账号与云同步）', () => {
     app.unmount()
   })
 
+  it('同步端点为空时不发登录请求', async () => {
+    const api = installApi()
+    const app = await mountPanel()
+
+    const [token] = inputs()
+    token!.value = 'tok-1'
+    token!.dispatchEvent(new Event('input', { bubbles: true }))
+
+    buttonByText('登录')!.click()
+    await nextTick(); await flush(); await nextTick()
+
+    expect(api.sync.signIn).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('请填写同步端点')
+    app.unmount()
+  })
+
+  it('已登录但端点为空时提示重新登录填写', async () => {
+    installApi({
+      status: vi.fn(async () => ({ ok: true, state: { ...SIGNED_IN, endpoint: '' } })),
+    })
+    const app = await mountPanel()
+
+    expect(document.body.textContent).toContain('还没有配置同步端点')
+    app.unmount()
+  })
+
   it('登录成功：状态切到已登录，令牌输入框清空', async () => {
     const api = installApi()
     const app = await mountPanel()
@@ -127,9 +153,11 @@ describe('SyncPanel（账号与云同步）', () => {
     installApi({ signIn: vi.fn(async () => ({ ok: false, message: '令牌无效' })) })
     const app = await mountPanel()
 
-    const token = inputs()[0]!
-    token.value = 'bad'
-    token.dispatchEvent(new Event('input', { bubbles: true }))
+    const [token, , endpoint] = inputs()
+    token!.value = 'bad'
+    token!.dispatchEvent(new Event('input', { bubbles: true }))
+    endpoint!.value = 'https://sync.example.com'
+    endpoint!.dispatchEvent(new Event('input', { bubbles: true }))
     buttonByText('登录')!.click()
     await nextTick(); await flush(); await nextTick()
 

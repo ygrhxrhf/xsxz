@@ -666,12 +666,13 @@
 {
   "version": 1,
   "account": "<账号标识>",
-  "endpoint": "https://sync.spbf.app",
+  "endpoint": "https://sync.example.com",
   "tokenEnc": "<safeStorage 密文>"
 }
 ```
 
 - `account` 与 `endpoint` 是明文的登录状态；`tokenEnc` 是 `safeStorage` 加密后的令牌，**只在主进程可解**，不返回渲染层、不写进同步数据包。
+- `endpoint` 必须是用户自己的 http(s) 服务地址，没有内置默认值；旧文件里的 `https://sync.spbf.app` 视为未配置。
 - `sync.signOut` 只清本机令牌与登录状态，不动云端已存的数据。
 - 同步数据包 `SyncBundle` 只含设置白名单字段与站点规则；任一字段名带凭据形状（Key / token / password / `*Enc`）时在主进程被剔除。书库正文、批注、书签一律不上云。
 

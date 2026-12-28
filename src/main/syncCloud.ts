@@ -97,7 +97,9 @@ export function parseSyncBundle(raw: unknown): SyncBundle | null {
   return {
     version: 1,
     updatedAt,
-    settings: stripCredentialFields(settings),
+    // 云端是不可信输入：只接受白名单设置，连 baseUrl / model / libraryPath 这类
+    // 不在同步范围里的字段也不让它写回本机。
+    settings: pickSyncSettings(settings),
     rules: dedupeRulesByHost(source.rules),
   }
 }
@@ -106,7 +108,8 @@ export function parseSyncBundle(raw: unknown): SyncBundle | null {
  * 合并云端与本机。
  *
  * 云端比本机新时以云端为准（整份替换设置快照），否则保留本机；
- * 规则按 host 合并，同 host 取更新时间更近的一份。
+ * 规则按 host 合并，同 host 以云端返回的版本为准（传输层拿到的是服务端
+ * 合并后的结果，本机上传的规则已经在里面）。
  */
 export function mergeSyncBundles(local: SyncBundle, remote: SyncBundle | null): SyncBundle {
   if (!remote) return local

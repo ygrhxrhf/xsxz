@@ -1268,7 +1268,7 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['disk'],
     params: obj({
       token: str('访问令牌；本人提供，保存在本机'),
-      endpoint: strOpt('同步端点地址；缺省用内置端点'),
+      endpoint: str('同步端点地址；必须是自己的 http(s) 服务，没有内置端点'),
       account: strOpt('显示用的账号标识'),
     }),
     result: '{ ok: true; state: SyncAccountState } 或 { ok: false, message }',
