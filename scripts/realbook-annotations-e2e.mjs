@@ -144,9 +144,35 @@ async function connect() {
 async function openFixtureBook({ waitFor, click }) {
   await waitFor(`[...document.querySelectorAll('.nav-label')].some((x) => x.textContent === '书库')`, 25000)
   await click(`[...document.querySelectorAll('.nav-btn')].find((b) => b.querySelector('.nav-label')?.textContent === '书库')`)
-  await waitFor(`document.querySelector('.book-open-area')`, 12000)
-  await click(`document.querySelector('.book-open-area')`)
+  // 有阅读进度的书只出现在书库顶部「最近在读」行（.shelf-recent-card），网格里不再重复画 .book-open-area。
+  await waitFor(`document.querySelector('.shelf-recent-card, .book-open-area')`, 12000)
+  await click(`document.querySelector('.shelf-recent-card') || document.querySelector('.book-open-area')`)
   return waitFor(`document.querySelector('.real-book-stage .real-book-para')`, 15000)
+}
+
+// 真实书籍的外观面板收在「更多 → 排版」下（工具坞不再单列「外观」按钮）。
+// 底栏收起时先点底边横条唤回工具坞，再沿着菜单进外观。
+async function openRealBookAppearance(ev, tab) {
+  return ev(`
+    if (document.querySelector('.real-book-dock')) {
+      document.querySelector('.real-book-dock').click();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    if (!document.querySelector('[data-rb-action="more"]')) return { error: 'no more button' };
+    if (!document.querySelector('.bottom-panel[aria-label="外观"]')) {
+      document.querySelector('[data-rb-action="more"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    const entry = [...document.querySelectorAll('.bottom-panel button')].find((b) => b.textContent.trim() === '排版');
+    if (!entry) return { error: 'no appearance entry' };
+    entry.click();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (${JSON.stringify(tab)}) {
+      document.querySelector('[data-appearance-tab="${tab}"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return { ok: true };
+  `)
 }
 
 async function dragPitchBy(ev, px) {
@@ -199,15 +225,12 @@ try {
   await sleep(1800)
 
   check('真实书籍书台出现', await openFixtureBook(app))
+  const opened = await openRealBookAppearance(ev, 'notes')
+  check('能打开真实书籍的批注外观面板', !opened.error, opened.error ?? '')
   const initial = await ev(`
-    document.querySelector('.real-book-dock')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    document.querySelector('[data-rb-action="font"]')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    document.querySelector('[data-appearance-tab="notes"]')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
     const pressed = document.querySelector('[aria-label="显示页内批注"]')?.getAttribute('aria-checked') || '';
     document.querySelector('.bottom-panel [aria-label="关闭面板"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
     return {
     card: document.querySelector('.real-book-note[data-note-id="anno-1"]')?.textContent || '',
     highlight: document.querySelector('.real-book-stage mark.hl-mark')?.textContent || '',
@@ -264,28 +287,21 @@ try {
 
   // 四套主题截图
   await resetPitch(ev)
-  const applyTheme = async (label) => ev(`
-    // 底栏不交互时收进底边横条：先点横条把它展开，再去点「背景」。
-    if (document.querySelector('.reader-bottombar')?.classList.contains('reader-tools-hidden')) {
-      document.querySelector('.real-book-dock')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    const toggle = document.querySelector('[data-rb-action="font"]');
-    if (!toggle) return { error: 'no appearance button' };
-    toggle.click();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    document.querySelector('[data-appearance-tab="paper"]')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const target = [...document.querySelectorAll('.bottom-panel .option-grid button')]
-      .find((button) => button.textContent.trim() === ${JSON.stringify(label)});
-    if (!target) return { error: 'no theme option' };
-    target.click();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    const active = target.classList.contains('active');
-    toggle.click();
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    return { active };
-  `)
+  const applyTheme = async (label) => {
+    const opened = await openRealBookAppearance(ev, 'paper')
+    if (opened.error) return opened
+    return ev(`
+      const target = [...document.querySelectorAll('.bottom-panel .option-grid button')]
+        .find((button) => button.textContent.trim() === ${JSON.stringify(label)});
+      if (!target) return { error: 'no theme option' };
+      target.click();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const active = target.classList.contains('active');
+      document.querySelector('.bottom-panel [aria-label="关闭面板"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return { active };
+    `)
+  }
   for (const [label, file] of [['纸白', 'theme-paper.png'], ['暖黄', 'theme-sepia.png'], ['柔灰', 'theme-gray.png'], ['夜间', 'theme-night.png']]) {
     const result = await applyTheme(label)
     check(`主题「${label}」切换成功`, !result.error && result.active, JSON.stringify(result))
@@ -293,13 +309,8 @@ try {
   }
 
   // 关闭批注模式 → 卡片消失、划线保留 → 等设置落盘
-  const closed = await ev(`
-    document.querySelector('.real-book-dock')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    document.querySelector('[data-rb-action="font"]')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    document.querySelector('[data-appearance-tab="notes"]')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  const openedForClose = await openRealBookAppearance(ev, 'notes')
+  const closed = openedForClose.error ? openedForClose : await ev(`
     const toggle = document.querySelector('[aria-label="显示页内批注"]');
     if (!toggle) return { error: 'no note toggle' };
     toggle.click();
@@ -326,13 +337,8 @@ try {
   const app2 = await connect()
   ws = app2.ws
   check('重启后真实书籍书台仍可打开', await openFixtureBook(app2))
-  const afterRestart = await app2.ev(`
-    document.querySelector('.real-book-dock')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    document.querySelector('[data-rb-action="font"]')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    document.querySelector('[data-appearance-tab="notes"]')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  const opened2 = await openRealBookAppearance(app2.ev, 'notes')
+  const afterRestart = opened2.error ? opened2 : await app2.ev(`
     return {
     pressed: document.querySelector('[aria-label="显示页内批注"]')?.getAttribute('aria-checked') || '',
     card: Boolean(document.querySelector('.real-book-note[data-note-id="anno-1"]')),
