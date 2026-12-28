@@ -40,6 +40,25 @@ export interface AiChatMessage {
   content: string
 }
 
+/**
+ * 读者当前阅读坐标（随 `ai.agentChat` 可选传入）。
+ *
+ * 段落下标/段内偏移以规范化正文为准；`bodyHash` 与主进程正文不一致时主进程忽略坐标，
+ * 退回已读前沿。`selection` 只用于定位当前问题指的是哪段原文，主进程不会把它当正文来源。
+ */
+export interface AiReadingContext {
+  chapterId: string
+  paragraphIndex?: number
+  characterOffset?: number
+  bodyHash?: string
+  selection?: {
+    chapterId?: string
+    start?: number
+    end?: number
+    excerpt?: string
+  }
+}
+
 /** 可回跳到本地纯文本正文的来源坐标。 */
 export interface AiCitation {
   id: string
