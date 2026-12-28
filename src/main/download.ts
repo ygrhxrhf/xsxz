@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { JSDOM } from './jsdomLazy'
-import { extractPage, extractCatalog, extractBody, findCatalogPageUrls } from './extract'
+import { extractPage, extractCatalog, extractBody } from './extract'
+import { collectCatalogWithPages } from './catalogPages'
 import { attachChapterImages } from './chapterImages'
 import { stripImageTokens } from '../shared/chapterImageSource'
 import { NOVEL_SESSION_PARTITION } from '../shared/session'
@@ -910,6 +911,7 @@ export function identityFromPage(
 export async function followCatalogIfNeeded(
   bs: ExtractBootstrap,
   loadHtml: HtmlLoader,
+  current?: { html: string; url: string; rule?: SiteRule },
 ): Promise<{ ok: true; bootstrap: ExtractBootstrap } | { ok: false; code?: FailCode; message?: string }> {
   if (bs.pageKind === 'chapter' && bs.catalogUrl && bs.chapters.length === 0) {
     try {
@@ -923,10 +925,7 @@ export async function followCatalogIfNeeded(
           message: catPage.failMessage || FAIL_CODE_ZH.NeedLogin,
         }
       }
-      const chapters =
-        catPage.ok && catPage.bootstrap && catPage.bootstrap.chapters.length >= 2
-          ? catPage.bootstrap.chapters
-          : await collectCatalogWithPages(catHtml, bs.catalogUrl, catRule, loadHtml)
+      const chapters = await collectCatalogWithPages(catHtml, bs.catalogUrl, catRule, loadHtml)
       if (chapters.length < 2) {
         return { ok: false, code: 'CatalogNotFound', message: '这一章识别到了目录，但目录里没有足够的章节链接。' }
       }
@@ -941,48 +940,24 @@ export async function followCatalogIfNeeded(
           chapters,
         },
       }
-    } catch {
-      return { ok: false, code: 'CatalogNotFound', message: '无法访问目录页' }
+    } catch (error) {
+      const message = error instanceof Error && error.message.includes('目录续页') ? error.message : '无法访问目录页'
+      return { ok: false, code: 'CatalogNotFound', message }
     }
   }
 
   if (bs.chapters.length === 0) {
     return { ok: false, code: 'CatalogNotFound', message: CHAPTER_PAGE_HINT }
   }
-  return { ok: true, bootstrap: bs }
-}
-
-/**
- * 抓目录并按分页续页补齐：站点把目录切成多页（`?page=2`、`_2.html`、`/list/2/`）时，
- * 只取第一页会丢章。逐页抓回后续页，各自跑 `extractCatalog` 自校验，只有真产出章节才合并；
- * 单页失败跳过。不做 URL 归一化（`?page=N` 的抹平是有意的，改了会让同一本书重复入库）。
- */
-async function collectCatalogWithPages(
-  firstHtml: string,
-  catalogUrl: string,
-  rule: SiteRule | undefined,
-  loadHtml: HtmlLoader,
-): Promise<CatalogChapter[]> {
-  const merged = extractCatalog(firstHtml, catalogUrl, rule)
-  const seen = new Set(merged.map((chapter) => chapter.url))
-  const candidates = findCatalogPageUrls(firstHtml, catalogUrl, MAX_CONTINUATION_PAGES)
-  for (const url of candidates) {
+  if (bs.pageKind === 'catalog' && current) {
     try {
-      const html = await loadHtml(url)
-      const pageRule = await ruleForPage(url)
-      const extra = extractCatalog(html, url, pageRule)
-      if (extra.length === 0) continue
-      for (const chapter of extra) {
-        if (seen.has(chapter.url)) continue
-        seen.add(chapter.url)
-        merged.push(chapter)
-      }
-    } catch {
-      /* 续页抓取失败不改判：第一页的目录仍可用 */
+      const chapters = await collectCatalogWithPages(current.html, current.url, current.rule, loadHtml, bs.chapters)
+      return { ok: true, bootstrap: { ...bs, chapters } }
+    } catch (error) {
+      return { ok: false, code: 'CatalogNotFound', message: error instanceof Error ? error.message : '目录续页读取失败' }
     }
   }
-  // 合并后重排序号：目录顺序以「第一页在前、后续页追加」为准。
-  return merged.map((chapter, index) => ({ ...chapter, index: index + 1 }))
+  return { ok: true, bootstrap: bs }
 }
 
 function extractLooksEmpty(result: { ok: boolean; failCode?: FailCode }): boolean {
@@ -1008,15 +983,8 @@ async function startFromExtractedHtml(
     return { ok: false, code: result.failCode || 'UnknownPage', message: result.failMessage || '无法识别为书' }
   }
 
-  const followed = await followCatalogIfNeeded(result.bootstrap, loadPageHtml)
+  const followed = await followCatalogIfNeeded(result.bootstrap, loadPageHtml, { html: pageHtml, url: pageUrl, rule })
   if (!followed.ok) return followed
-  // 目录页直接入口：站点分页目录（?page=2 / _2.html / /list/2/）只取第一页会丢章，补抓续页。
-  if (followed.bootstrap.pageKind === 'catalog' && followed.bootstrap.chapters.length > 0) {
-    const merged = await collectCatalogWithPages(pageHtml, pageUrl, rule, loadPageHtml)
-    if (merged.length > followed.bootstrap.chapters.length) {
-      followed.bootstrap = { ...followed.bootstrap, chapters: merged }
-    }
-  }
   return beginDownloadFromBootstrap(followed.bootstrap, pageUrl)
 }
 
@@ -1085,12 +1053,12 @@ export async function previewDownload(): Promise<
   if (!wc || wc.isDestroyed()) return { ok: false, code: 'NavFailed', message: '无法获取当前页面' }
   const pageUrl = wc.getURL()
   if (!/^https?:\/\//i.test(pageUrl)) return { ok: false, code: 'UnknownPage', message: '请先打开一本书的目录页或章节页' }
-  const html = await wc.executeJavaScript('document.documentElement.outerHTML') as string
+  let html = await wc.executeJavaScript('document.documentElement.outerHTML') as string
   const rule = await ruleForPage(pageUrl)
   let extracted = extractPage(html, pageUrl, undefined, rule)
   if ((!extracted.ok || !extracted.bootstrap) && pageUrlHasPathLikeHash(pageUrl) && extractLooksEmpty(extracted)) {
-    const reloaded = await loadPageHtml(pageUrl)
-    extracted = extractPage(reloaded, pageUrl, undefined, rule)
+    html = await loadPageHtml(pageUrl)
+    extracted = extractPage(html, pageUrl, undefined, rule)
   }
   if (!extracted.ok || !extracted.bootstrap) {
     // extractPage 只在整体识别成功时才回 catalog，所以这里自己再判一次：
@@ -1106,8 +1074,8 @@ export async function previewDownload(): Promise<
           : extracted.failMessage || '无法识别为书'
     return previewFailure(message, pageKind, extracted.failCode || 'UnknownPage')
   }
-  const followed = await followCatalogIfNeeded(extracted.bootstrap, loadPageHtml)
-  if (!followed.ok) return previewFailure(followed.message || '无法识别目录', 'chapter', followed.code)
+  const followed = await followCatalogIfNeeded(extracted.bootstrap, loadPageHtml, { html, url: pageUrl, rule })
+  if (!followed.ok) return previewFailure(followed.message || '无法识别目录', extracted.bootstrap.pageKind === 'catalog' ? 'catalog' : 'chapter', followed.code)
   if (wc.isDestroyed() || wc.getURL() !== pageUrl) return { ok: false, message: '网页已切换，请重新预览' }
   const bootstrap = followed.bootstrap
   const order = sampleChapterOrder(bootstrap.chapters)
@@ -1749,10 +1717,7 @@ export async function checkUpdate(
     if (hint) {
       return { ok: false, code: page.failCode, message: hint.message }
     }
-    const chapters: CatalogChapter[] =
-      page.ok && page.bootstrap && page.bootstrap.chapters.length > 0
-        ? page.bootstrap.chapters
-        : await collectCatalogWithPages(catHtml, sourceUrl, catRule, loadPageHtml)
+    const chapters = await collectCatalogWithPages(catHtml, sourceUrl, catRule, loadPageHtml)
     if (chapters.length === 0) {
       return { ok: false, code: 'CatalogNotFound', message: '目录页无法访问或内容变化' }
     }

@@ -1176,6 +1176,52 @@ describe('checkUpdate', () => {
     await waitForIdle()
   })
 
+  it('预览、确认、追更、章节入口共用分页结果，末页只有一章并回链时也不漏不重', async () => {
+    const url = 'https://example.com/book/index.html'
+    const first = fixture('catalog.html').replace('</body>', '<a href="?page=2">下一页</a></body>')
+    const page = (ids: number[], next: number) => '<html><body><div id="list"><dl>' +
+      ids.map(id => '<dd><a href="/book/' + id + '.html">第' + id + '章 远行</a></dd>').join('') +
+      '</dl></div><a href="?page=' + next + '">下一页</a></body></html>'
+    let end = [9]
+    const loader = async (href: string) => {
+      loadedUrls.push(href)
+      if (href.includes('page=2')) return page([7, 8], 3)
+      if (href.includes('page=3')) return page(end, 2)
+      if (href === url || href.endsWith('/book/')) return first
+      return fixture('chapter.html')
+    }
+    setTestHtmlLoader(loader)
+    setBrowseView({ webContents: {
+      isDestroyed: () => false, getURL: () => url, executeJavaScript: async () => first,
+    } } as never)
+    const preview = await previewDownload()
+    if (!preview.ok) throw Error(preview.message)
+    expect(preview.preview.chapterCount).toBe(9)
+    expect(loadedUrls.filter(u => u.includes('page=2'))).toHaveLength(1)
+    const start = await confirmDownload(preview.preview.token)
+    if (!start.ok) throw Error(start.message)
+    await waitForIdle()
+    expect((await loadBook(start.bookId)).chapters.filter(c => c.status === 'ready')).toHaveLength(9)
+    end = [9, 10]
+    expect(await checkUpdate(start.bookId)).toMatchObject({ added: 1 })
+    await waitForIdle()
+    expect((await loadBook(start.bookId)).chapters).toHaveLength(10)
+    const fromChapter = extractPage(fixture('chapter.html'), 'https://example.com/book/1.html')
+    const follow = await followCatalogIfNeeded(fromChapter.bootstrap!, loader)
+    expect(follow.ok && follow.bootstrap.chapters.length).toBe(10)
+  })
+
+  it('续页读不到时明确指出未核对，不能回报没有更新或覆盖已有书', async () => {
+    const { bookId } = await seedSixChapterBook()
+    const first = fixture('catalog.html').replace('</body>', '<a href="?page=2">下一页</a></body>')
+    setTestHtmlLoader(async url => {
+      if (url.includes('page=2')) throw Error('offline')
+      return first
+    })
+    expect(await checkUpdate(bookId)).toMatchObject({ ok: false, message: expect.stringContaining('目录续页') })
+    expect((await loadBook(bookId)).status).toBe('ready')
+  })
+
   it('目录分页时把后续页的章节也并进来，不再只取第一页', async () => {
     // 第一页 6 章 + 一个「下一页」；第二页另有 2 章。旧实现只取第一页会丢章。
     const item = (n: number) => `<dd><a href="/book/${n}.html">第${n}章</a></dd>`

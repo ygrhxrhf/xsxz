@@ -1,7 +1,8 @@
 import { session, WebContentsView } from 'electron'
 import type { BrowseChapterLink, BrowseReadingChapter, BrowseReadingPage, SiteRule, WebShelfChapter } from '../shared/types'
 import { discoverChapterLinks, extractBrowseReadingPage } from './browseReading'
-import { extractBookIdentity, extractCatalog, extractPage, findCatalogPageUrls } from './extract'
+import { extractBookIdentity, extractPage } from './extract'
+import { collectCatalogWithPages } from './catalogPages'
 import type { BookIdentity } from './extract'
 import { findContinuationUrls } from './paywallUnlock'
 import { findSiteRuleForUrl } from './siteRules'
@@ -287,26 +288,7 @@ export async function loadCatalog(catalogUrl: string): Promise<CatalogSnapshot |
       const html = await fetchHtml(catalogUrl)
       let rule
       try { rule = await findSiteRuleForUrl(catalogUrl) } catch { rule = undefined }
-      const merged = extractCatalog(html, catalogUrl, rule)
-      // 站点把目录切成多页（?page=2 / _2.html / /list/2/）时只取第一页会丢章：
-      // 这里和下载器一样逐页补齐，各自自校验，只有真产出章节才合并，单页失败跳过。
-      //
-      // 只在页面真的露出分页链接时才补：很多站的目录是单页的，
-      // 每本书都盲抓几页会把站点打到限流，反过来让目录整个取不到。
-      const pageUrls = merged.length ? findCatalogPageUrls(html, catalogUrl, 5) : []
-      const seen = new Set(merged.map((chapter) => chapter.url))
-      for (const pageUrl of pageUrls) {
-        try {
-          const pageHtml = await fetchHtml(pageUrl)
-          let pageRule
-          try { pageRule = await findSiteRuleForUrl(pageUrl) } catch { pageRule = undefined }
-          for (const chapter of extractCatalog(pageHtml, pageUrl, pageRule)) {
-            if (seen.has(chapter.url)) continue
-            seen.add(chapter.url)
-            merged.push(chapter)
-          }
-        } catch { /* 续页抓取失败不改判：第一页的目录仍可用 */ }
-      }
+      const merged = await collectCatalogWithPages(html, catalogUrl, rule, fetchHtml)
       const identity = extractBookIdentity(html, catalogUrl, rule, { pageKind: 'catalog' })
       const book = identity.title || identity.author || identity.coverUrl || identity.description ? identity : undefined
       return {

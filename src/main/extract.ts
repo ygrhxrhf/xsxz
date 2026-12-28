@@ -452,7 +452,7 @@ interface CatalogHit {
   chapters: CatalogChapter[]
 }
 
-function tryCatalogFromRule(doc: Document, pageUrl: string, rule?: SiteRule): CatalogHit | null {
+function tryCatalogFromRule(doc: Document, pageUrl: string, rule?: SiteRule, tail = false): CatalogHit | null {
   const sel = ruleSelector(rule?.catalog)
   if (!sel) return null
   const container = querySafe(doc, sel)
@@ -471,7 +471,7 @@ function tryCatalogFromRule(doc: Document, pageUrl: string, rule?: SiteRule): Ca
     if (shouldSkipCatalogHref(rawHref, a.href)) continue
     if (!sameDomain(a.href, pageUrl)) continue
     const text = visibleText(a)
-    if (text.length < 1 || text.length > 100) continue
+    if (text.length < 1 || text.length > 100 || isPager(rawHref, text)) continue
     const url = resolveCatalogHref(rawHref, pageUrl, a.href)
     const href = catalogSeenKey(url)
     if (seen.has(href)) continue
@@ -479,7 +479,7 @@ function tryCatalogFromRule(doc: Document, pageUrl: string, rule?: SiteRule): Ca
     index++
     chapters.push({ title: text, url, index })
   }
-  if (chapters.length < 2) return null
+  if (chapters.length < (tail ? 1 : 2)) return null
   return {
     bookTitle: bookTitleWithRule(doc, rule),
     author: authorWithRule(doc, rule),
@@ -513,7 +513,7 @@ function isChapterLink(a: HTMLAnchorElement): boolean {
   return CHAPTER_RE.test(text) || SEQ_RE.test(text)
 }
 
-function tryCatalogFromDoc(doc: Document, pageUrl: string): CatalogHit | null {
+function tryCatalogFromDoc(doc: Document, pageUrl: string, tail = false): CatalogHit | null {
   const allLinks = [...doc.querySelectorAll('a[href]')] as HTMLAnchorElement[]
   // Group by parent container
   const containers = new Map<Element, HTMLAnchorElement[]>()
@@ -521,7 +521,7 @@ function tryCatalogFromDoc(doc: Document, pageUrl: string): CatalogHit | null {
     const rawHref = (a.getAttribute('href') || '').trim()
     if (shouldSkipCatalogHref(rawHref, a.href)) continue
     if (!sameDomain(a.href, pageUrl)) continue
-    if (!isChapterLink(a)) continue
+    if (!isChapterLink(a) || isPager(rawHref, visibleText(a))) continue
     const parent = a.parentElement || doc.body
     // Walk up past DD/LI/TR to find the common container (e.g. DL/UL/TABLE)
     let key: Element = parent
@@ -536,7 +536,7 @@ function tryCatalogFromDoc(doc: Document, pageUrl: string): CatalogHit | null {
   let best: { container: Element; links: HTMLAnchorElement[] } | null = null
   for (const [container, links] of containers) {
     // 短篇 / 试读站的目录只有几章：门槛放到 2，靠下面的「像不像目录」兜住误判
-    if (links.length < 2) continue
+    if (links.length < (tail ? 1 : 2)) continue
     if (!best || links.length > best.links.length) {
       best = { container, links }
     }
@@ -595,11 +595,11 @@ function tryCatalogFromDoc(doc: Document, pageUrl: string): CatalogHit | null {
   }
   for (const links of duplicateSections) for (const a of [...links].reverse()) push(a)
 
-  if (chapters.length < 2) return null
+  if (chapters.length < (tail ? 1 : 2)) return null
 
   // 章节多的容器已经足够可信；只有短目录才要求它「长得像目录」，
   // 否则章节页侧栏的「最新更新 / 推荐阅读」散链会被当成整本书的目录。
-  if (chapters.length < 5) {
+  if (chapters.length > 1 && chapters.length < 5) {
     if (chapterTitleRatio(chapters) < 0.6) return null
     if (siblingPathRatio(chapters.map((c) => c.url)) < 0.6) return null
   }
@@ -1193,12 +1193,12 @@ export function extractPage(html: string, pageUrl: string, catalogHint?: string,
 /**
  * 从目录页 HTML 提取章节列表。
  */
-export function extractCatalog(html: string, catalogUrl: string, rule?: SiteRule): CatalogChapter[] {
+export function extractCatalog(html: string, catalogUrl: string, rule?: SiteRule, tail = false): CatalogChapter[] {
   const dom = new JSDOM(html, { url: catalogUrl })
   const doc = dom.window.document
-  const ruled = tryCatalogFromRule(doc, catalogUrl, rule)
-  if (ruled && ruled.chapters.length >= 2) return ruled.chapters
-  const hit = tryCatalogFromDoc(doc, catalogUrl)
+  const ruled = tryCatalogFromRule(doc, catalogUrl, rule, tail)
+  if (ruled) return ruled.chapters
+  const hit = tryCatalogFromDoc(doc, catalogUrl, tail)
   return hit?.chapters ?? []
 }
 
@@ -1206,6 +1206,13 @@ export function extractCatalog(html: string, catalogUrl: string, rule?: SiteRule
 const CATALOG_PAGE_HREF_RE = /[?&](?:page|p|pg)=\d+|\/\d+\/?$|_\d+\.html?$/i
 /** 目录分页链接的文案特征：只要「下一页 / 第 N 页 / 末页」这类明确分页词。 */
 const CATALOG_PAGE_TEXT_RE = /^(?:下一页|下页|后一页|末页|尾页|最后一页|第\s*\d+\s*页|\d+\s*\/\s*\d+\s*页)$/
+
+function isPager(href: string, label: string): boolean {
+  const text = label.replace(/\s+/g, '')
+  return CATALOG_PAGE_TEXT_RE.test(text) ||
+    (CATALOG_PAGE_HREF_RE.test(href) && /^(?:[>»›]+|上一页|首页|上页|前一页)$/.test(text)) ||
+    (/^\d+$/.test(text) && /[?&](?:page|p|pg)=\d+|\/list\/\d+\/?$|(?:list|index)_\d+\.html?$/i.test(href))
+}
 
 /**
  * 收集目录页的「分页续页」候选：同域、且明确像分页的链接。
@@ -1237,7 +1244,7 @@ export function findCatalogPageUrls(html: string, catalogUrl: string, limit = 5)
     } catch {
       return
     }
-    if (resolved.hostname !== current.hostname || resolved.href === current.href) return
+    if (resolved.origin !== current.origin || resolved.href === current.href || !/^https?:$/.test(resolved.protocol)) return
     // 只收「像分页」的：URL 特征或文案特征二者之一，避免把章节链接收进来。
     if (!out.includes(resolved.href)) out.push(resolved.href)
   }
@@ -1246,12 +1253,7 @@ export function findCatalogPageUrls(html: string, catalogUrl: string, limit = 5)
     if (out.length >= limit) break
     const raw = (a.getAttribute('href') || '').trim()
     const text = visibleText(a).replace(/\s+/g, '')
-    const hitHref = CATALOG_PAGE_HREF_RE.test(raw)
-    const hitText = CATALOG_PAGE_TEXT_RE.test(text)
-    // 章节链接的文字常是「第N章」：只要不是明确分页词，且 URL 也不像分页，就不收。
-    if (!hitText && !hitHref) continue
-    // `_N.html` 与 `/N/` 也可能撞上章节页命名：要求文案也不是章节标题。
-    if (!hitText && CHAPTER_RE.test(text)) continue
+    if (!isPager(raw, text) || shouldSkipCatalogHref(raw, a.href)) continue
     push(raw)
   }
   return out
