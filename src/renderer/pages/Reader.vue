@@ -5008,6 +5008,30 @@ const assistant = useReaderAssistant({
   aiResultTitle,
   closeSelectionTools,
   flashParagraph,
+  readingContext: () => {
+    const chapter = currentChapter.value
+    if (!chapter) return null
+    if (pagedView.value) {
+      const anchor = realBookAnchor.value
+      const sameChapter = anchor && (!anchor.chapterId || anchor.chapterId === chapter.id)
+      return {
+        chapterId: chapter.id,
+        ...(sameChapter && anchor.paragraph >= 0
+          ? { paragraphIndex: anchor.paragraph, characterOffset: Math.max(0, anchor.offset) }
+          : {}),
+      }
+    }
+    if (!chapterReady.value) return { chapterId: chapter.id }
+    const anchor = paragraphAnchor()
+    if (anchor && anchor.paragraphIndex !== undefined) {
+      return {
+        chapterId: chapter.id,
+        paragraphIndex: anchor.paragraphIndex,
+        characterOffset: Math.max(0, anchor.paragraphOffset ?? 0),
+      }
+    }
+    return { chapterId: chapter.id }
+  },
 })
 const {
   showAiAssistant,

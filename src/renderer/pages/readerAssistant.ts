@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import type { Ref } from 'vue'
 import type { AiMindmapGenerateResponse, AiMindmapGetResponse } from '@shared/mindmap'
-import type { AiChatContextAnchor, Book, ChapterMeta, ReaderReadingMode, AiChatMessage, AiChatThreadSummary, AiResumeCardView, AiBookUsage, AiBudgetEstimate, AiBudgetEvent, AiChapterNote, AiCitation, AiEvidenceChatMessage, AiFollowCoverage, AiFollowMode, AiMaterialCoverage, AiMemoryBase, AiMemoryCharacter, AiMemoryFile, AiTimelineView, AiUsage } from '@shared/types'
+import type { AiChatContextAnchor, AiReadingContext, Book, ChapterMeta, ReaderReadingMode, AiChatMessage, AiChatThreadSummary, AiResumeCardView, AiBookUsage, AiBudgetEstimate, AiBudgetEvent, AiChapterNote, AiCitation, AiEvidenceChatMessage, AiFollowCoverage, AiFollowMode, AiMaterialCoverage, AiMemoryBase, AiMemoryCharacter, AiMemoryFile, AiTimelineView, AiUsage } from '@shared/types'
 import { aiSaveRecoveryActive, runAiSaveRecovery } from '../aiSaveRecoveryLock'
 import { CHAT_RECALL_SCOPE_KEY } from '../storageKeys'
 import { clearRetriedAssistantSaveToken, describeAssistantStage, currentAssistantStage as resolveAssistantStage, type AssistantJobKind, type AssistantPanelTab, type AssistantSaveTokenState, type AssistantStageState } from './aiAssistantStatus'
@@ -10,6 +10,7 @@ import { appendChatStep, type ChatStep, type ReaderChatMessage } from './readerC
 import { locateMemorySourceParagraph } from './memorySourceLocator'
 import { splitIntoParagraphs } from './useTts'
 import { useInlineAsk } from './readerInlineAsk'
+import { buildAgentReadingContext } from './readerReadingContext'
 import { hasQaContext, qaContextDirective, readQaContextChips, stripQaContextDirective, writeQaContextChips, type QaContextChips } from './readerQaContext'
 
 /**
@@ -76,6 +77,8 @@ export interface ReaderAssistantDeps {
   closeSelectionTools: (clearBrowserSelection?: boolean) => void
   /** 跳回原文后给目标段落闪一下（Reader.vue 实现）；省略时只保证滚动到段落。 */
   flashParagraph?: (paragraphIndex: number) => void
+  /** 此刻的真实阅读坐标（Reader.vue 从当前视口/页表算）；省略时退回 book.progress。 */
+  readingContext?: () => AiReadingContext | null
 }
 
 export function useReaderAssistant(deps: ReaderAssistantDeps) {
@@ -163,6 +166,18 @@ const chatMode = ref<'agent' | 'general' | 'evidence'>('agent')
  * 之后随消息落盘（context 字段）。追问、重开侧栏都能复用同一处出处。
  */
 const pendingSelectionAnchor = ref<AiChatContextAnchor | null>(null)
+
+/** 组装发给主进程的阅读坐标：实时视口优先，缺省退回当前书已保存进度。 */
+function currentAgentReadingContext(selection: AiChatContextAnchor | null = null): AiReadingContext | null {
+  const chapter = currentChapter.value
+  if (!chapter) return null
+  return buildAgentReadingContext({
+    chapter,
+    progress: book.value?.progress ?? null,
+    readingContext: deps.readingContext?.() ?? null,
+    selection,
+  })
+}
 /**
  * 问答检索范围：默认 'book' 允许问全书（不问就不主动透未读剧情）；
  * 读者在运行面板里关掉「可聊全书」后变成 'progress'，检索重新锁在已读前沿。
@@ -1170,12 +1185,17 @@ async function startChatFrom(history: readonly AiEvidenceChatMessage[], question
   // 原样传过去会直接抛「An object could not be cloned」，问答永远起不来。这里发一份纯快照。
   const payload: AiChatMessage[] = [...history, { role: 'user' as const, content: userContent }]
     .map((m) => ({ role: m.role, content: m.content }))
+  const selectionAnchor = pendingSelectionAnchor.value
+  // 发送时重算阅读坐标（不缓存历史坐标）：换字号/重排/跨章后再问，读的永远是此刻这一屏。
+  const readingContext = chatMode.value === 'agent' && chapter
+    ? currentAgentReadingContext(selectionAnchor)
+    : null
   selectionNoteTarget.value = null
   chatMessages.value.push({
     role: 'user',
     content: userContent,
     // 划词提问时把选区锚点挂到这条用户消息上，随后随消息落盘，追问/重开侧栏可复用。
-    ...(pendingSelectionAnchor.value ? { context: [pendingSelectionAnchor.value] } : {}),
+    ...(selectionAnchor ? { context: [selectionAnchor] } : {}),
   })
   pendingSelectionAnchor.value = null
   chatStarting.value = true
@@ -1184,7 +1204,7 @@ async function startChatFrom(history: readonly AiEvidenceChatMessage[], question
     // 带上当前会话：没有会话时主进程会按需开一条，并把这一轮写进去。
     const threadId = chatThreadId.value || undefined
     const res = chatMode.value === 'agent'
-      ? await window.api.ai.agentChat(target.id, chapter!.id, payload, threadId, chatRecallScope.value)
+      ? await window.api.ai.agentChat(target.id, chapter!.id, payload, threadId, chatRecallScope.value, readingContext ?? undefined)
       : chatMode.value === 'general'
         ? await window.api.ai.generalChat(target.id, payload, threadId)
         : await window.api.ai.chatStream(target.id, chapter!.id, payload, threadId)
@@ -1469,7 +1489,25 @@ const inlineAsk = useInlineAsk({
   ask: async (prompt) => {
     if (!book.value || !currentChapter.value) return { ok: false, message: '还没有可提问的章节' }
     chatMode.value = 'agent'
-    return window.api.ai.agentChat(book.value.id, currentChapter.value.id, [{ role: 'user', content: prompt }])
+    const target = selectedRange.value ?? selectionOffsets()
+    const excerpt = selectedExcerpt.value || getSelectedText()
+    const anchorParagraph = selectionParagraphIndex(target, excerpt)
+    const readingContext = buildAgentReadingContext({
+      chapter: currentChapter.value,
+      progress: book.value.progress ?? null,
+      readingContext: deps.readingContext?.() ?? null,
+      selection: excerpt
+        ? {
+            kind: 'selection',
+            chapterId: currentChapter.value.id,
+            chapterTitle: currentChapter.value.title,
+            ...(target ? { start: target.start, end: target.end } : {}),
+            excerpt: excerpt.slice(0, 2000),
+            label: `《${currentChapter.value.title}》${anchorParagraph >= 0 ? `第 ${anchorParagraph + 1} 段` : ''}`.trim(),
+          }
+        : null,
+    })
+    return window.api.ai.agentChat(book.value.id, currentChapter.value.id, [{ role: 'user', content: prompt }], undefined, 'book', readingContext)
   },
   explainWord: async (word) => {
     return window.api.ai.explainText(word, book.value?.id)

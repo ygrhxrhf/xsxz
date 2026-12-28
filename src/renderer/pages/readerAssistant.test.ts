@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import type { Book, ChapterMeta } from '@shared/types'
+import type { AiReadingContext } from '@shared/types'
 import { useReaderAssistant } from './readerAssistant'
 
 /**
@@ -25,7 +26,7 @@ const api = {
 
 const notices: string[] = []
 
-function makeAssistant(overrides: { book?: Book | null; selectedExcerpt?: string } = {}) {
+function makeAssistant(overrides: { book?: Book | null; selectedExcerpt?: string; readingContext?: () => AiReadingContext | null } = {}) {
   return useReaderAssistant({
     book: ref(overrides.book === undefined ? BOOK : overrides.book),
     currentChapter: ref(CHAPTER),
@@ -55,6 +56,7 @@ function makeAssistant(overrides: { book?: Book | null; selectedExcerpt?: string
     aiResult: ref(''),
     aiResultTitle: ref(''),
     closeSelectionTools: () => {},
+    readingContext: overrides.readingContext,
   })
 }
 
@@ -161,6 +163,23 @@ describe('useReaderAssistant（助手面板域）', () => {
     await assistant.sendChat()
     expect(api.ai.agentChat.mock.calls.at(-1)![4]).toBe('progress')
   })
+  it('问答时把此刻的阅读坐标与选区传给 agentChat，优先于已保存进度', async () => {
+    const assistant = makeAssistant({
+      selectedExcerpt: '第二段。',
+      readingContext: () => ({ chapterId: 'c1', paragraphIndex: 1, characterOffset: 3 }),
+    })
+    await assistant.askSelectionInAgent('这句话什么意思？')
+
+    expect(api.ai.agentChat).toHaveBeenCalledTimes(1)
+    const context = api.ai.agentChat.mock.calls[0]![5] as AiReadingContext
+    expect(context.chapterId).toBe('c1')
+    expect(context.paragraphIndex).toBe(1)
+    expect(context.characterOffset).toBe(3)
+    expect(context.selection?.excerpt).toBe('第二段。')
+    // 选区锚点仍随用户消息落盘（界面/续聊用），与主进程 readingContext 各走各的。
+    expect(assistant.chatMessages.value.at(-2)?.context?.[0]?.excerpt).toBe('第二段。')
+  })
+
   it('通用字词/百科模式（general）不拼参考范围，走 generalChat 通道并标记 scope=general', async () => {
     const assistant = makeAssistant()
     assistant.qaContextChips.value = { chapter: true, memory: true, notes: true }

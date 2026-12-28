@@ -21,8 +21,8 @@
       - 验：`npx vitest run src/main/agentCapabilities.contract.test.ts src/main/ipcRequiredSets.contract.test.ts src/preload/ipcContract.test.ts` 通过
 - [x] 4. `src/main/ipc/aiIpc.ts` 接线：构建围栏、工具走围栏、`list_chapters` 不逐章读正文、笔记/检索按边界过滤、系统提示带阅读游标
       - 验：`npm run typecheck` 通过；`npx vitest run src/main/agentReading.test.ts src/main/aiAgent.test.ts src/main/ai.prompts.test.ts` 通过
-- [ ] 5. 渲染端发送 `readingContext`：`readerAssistant.ts` 组装并随 `agentChat` 传入，`Reader.vue` 注入当前实时坐标；旧调用不传仍兼容
-      - 验：`npx vitest run src/renderer/pages/readerAssistant.test.ts` 与 `npm run typecheck`
+- [x] 5. 渲染端发送 `readingContext`：`readerAssistant.ts` 组装并随 `agentChat` 传入，`Reader.vue` 注入当前实时坐标；旧调用不传仍兼容
+      - 验：`npx vitest run src/renderer/pages/readerReadingContext.test.ts src/renderer/pages/readerAssistant.test.ts` → 20 项通过；`npm run typecheck` 通过
 - [ ] 6. 收尾验证与交付：`npm run typecheck`、定向测试、`npm run lint`、`npm run format:changed`、提交与 HANDOFF、`npm run plan:status`
       - 验：全部命令通过；HANDOFF 记录已验与未验项
 
