@@ -8,7 +8,7 @@
 
 - [x] 1. 同名与插章。验：`npx vitest run src/main/library.test.ts src/main/download.test.ts` → 原 ID、文件、正文保留，插章顺序正确。
 - [x] 2. 分页目录与完整性提示。验：`npx vitest run src/main/download.test.ts src/main/extract.pager.test.ts` → 预览、追更、补章一致，可发现续页异常。
-- [ ] 3. 可恢复备份。验：`npx vitest run src/main/backup.test.ts src/main/autoBackup.test.ts` → 有缺损时不报告成功、不轮换。
+- [x] 3. 可恢复备份。验：`npx vitest run src/main/backup.test.ts src/main/autoBackup.test.ts` → 有缺损时不报告成功、不轮换。
 - [ ] 4. 书库核对与修复。验：`npx vitest run src/main/quality.test.ts src/renderer/pages/Library` 及新增定向用例 → 缺文件、异常章节可定位和修复。
 - [ ] 5. 书库、导入与长书阅读体验。验：`npx vitest run src/main/import src/renderer/pages/Library src/renderer/pages/Reader --maxWorkers=2` 及新增定向用例 → 核对目录、分章与交互。
 - [ ] 6. AI 阅读与同步。验：`npx vitest run src/main/syncCloud src/main/aiMonthlyBudget src/renderer/pages/Library --maxWorkers=2` 及新增定向用例 → 确认剧透边界、使用量与同步回写。
@@ -21,3 +21,5 @@
 - 1. 原先同名追更、改址和插章三个测试均失败。修复后 library、download、extract、libraryCard 共 240 项通过。
 
 - 2. 分页新用例先红，修复后 165 项通过。npm run build 后 xvfb-run -a node .multi-agent/tmp/two-page.mjs 两项通过，预览与入库均为 8 章，检查更新再次请求第二页。
+
+- 3. 自动备份的缺文件和损坏 JSON 两例先红；修复后 backup、autoBackup、libraryMigration 共 27 项通过。临时包按恢复规则校验并检查 CRC，失败不轮换。

@@ -56,12 +56,6 @@ export async function createBackup(
   }
   if (files.length === 0) return { ok: false, message: '书库是空的，没有可备份的内容' }
 
-  const zip = new JSZip()
-  for (const rel of files) {
-    zip.file(rel.split('\\').join('/'), await readFile(join(lib, rel)))
-  }
-  const buf = await zip.generateAsync({ type: 'nodebuffer' })
-
   // 目录不存在就建；建不了要给可执行的下一步，而不是把 ENOENT/EACCES 直接甩给用户。
   try {
     await mkdir(dir, { recursive: true })
@@ -81,7 +75,8 @@ export async function createBackup(
     const dest = join(dir, backupFileName(new Date(), automatic))
     const staged = `${dest}.${randomUUID()}.tmp`
     try {
-      await writeFile(staged, buf)
+      await writeArchive(lib, files, staged)
+      await verifyArchive(staged, files)
       await rename(staged, dest)
     } catch (error) {
       await rm(staged, { force: true }).catch(() => {})
@@ -91,6 +86,33 @@ export async function createBackup(
   } catch (e: unknown) {
     return { ok: false, message: e instanceof Error ? `备份写入失败：${e.message}` : '备份写入失败' }
   }
+}
+
+async function writeArchive(lib: string, files: string[], staged: string): Promise<void> {
+  const zip = new JSZip()
+  for (const name of files) {
+    const key = name.split('\\').join('/')
+    if (!safeZipPath(key)) throw Error('书库文件名无法恢复：' + name)
+    zip.file(key, await readFile(join(lib, name)))
+  }
+  await writeFile(staged, await zip.generateAsync({ type: 'nodebuffer' }))
+}
+
+/** 校验真正落盘的临时包，验证通过后才发布文件和轮换旧副本。 */
+async function verifyArchive(staged: string, files: string[]): Promise<void> {
+  const archive = await JSZip.loadAsync(await readFile(staged), { checkCRC32: true })
+  const folders = new Set<string>()
+  for (const name of files) {
+    const key = name.split('\\').join('/')
+    if (!archive.file(key)) throw Error('备份缺少文件：' + key)
+    const top = key.split('/')[0]
+    if (key.includes('/') && !top.startsWith('__') && !ASSET_DIRECTORIES.has(top)) folders.add(top)
+  }
+  await validateContents([...folders], async (key) => {
+    const entry = archive.file(key)
+    if (!entry) throw Error('备份缺少文件：' + key)
+    return entry.async('string')
+  }, false)
 }
 
 /** 仅删除本应用自动备份文件；手动备份及其它文件不受影响。 */
@@ -145,16 +167,23 @@ function safeZipPath(name: string): string | null {
 export { ASSET_DIRECTORIES } from './library'
 
 export async function validateStagedLibrary(root: string, allowEmpty = false): Promise<number> {
-  const index = JSON.parse(await readFile(join(root, 'index.json'), 'utf-8')) as unknown
+  const entries = await readdir(root, { withFileTypes: true })
+  const directories = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('__') && !ASSET_DIRECTORIES.has(entry.name))
+  return validateContents(directories.map(entry => entry.name), key => readFile(join(root, key), 'utf-8'), allowEmpty)
+}
+
+async function validateContents(
+  directories: string[],
+  read: (key: string) => Promise<string>,
+  allowEmpty: boolean,
+): Promise<number> {
+  const index = JSON.parse(await read('index.json')) as unknown
   if (!index || typeof index !== 'object' || !('version' in index) || (index.version !== 1 && index.version !== 2) ||
     !('books' in index) || !Array.isArray(index.books)) throw new Error('索引格式无效')
-  const entries = await readdir(root, { withFileTypes: true })
-  // `__*` 是系统目录；fonts/、backgrounds/ 是阅读器自定义资产（随备份走、不参与书籍计数）。
-  const directories = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('__') && !ASSET_DIRECTORIES.has(entry.name))
   if (directories.length === 0 && !allowEmpty) {
     // 纯网页阅读的库只有 web-annotations.json（含 index.json）也没有书目录：照常备份/恢复。
     // 但这条文件是备份仅有的内容，坏 JSON 等于备了个空壳，恢复会清掉旧库：先解析确认有效。
-    const raw = await readFile(join(root, 'web-annotations.json'), 'utf-8')
+    const raw = await read('web-annotations.json')
     const parsed = JSON.parse(raw) as unknown
     const items = parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)
       ? (parsed as { items: unknown[] }).items : []
@@ -168,27 +197,32 @@ export async function validateStagedLibrary(root: string, allowEmpty = false): P
     }
     indexedIds.add(item.id)
   }
-  if (indexedIds.size !== directories.length || directories.some((entry) => !indexedIds.has(entry.name))) {
+  if (indexedIds.size !== directories.length || directories.some((name) => !indexedIds.has(name))) {
     throw new Error('索引与书籍目录不一致')
   }
-  for (const entry of directories) {
-    const book = JSON.parse(await readFile(join(root, entry.name, 'book.json'), 'utf-8')) as unknown
-    if (!book || typeof book !== 'object' || !('id' in book) || book.id !== entry.name ||
+  for (const name of directories) {
+    const book = JSON.parse(await read(name + '/book.json')) as unknown
+    if (!book || typeof book !== 'object' || !('id' in book) || book.id !== name ||
       !('title' in book) || typeof book.title !== 'string' ||
-      !('chapters' in book) || !Array.isArray(book.chapters)) throw new Error(`书籍 ${entry.name} 的元数据无效`)
+      !('chapters' in book) || !Array.isArray(book.chapters)) throw new Error(`书籍 ${name} 的元数据无效`)
     const chapterIds = new Set<string>()
     for (const chapter of book.chapters as unknown[]) {
       if (!chapter || typeof chapter !== 'object' || !('id' in chapter) || !('file' in chapter) ||
         !('status' in chapter) || typeof chapter.id !== 'string' ||
         chapterIds.has(chapter.id) || typeof chapter.file !== 'string' ||
         !safeZipPath(chapter.file) || !chapter.file.startsWith('chapters/')) {
-        throw new Error(`书籍 ${entry.name} 的章节路径无效`)
+        throw new Error(`书籍 ${name} 的章节路径无效`)
       }
       chapterIds.add(chapter.id)
       if (chapter.status !== 'ready') continue
-      const file = JSON.parse(await readFile(join(root, entry.name, chapter.file), 'utf-8')) as unknown
-      if (!file || typeof file !== 'object' || !('body' in file) || typeof file.body !== 'string') {
-        throw new Error(`书籍 ${entry.name} 的章节正文无效`)
+      try {
+        const file = JSON.parse(await read(name + '/' + chapter.file)) as unknown
+        if (!file || typeof file !== 'object' || !('body' in file) || typeof file.body !== 'string') {
+          throw Error('正文无效')
+        }
+      } catch (error) {
+        const title = 'title' in chapter && typeof chapter.title === 'string' ? chapter.title : chapter.id
+        throw Error(`《${book.title}》的「${title}」文件缺失或损坏，请先修复这一章`, { cause: error })
       }
     }
   }
@@ -253,7 +287,7 @@ export async function restoreBackup(
   }
   let zip: JSZip
   try {
-    zip = await JSZip.loadAsync(await readFile(zipPath))
+    zip = await JSZip.loadAsync(await readFile(zipPath), { checkCRC32: true })
   } catch {
     return { ok: false, message: '无法读取备份文件，请确认选择的是本软件导出的 zip' }
   }

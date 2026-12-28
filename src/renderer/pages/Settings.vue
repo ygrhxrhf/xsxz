@@ -1891,7 +1891,7 @@ onMounted(async () => {
 
     <n-card v-show="activeSection === 'backup'" title="备份与恢复" class="settings-card">
       <p style="color:var(--text-muted);font-size:13px;margin:0 0 12px">
-        备份把整个书库（不含回收站）打包成 zip 存到你选的文件夹。恢复是整库覆盖：先校验并准备备份，切换失败时自动还原原书库。
+        备份把整个书库（不含回收站）打包成 zip 存到你选的文件夹。备份写入后校验压缩包和章节，校验通过才保留并轮换。恢复会覆盖整个书库，切换失败时自动还原原书库。
       </p>
       <n-space>
         <n-button :loading="backingUp" @click="handleBackup">备份书库…</n-button>

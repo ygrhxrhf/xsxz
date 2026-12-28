@@ -45,6 +45,22 @@ describe('每周自动备份', () => {
     expect((await runAutoBackupIfDue(now)).status).toBe('notDue')
   })
 
+  it.each(['丢失', '损坏'])('已就绪章节文件%s时不轮换、保留成功日期、给出书名和章名', async fault => {
+    const file = join(library, 'd_auto', 'chapters', '0001.json')
+    if (fault === '丢失') await rm(file)
+    else await writeFile(file, '{')
+    for (let n = 1; n <= 5; n++) await writeFile(join(dest, 'spbf-auto-2026010' + n + '-120000.zip'), 'prior')
+    const before = await readdir(dest)
+    const previous = '2026-01-05T12:00:00.000Z'
+    state.prefs.lastSuccessAt = previous
+    const result = await runAutoBackupIfDue(new Date('2026-04-01T12:00:00Z'))
+    expect(result.status).toBe('failed')
+    expect(state.prefs.lastError).toContain('自动备份')
+    expect(state.prefs.lastError).toContain('第一章')
+    expect(state.prefs.lastSuccessAt).toBe(previous)
+    expect(await readdir(dest)).toEqual(before)
+  })
+
   it('records a failure and leaves the last successful time unset', async () => {
     state.prefs.destDir = join(library, 'backups')
     const result = await runAutoBackupIfDue(new Date('2026-09-30T12:00:00.000Z'))
