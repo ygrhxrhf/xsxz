@@ -1,0 +1,19 @@
+# 计划：小说浏览器可靠性与日常阅读
+
+## 目标
+
+按 2026-12-28 产品评估的顺序，保护已入库内容，修复漏章、顺序与备份，再推进书库、导入、阅读和 AI / 同步体验。基线 fcdfcc5。使用独立工作树，不覆盖主工作树正在开发的长章分批方案。
+
+## 步骤
+
+- [ ] 1. 同名与插章。验：`npx vitest run src/main/library.test.ts src/main/download.test.ts` → 原 ID、文件、正文保留，插章顺序正确。
+- [ ] 2. 分页目录与完整性提示。验：`npx vitest run src/main/download.test.ts src/main/extract.pager.test.ts` → 预览、追更、补章一致，可发现续页异常。
+- [ ] 3. 可恢复备份。验：`npx vitest run src/main/backup.test.ts src/main/autoBackup.test.ts` → 有缺损时不报告成功、不轮换。
+- [ ] 4. 书库核对与修复。验：`npx vitest run src/main/quality.test.ts src/renderer/pages/Library` 及新增定向用例 → 缺文件、异常章节可定位和修复。
+- [ ] 5. 书库、导入与长书阅读体验。验：`npx vitest run src/main/import src/renderer/pages/Library src/renderer/pages/Reader --maxWorkers=2` 及新增定向用例 → 核对目录、分章与交互。
+- [ ] 6. AI 阅读与同步。验：`npx vitest run src/main/syncCloud src/main/aiMonthlyBudget src/renderer/pages/Library --maxWorkers=2` 及新增定向用例 → 确认剧透边界、使用量与同步回写。
+- [ ] 7. 集成验证与交接。验：`npm run typecheck && npm test -- --maxWorkers=2 && npm run lint && npm run build`、`xvfb-run -a npm run e2e:ci`、两页八章 Electron、`git diff --check`、`npm run plan:status` → 记录结果和基线差异。
+
+## 边界与断点
+
+不触碰用户书库、真实付费服务、分支保护和其他开发者未提交代码。先跑定向复现，再分步记录实测和待验证项。下一条命令为 `git status --short --branch`。
