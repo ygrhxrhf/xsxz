@@ -16,7 +16,6 @@ import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const BAD_PATH = 'Q:\\spbf\\no-such-drive\\library' // 本机没有 Q 盘
 const PORT = 20000 + Math.floor(Math.random() * 20000)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -29,6 +28,14 @@ const check = (label, ok, detail = '') => {
 }
 
 const userData = await mkdtemp(join(tmpdir(), 'spbf-e2e-userdata-'))
+// 坏路径必须真的建不出来：Windows 用不存在的盘符；其他平台把路径挂在一个普通文件下
+// （mkdir 报 ENOTDIR）。只写 Q:\... 的话，Linux 上它只是合法的相对路径——应用会把
+// 同名目录建到当前目录，启动兜底根本不会触发。
+const blockerFile = join(userData, 'not-a-directory')
+await writeFile(blockerFile, '')
+const BAD_PATH = process.platform === 'win32'
+  ? 'Q:\\spbf\\no-such-drive\\library'
+  : join(blockerFile, 'library')
 const libParent = await mkdtemp(join(tmpdir(), 'spbf-e2e-newlib-'))
 const goodDir = join(libParent, 'library')
 const logPath = join(userData, 'dialog-log.jsonl')
@@ -93,30 +100,41 @@ try {
   const box = entries.find((entry) => entry.kind === 'messageBox')
   const picker = entries.find((entry) => entry.kind === 'openDialog')
   check('弹出了「应用没能启动」的说明弹窗', box?.title === '小说浏览器无法启动' && box?.message === '书库目录不可用，应用没能启动。', box?.message)
-  check('弹窗 detail 带当前路径、真实原因与自救指引', typeof box?.detail === 'string' && box.detail.includes(BAD_PATH) && box.detail.includes('ENOENT') && box.detail.includes('也可以先退出'), box?.detail?.split('\n')[3])
+  const failureCode = /(ENOENT|ENOTDIR|EACCES|EPERM)/.exec(box?.detail ?? '')?.[1]
+  check('弹窗 detail 带当前路径、真实原因与自救指引', typeof box?.detail === 'string' && box.detail.includes(BAD_PATH) && Boolean(failureCode) && box.detail.includes('也可以先退出'), `${failureCode ?? '缺错误码'} / ${box?.detail?.split('\n')[3] ?? ''}`)
   check('弹窗按钮是「选择新目录…/退出」', Array.isArray(box?.buttons) && box.buttons.join('/') === '选择新目录…/退出', box?.buttons?.join('/'))
   check('目录选择框标题为「选择书库目录」', picker?.title === '选择书库目录', picker?.title)
 
   // 4) 真的开了窗口：不依赖 CDP HTTP（CI runner 上换库后 /json/list 曾整体挂起，
   //    netstat 证实端口 LISTENING 但 HTTP 不回），改问操作系统的窗口表：
-  //    轮询 tasklist /v，等本进程出现带标题的主窗口，给足 60 秒。CDP 连通性
+  //    轮询主窗口数，等本进程出现带标题的主窗口，给足 60 秒。CDP 连通性
   //    只作诊断信息记录，不再作为「窗口开了」的判据。
-  let windowOk = false
-  let windowDetail = ''
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    try {
+  const visibleWindowCount = () => {
+    if (process.platform === 'win32') {
       // electron 的启动器会再拉起真正的主进程，窗口挂在子进程上：直接问
       // electron.exe 有没有 MainWindowHandle 非零的进程（不比中文标题，免编码坑）。
       const out = execFileSync('powershell', ['-NoProfile', '-Command',
         "(Get-Process electron -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Measure-Object).Count"],
       { encoding: 'utf8', windowsHide: true })
-      const count = Number(out.trim())
+      return Number(out.trim())
+    }
+    // 其余平台（供本机 Linux 验证；CI 跑 Windows）：按标题问 X 有没有可见窗口。
+    // xdotool 找不到窗口时以非零码退出，交给下面的 catch 记成诊断信息。
+    const out = execFileSync('xdotool', ['search', '--onlyvisible', '--name', '小说浏览器'], { encoding: 'utf8' })
+    return out.split('\n').filter(Boolean).length
+  }
+
+  let windowOk = false
+  let windowDetail = ''
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    try {
+      const count = visibleWindowCount()
       if (Number.isFinite(count) && count > 0) {
         windowOk = true
         windowDetail = `electron 主窗口进程数=${count}`
         break
       }
-      windowDetail = `electron 主窗口进程数=${Number.isFinite(count) ? count : out.trim()}`
+      windowDetail = `electron 主窗口进程数=${Number.isFinite(count) ? count : '未知'}`
     } catch (error) {
       windowDetail = String(error)
     }
