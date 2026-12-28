@@ -3,7 +3,7 @@ import { openChapterBodySession, readChapterBodySession, closeChapterBodySession
 import { randomUUID } from 'node:crypto'
 import { chapterBodySourcePath } from '../library'
 import type { BrowserWindow } from 'electron'
-import type { ReadingProgress } from '../../shared/types'
+import type { ImportOptions, ReadingProgress } from '../../shared/types'
 import {
   assertImportable,
   deleteBook,
@@ -192,9 +192,14 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
   })
-  register('library.import', async (_e, { filePath }: { filePath: string }) => {
+  register('library.import', async (_e, payload: { filePath: string; options?: unknown }) => {
     let started = false
     try {
+      const filePath = payload?.filePath
+      // 渲染进程只应传对象；null / 字符串等异常形状按未传 options 处理。
+      const options = payload?.options && typeof payload.options === 'object'
+        ? (payload.options as ImportOptions)
+        : undefined
       if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
       // 导入是长任务：重复点击会同时开两个导入，写同一份索引
       if (imports.current() > 0) return { ok: false, message: '已经有一个导入在进行，请等它完成' }
@@ -203,7 +208,8 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
       const guard = assertImportable(filePath)
       if (!guard.ok) return guard
       const ext = filePath.toLowerCase().split('.').pop()
-      const result = ext === 'epub' ? await importEpub(filePath) : await importTxt(filePath)
+      const result = ext === 'epub' ? await importEpub(filePath, options) : await importTxt(filePath, options)
+      if (result.preview || result.existing || options?.skipAi) return { ok: true, ...result }
       // 导入即入架：登记这本书的概览生成，不靠全库扫描。
       bookOverview.request(result.bookId)
       // 导入即自动补封面：没封面才真的会发请求（generateBookCover 自己短路），
@@ -219,7 +225,8 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
       })()
       return { ok: true, bookId: result.bookId }
     } catch (e: unknown) {
-      return { ok: false, message: String(e) }
+      // 导入失败直接回显「TXT 文件没有正文」这类原因，不加 Error 前缀。
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
     } finally {
       if (started) imports.end()
     }

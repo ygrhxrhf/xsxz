@@ -23,12 +23,12 @@
 
 | 频道 | 方向 | 请求 | 响应 |
 |---|---|---|---|
-| `dialog.openFile` | invoke | 无 | `{ filePaths: string[] }` |
+| `dialog.openFile` | invoke | `{ mode?: 'books' \| 'folder' }` | `{ filePaths: string[]; message?: string }` |
 | `dialog.openDirectory` | invoke | `{ title?: string }` | `{ filePaths: string[] }` |
 | `dialog.openZip` | invoke | 无 | `{ filePaths: string[] }` |
 | `dialog.saveImage` | invoke | `{ dataUrl: string; defaultName?: string }` | `{ ok: true; path: string } \| { ok: false; message?: string; canceled?: boolean }` |
 
-`openFile` 用于导入 txt / epub。`openDirectory` 用于选择书库根目录，也用于本机导出 txt / epub 与书库备份的目标目录；调用方通过 `title` 说明用途（如「选择导出目录」「选择备份目录」「选择书库目录」），主进程校验为非空字符串后回退默认标题。`openZip` 用于选择书库备份文件（zip 过滤）。`saveImage` 用于保存金句卡片：渲染端把画好的 PNG 以 `data:image/png;base64,` 形式传入（其他格式一律拒收），主进程弹保存对话框写入用户选的路径，用户取消时返回 `{ ok: false, canceled: true }`。主进程打开原生对话框。
+`openFile` 用于导入 txt / epub：省略 `mode` 单选一个文件，`books` 多选，`folder` 选择目录后由主进程递归收集其中的 TXT / EPUB（跳过符号链接，按路径自然排序）。目录里没有可导入文件或部分子目录读不到时，用 `message` 说明。`openDirectory` 用于选择书库根目录，也用于本机导出 txt / epub 与书库备份的目标目录；调用方通过 `title` 说明用途（如「选择导出目录」「选择备份目录」「选择书库目录」），主进程校验为非空字符串后回退默认标题。`openZip` 用于选择书库备份文件（zip 过滤）。`saveImage` 用于保存金句卡片：渲染端把画好的 PNG 以 `data:image/png;base64,` 形式传入（其他格式一律拒收），主进程弹保存对话框写入用户选的路径，用户取消时返回 `{ ok: false, canceled: true }`。主进程打开原生对话框。
 
 ---
 
@@ -110,7 +110,7 @@
 | `library.readChapterBodyChunk` | invoke | `{ sessionId: string; field: 'body' \| 'bodyRaw'; offset: number; length: number }` | `{ ok: true; text: string; offset: number; nextOffset: number; totalLength: number } \| { ok: false; message: string }` |
 | `library.closeChapterBody` | invoke | `{ sessionId: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.delete` | invoke | `{ bookId: string }` | `{ ok: true } \| { ok: false; message: string }` |
-| `library.import` | invoke | `{ filePath: string }` | `{ ok: true; bookId: string } \| { ok: false; message: string }` |
+| `library.import` | invoke | `{ filePath: string; options?: ImportOptions }` | `{ ok: true; bookId: string; existing?: boolean; preview?: ImportPreview } \| { ok: false; message: string }` |
 | `library.setProgress` | invoke | `{ bookId: string; progress: ReadingProgress }` | `{ ok: true }` |
 | `library.getReadFrontier` | invoke | `{ bookId: string }` | `{ ok: true; frontier: ReadFrontier } \| { ok: false; message: string }` |
 | `library.markReadFrontier` | invoke | `{ bookId: string; chapterId: string; paragraphIndex: number; characterOffset: number }` | `{ ok: true; position: ReadFrontierPosition } \| { ok: false; message: string }` |
@@ -149,6 +149,8 @@
 `Settings.ai.verifyEvidenceAnswers` 缺省为 `true`：证据问答在生成结论后，会用一次小请求核对「引用的原文是否支持这条结论」。缺字段或非布尔一律按 `true` 处理；用户关掉后不再发起核对请求，回答的可信度标记为 `disabled`（与 `not_run` 区分：后者是本该核验却没跑成）。
 
 `Settings.ai.autoReadingFollow` 缺省为 `false`，同样只能由用户显式开启。`Settings.ai.followMaxChaptersPerRun` 缺省 `12`，是增量记忆与自动追剧单次运行最多处理的章节数（记忆仍按每 5 章一批送模型），主进程只接受 `1..50` 的安全整数，其它值回退缺省。两者都由 `normalizeAiPrefs` 白名单补齐；设置页保存时省略这两个键表示保持磁盘上的原值，不得当成 `false` / 缺省清零。
+
+`dialog.openFile` 默认单选，books 多选，folder 递归收集所选目录内的 TXT 与 EPUB，跳过符号链接。`library.import` 的 options 支持只读 previewOnly、TXT 编码 encoding、整书单章 singleChapter、核对文件 expectedId 和本次不自动调用 AI 的 skipAi。预览返回书名、编码、章数、前 12 个标题和最多 400 字样本。重复文件返回 existing，不重复调用 AI。
 
 `library.import` 的路径由主进程 `dialog.showOpenDialog` 选出后传入，或设置页先选文件再 invoke。只接受 `.txt` / `.epub`（大小写不敏感）；其它后缀或不带后缀返回 `{ ok: false, message }`（中文，说明不支持的类型）。不得把 `.docx` 等当 txt 硬读。
 

@@ -99,7 +99,7 @@ const api = {
     }>,
   },
   dialog: {
-    openFile: () => ipcRenderer.invoke('dialog.openFile') as Promise<{ filePaths: string[] }>,
+    openFile: (mode?: 'books' | 'folder') => ipcRenderer.invoke('dialog.openFile', { mode }) as Promise<{ filePaths: string[]; message?: string }>,
     openDirectory: (title?: string) => ipcRenderer.invoke('dialog.openDirectory', { title }) as Promise<{ filePaths: string[] }>,
     openZip: () => ipcRenderer.invoke('dialog.openZip') as Promise<{ filePaths: string[] }>,
     saveImage: (dataUrl: string, defaultName?: string) =>
@@ -182,7 +182,8 @@ const api = {
     closeChapterBody: (sessionId: string) =>
       ipcRenderer.invoke('library.closeChapterBody', { sessionId }) as Promise<import('../shared/types').ChapterBodyCloseResult>,
     delete: (bookId: string) => ipcRenderer.invoke('library.delete', { bookId }),
-    import: (filePath: string) => ipcRenderer.invoke('library.import', { filePath }) as Promise<{ ok: boolean; bookId?: string; message?: string }>,
+    import: (filePath: string, options?: import('../shared/types').ImportOptions) =>
+      ipcRenderer.invoke('library.import', { filePath, options }) as Promise<import('../shared/types').ImportResult>,
     setProgress: (bookId: string, progress: ReadingProgress) =>
       ipcRenderer.invoke('library.setProgress', { bookId, progress }),
     getReadFrontier: (bookId: string) => ipcRenderer.invoke('library.getReadFrontier', { bookId }) as Promise<{ ok: true; frontier: ReadFrontier } | { ok: false; message: string }>,

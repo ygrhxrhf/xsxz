@@ -15,7 +15,7 @@ import {
 } from './library'
 import { chapterImageText } from '../shared/chapterImages'
 import { imageBytesInfo } from '../shared/imageBytes'
-import type { ChapterFile } from '../shared/types'
+import type { ChapterFile, ImportOptions, ImportPreview } from '../shared/types'
 
 /** 段落级结束标签换成空行：直接按标签切会把每段切成一行，正文结构全丢。 */
 const EPUB_BLOCK_END_RE = /<\/(?:p|div|h[1-6]|li|blockquote|section|article|tr|td|dd|dt)\s*>|<br\s*\/?>/gi
@@ -194,13 +194,17 @@ function parseOpf(opf: string): {
   return { manifest, spine: idrefs, title, creator, coverHref, navigation }
 }
 
-export async function importEpub(filePath: string): Promise<{ bookId: string }> {
+export async function importEpub(
+  filePath: string,
+  options: ImportOptions = {},
+): Promise<{ bookId: string; existing?: boolean; preview?: ImportPreview }> {
   const buf = await readFile(filePath)
   const bytes = new Uint8Array(buf)
   const bookId = bookIdFromBytes(bytes)
   // 只有完整入库才短路；半本书（导入中途被杀）要重跑，否则残缺章节永远修不回来。
+  if (options.expectedId && options.expectedId !== bookId) throw Error('文件已更新，请重新预览')
   if (await isBookComplete(bookId)) {
-    return { bookId }
+    return { bookId, existing: true }
   }
 
   const zip = await JSZip.loadAsync(buf)
@@ -226,7 +230,10 @@ export async function importEpub(filePath: string): Promise<{ bookId: string }> 
     const sections = splitSpineDocument(xhtml, toc.get(file.name))
     for (const section of sections) {
       const number = chapters.length + 1
-      const withImages = await inlineChapterImages(zip, section.html, file.name, bookId, number)
+      // 预览不落图片；正文文字与正式导入一致，只是不内联图片。
+      const withImages = options.previewOnly
+        ? section.html
+        : await inlineChapterImages(zip, section.html, file.name, bookId, number)
       const body = stripXhtml(withImages) || (/<img\b/i.test(section.html) ? '[插图]' : '')
       if (!body) continue
       chapters.push({ title: section.title || `第${number}章`, body, status: 'ready' })
@@ -235,6 +242,18 @@ export async function importEpub(filePath: string): Promise<{ bookId: string }> 
 
   if (chapters.length === 0) throw new Error('epub 无可用章节')
 
+  if (options.previewOnly) {
+    return {
+      bookId,
+      preview: {
+        title: title || basename(filePath, extname(filePath)),
+        encoding: 'EPUB',
+        count: chapters.length,
+        titles: chapters.slice(0, 12).map((chapter) => chapter.title),
+        sample: chapters[0].body.slice(0, 400),
+      },
+    }
+  }
   const book = await createBookFromBootstrap({
     bookId,
     title: title || basename(filePath, extname(filePath)),

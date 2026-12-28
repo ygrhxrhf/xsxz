@@ -5,6 +5,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { BookListItem, ChapterMeta, DownloadBlocked, DownloadProgress, FailCode, QualityIssue, QualityReport, ReadingStatsView, TrashItem, WebShelfBook } from '@shared/types'
 import { FAIL_CODE_ZH } from '@shared/types'
 import { aiSaveRecoveryActive } from '../aiSaveRecoveryLock'
+import LibraryImport from '../components/LibraryImport.vue'
 import { AUTO_UPDATE_DISMISS_KEY } from '../storageKeys'
 import {
   applyAddedChapterCount,
@@ -521,33 +522,6 @@ async function refresh() {
   }
 }
 
-async function handleImport() {
-  // 大型 txt / epub 要写几十秒盘，按钮不置灰时用户会以为没反应而反复点
-  if (importing.value) return
-  let filePaths: string[] | undefined
-  try {
-    ({ filePaths } = await window.api.dialog.openFile())
-  } catch {
-    message.error('打开文件选择器失败')
-    return
-  }
-  if (!filePaths?.length) return
-  importing.value = true
-  try {
-    const res = await window.api.library.import(filePaths[0])
-    if (res.ok) {
-      await refresh()
-      if (res.bookId) emit('open-book', res.bookId)
-    } else {
-      message.error(res.message || '导入失败')
-    }
-  } catch {
-    message.error('导入失败，请确认文件可用后重试')
-  } finally {
-    importing.value = false
-  }
-}
-
 let qualityEpoch = 0
 async function checkQuality(bookId: string, show = true, compareCatalog = false) {
   if (!show && qualityReport.value?.bookId !== bookId) return
@@ -726,8 +700,7 @@ async function handleDelete(bookId: string) {
 const trashOpen = ref(false)
 const trashLoading = ref(false)
 const trashItems = ref<TrashItem[]>([])
-/** 导入进行中：按钮置灰 + 文案改成「导入中…」，避免重复提交。 */
-const importing = ref(false)
+
 
 async function openTrash() {
   trashOpen.value = true
@@ -1508,9 +1481,7 @@ onUnmounted(() => {
         <n-button v-if="duplicateGroups.length" class="shelf-action" @click="duplicateOpen = true">可能重复 {{ duplicateGroups.length }} 组</n-button>
         <n-button class="shelf-action" @click="openStats">阅读统计</n-button>
         <n-button class="shelf-action" @click="openTrash">回收站</n-button>
-        <n-button class="shelf-action" :loading="importing" :disabled="importing" @click="handleImport">
-          {{ importing ? '导入中…' : '导入 txt / epub' }}
-        </n-button>
+        <LibraryImport @refresh="refresh" @open="id => emit('open-book', id)" />
       </div>
     </header>
     <div class="page-metrics" role="list" aria-label="书库概况">
@@ -1633,7 +1604,7 @@ onUnmounted(() => {
         <rect x="122" y="38" width="11" height="44" rx="2" />
       </svg>
       <h3>还没有书</h3>
-      <p>导入一本 txt 或 epub 就直接进书架；网页书在浏览页点「加书架」，识别出目录后会自动把整本下载进来。</p>
+      <p>选择 TXT、EPUB 或文件夹，核对目录后导入书架；网页书在浏览页点「加书架」，识别出目录后会自动把整本下载进来。</p>
       <div class="empty-actions">
         <n-button type="primary" @click="emit('go-browse')">去浏览</n-button>
       </div>

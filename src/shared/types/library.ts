@@ -3,6 +3,26 @@ import type { UnlockMethod } from './download'
 
 export type ImportType = 'download' | 'txt' | 'epub'
 
+export interface ImportOptions {
+  previewOnly?: boolean
+  encoding?: string
+  singleChapter?: boolean
+  skipAi?: boolean
+  expectedId?: string
+}
+
+export interface ImportPreview {
+  title: string
+  encoding: string
+  count: number
+  titles: string[]
+  sample: string
+}
+
+export type ImportResult =
+  | { ok: true; bookId: string; existing?: boolean; preview?: ImportPreview }
+  | { ok: false; message: string }
+
 export type ChapterStatus = 'pending' | 'ready' | 'failed' | 'empty'
 
 export type FailCode =

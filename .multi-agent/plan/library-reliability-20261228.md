@@ -10,7 +10,7 @@
 - [x] 2. 分页目录与完整性提示。验：`npx vitest run src/main/download.test.ts src/main/extract.pager.test.ts` → 预览、追更、补章一致，可发现续页异常。
 - [x] 3. 可恢复备份。验：`npx vitest run src/main/backup.test.ts src/main/autoBackup.test.ts` → 有缺损时不报告成功、不轮换。
 - [x] 4. 书库核对与修复。验：`npx vitest run src/main/quality.test.ts src/renderer/pages/Library` 及新增定向用例 → 缺文件、异常章节可定位和修复。
-- [ ] 5. 书库、导入与长书阅读体验。验：`npx vitest run src/main/import src/renderer/pages/Library src/renderer/pages/Reader --maxWorkers=2` 及新增定向用例 → 核对目录、分章与交互。
+- [x] 5. 书库、导入与长书阅读体验。验：`npx vitest run src/main/import src/renderer/pages/Library src/renderer/pages/Reader --maxWorkers=2` 及新增定向用例 → 核对目录、分章与交互。
 - [ ] 6. AI 阅读与同步。验：`npx vitest run src/main/syncCloud src/main/aiMonthlyBudget src/renderer/pages/Library --maxWorkers=2` 及新增定向用例 → 确认剧透边界、使用量与同步回写。
 - [ ] 7. 集成验证与交接。验：`npm run typecheck && npm test -- --maxWorkers=2 && npm run lint && npm run build`、`xvfb-run -a npm run e2e:ci`、两页八章 Electron、`git diff --check`、`npm run plan:status` → 记录结果和基线差异。
 
@@ -25,3 +25,5 @@
 - 3. 自动备份的缺文件和损坏 JSON 两例先红；修复后 backup、autoBackup、libraryMigration 共 27 项通过。临时包按恢复规则校验并检查 CRC，失败不轮换。
 
 - 4. 质量、下载、IPC 契约及 Library 相关 137 项通过，导入书检查入口与质量检查定向 45 项通过。在线核对需手动点击，默认只读本机。
+
+- 5. 批量导入 TXT / EPUB / 文件夹：新增 LibraryImport 面板（多选、文件夹递归收集、逐本预览编码 / 章数 / 前 12 章目录 / 400 字样本、TXT 指定编码与整本一章、已在书库自动排除、本次跳过 AI、可停止后续）。`importTxt` / `importEpub` 支持 previewOnly（不建书、不落图片、不调 AI）、expectedId 校验文件未变更、existing 区分重复导入；主进程 IPC 在 preview / existing / skipAi 时不再触发概览与封面。定向新增 14 项（dialog 4、import IPC 7、LibraryImport UI 3），计划指定 suites 566 项通过；typecheck、format:changed 通过，lint 仅有存量 warning。Electron 手测留到第 7 步 build 后一起做。
