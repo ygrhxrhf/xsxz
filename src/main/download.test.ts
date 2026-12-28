@@ -1159,6 +1159,23 @@ describe('checkUpdate', () => {
     )
   })
 
+  it('新卷同名章不能顶替旧章，保留用户修订，重复追更不重复建章', async () => {
+    const { bookId } = await seedSixChapterBook()
+    await updateChapterBody(bookId, 'c0001', '手工修订')
+    setTestHtmlLoader(async url => url.includes('index.html')
+      ? catalogWithSeventh().replace('第七章 新篇', '第一章 前世记忆') : fixture('chapter.html'))
+    const result = await checkUpdate(bookId)
+    await waitForIdle()
+    expect(result).toMatchObject({ ok: true, added: 1, changed: 0 })
+    const after = await loadBook(bookId)
+    expect(after.chapters).toHaveLength(7)
+    expect(after.chapters[0].url).toContain('/1.html')
+    expect(after.chapters[6].url).toContain('/7.html')
+    expect((await readChapter(bookId, 'c0001')).body).toBe('手工修订')
+    expect(await checkUpdate(bookId)).toMatchObject({ added: 0, changed: 0 })
+    await waitForIdle()
+  })
+
   it('目录分页时把后续页的章节也并进来，不再只取第一页', async () => {
     // 第一页 6 章 + 一个「下一页」；第二页另有 2 章。旧实现只取第一页会丢章。
     const item = (n: number) => `<dd><a href="/book/${n}.html">第${n}章</a></dd>`

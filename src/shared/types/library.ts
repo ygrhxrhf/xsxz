@@ -36,6 +36,8 @@ export interface ChapterMeta {
   index: number
   title: string
   url?: string
+  /** 同名但地址已改变，待核对的候选链接。 */
+  suggestedUrl?: string
   file: string
   status: ChapterStatus
   failCode?: FailCode

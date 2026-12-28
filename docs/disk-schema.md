@@ -132,6 +132,8 @@
 | status | `downloading` \| `ready` \| `partial` |
 | chapters[].id | 建议 `c0001` 与文件名序号一致 |
 | chapters[].file | 相对书目录，如 `chapters/0001.json` |
+| chapters[].index | 从 1 开始的阅读顺序，插章时重排，id 与文件保持不变 |
+| chapters[].suggestedUrl | 可选，追更时发现的待核对新地址，不自动覆盖已就绪正文 |
 | chapters[].url | 下载章的源 URL；导入可空 |
 | chapters[].status | `pending` \| `ready` \| `failed` \| `empty` |
 | chapters[].failCode | 可选，`status` 为 `failed` 时携带：`CatalogNotFound` \| `BodyEmpty` \| `BodyGarbled` \| `NeedLogin` \| `Paywall` \| `Intercepted` \| `RateLimited` \| `NavFailed` \| `UnknownPage`；文案取 `FAIL_CODE_ZH`，配套 `failMessage` 为可读说明 |

@@ -6,7 +6,7 @@
 
 ## 步骤
 
-- [ ] 1. 同名与插章。验：`npx vitest run src/main/library.test.ts src/main/download.test.ts` → 原 ID、文件、正文保留，插章顺序正确。
+- [x] 1. 同名与插章。验：`npx vitest run src/main/library.test.ts src/main/download.test.ts` → 原 ID、文件、正文保留，插章顺序正确。
 - [ ] 2. 分页目录与完整性提示。验：`npx vitest run src/main/download.test.ts src/main/extract.pager.test.ts` → 预览、追更、补章一致，可发现续页异常。
 - [ ] 3. 可恢复备份。验：`npx vitest run src/main/backup.test.ts src/main/autoBackup.test.ts` → 有缺损时不报告成功、不轮换。
 - [ ] 4. 书库核对与修复。验：`npx vitest run src/main/quality.test.ts src/renderer/pages/Library` 及新增定向用例 → 缺文件、异常章节可定位和修复。
@@ -17,3 +17,5 @@
 ## 边界与断点
 
 不触碰用户书库、真实付费服务、分支保护和其他开发者未提交代码。先跑定向复现，再分步记录实测和待验证项。下一条命令为 `git status --short --branch`。
+
+- 1. 原先同名追更、改址和插章三个测试均失败。修复后 library、download、extract、libraryCard 共 240 项通过。

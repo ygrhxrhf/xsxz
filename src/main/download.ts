@@ -16,7 +16,7 @@ import {
   listBooks,
   loadBook,
   markChapterStatus,
-  mergeIncomingChapters,
+  mergeDownloadedCatalog,
   normalizeBookHost,
   refreshBookStatus,
   saveBook,
@@ -1216,14 +1216,9 @@ async function beginDownloadFromBootstrap(
 
   let book
   if (await bookExists(bookId)) {
-    book = await loadBook(bookId)
-    mergeIncomingChapters(book, bs.chapters)
-    if (bs.bookTitle && (!book.title || book.title === catalogUrl)) book.title = bs.bookTitle
-    if (bs.author && !book.author) book.author = bs.author
-    book.sourceUrl = catalogUrl
-    book.sourceHost = host
-    book.status = 'downloading'
-    await saveBook(book)
+    book = (await mergeDownloadedCatalog(bookId, bs.chapters, 'start', {
+      url: catalogUrl, host, title: bs.bookTitle, author: bs.author,
+    })).book
   } else {
     book = await createBookFromBootstrap({
       bookId,
@@ -1741,9 +1736,9 @@ export async function checkUpdate(
   }
 
   try {
-    const book = await loadBook(bookId)
-    const sourceUrl = (book.sourceUrl || '').trim()
-    if (book.importType !== 'download' || !sourceUrl) {
+    const initial = await loadBook(bookId)
+    const sourceUrl = (initial.sourceUrl || '').trim()
+    if (initial.importType !== 'download' || !sourceUrl) {
       return { ok: false, message: '无原始目录地址，无法检查更新' }
     }
 
@@ -1762,9 +1757,7 @@ export async function checkUpdate(
       return { ok: false, code: 'CatalogNotFound', message: '目录页无法访问或内容变化' }
     }
 
-    const { added, changed } = mergeIncomingChapters(book, chapters, { requeueChangedUrls: true })
-    book.status = 'downloading'
-    await saveBook(book)
+    const { book, added, changed } = await mergeDownloadedCatalog(bookId, chapters, 'update')
 
     try {
       const dl: ActiveDownload = {
@@ -1918,19 +1911,14 @@ export async function retryFailed(bookId: string): Promise<{ ok: boolean; messag
       return { ok: false, message: '目录页无法访问或内容变化' }
     }
 
-    mergeIncomingChapters(book, chapters)
-    for (const ch of book.chapters) {
-      if (chapterNeedsDownload(ch.status) && ch.status !== 'pending') ch.status = 'pending'
-    }
-    book.status = 'downloading'
-    await saveBook(book)
+    const merged = await mergeDownloadedCatalog(bookId, chapters, 'retry')
 
     try {
       const dl: ActiveDownload = {
         bookId,
-        title: book.title,
-        total: book.chapters.length,
-        done: book.chapters.filter((c) => c.status === 'ready').length,
+        title: merged.book.title,
+        total: merged.book.chapters.length,
+        done: merged.book.chapters.filter((c) => c.status === 'ready').length,
         failed: 0,
         cancelled: false,
         deferTerminal: true,
