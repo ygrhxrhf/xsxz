@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 真实书籍 4 套 e2e 收口（2026-12-28，PR #73）
+
+- 做了：①4 套 `realbook-*` e2e 打开书卡选择器兼容 `.shelf-recent-card`（#69 后同类锈蚀）；②annotations 外观入口改走「更多 → 排版」（工具坞已无 `data-rb-action="font"`），新增 `openRealBookAppearance` helper；③selection-pitch 删除「工具条固定视口底部」过期断言，俯仰各角度统一检查贴合真实选区下沿（与 `readerSelection.applySelPopupPosition` 现状一致）；④webgl 套：外观入口改「更多 → 排版」、工具坞文字期望收敛 7 项（与 `RealBookToolbar.ui.test.ts` 一致）、翻页/拖页改轮询书体探针与页码落定、越阈拖页拖到书脊附近（位置判据，不依赖甩速）、Escape 派发到 `document.body`（合成事件 target 为 window 时 Browse 全局 keydown 取 `closest` 会抛异常）、Linux 无 GPU 加 `--ignore-gpu-blocklist --enable-unsafe-swiftshader`（仅 linux，Windows 真机不受影响）。
+- 已验证证据：本机 Linux Xvfb（`DISPLAY=:101`，Electron 走 SwiftShader 软渲染）下 flip 7/7、annotations 19/19、selection-pitch 26/26、webgl 全 PASS/0 FAIL（含「环境具备 WebGL 且未走 CSS 3D 回退」）；`npm run lint` 0 error；PR #73 CI test/e2e/lint/hold-labels 全绿，已 squash 合并（master `063a14b`）。
+- 未验证项：Windows 真机 GPU 下的 WebGL e2e 帧率/时序；软渲染下翻页动画明显慢，时序断言已改轮询（12s 余量），极慢环境仍可能贴边。
+- 顺带发现（未改产品）：`Browse.vue` / `Reader.vue` 全局 keydown 对 `event.target` 为 window 的合成事件取 `closest` 会抛 TypeError；真实键击不会命中，仅脚本派发到 window 时出现。
+- 计划见 plan/e2e-realbook-suites.md。下一步：`realbook-long-book` 分批分页接线（见下节）或 `ui-unified-style` 7b/7c。
+- 下一步第一条命令：`npm run plan:status`
+
 ## e2e 三套挂红收口（2026-12-11，PR #69）
 
 - 做了：①导图全屏的真 bug——抽屉 `:trap-focus="!mindmapFullscreen"` 一变就让 Naive UI 的 VFocusTrap 重建抽屉内容，ReaderMindmap 卸载重挂、组件内 `fullscreen` 复位，点全屏当场自己关；改成按页签决定（目录开、导图关）并补 jsdom 回归用例；②`reader-features-e2e` / `map-e2e` / `mindmap-fullscreen-e2e` 三个夹具的 `chapters[].file` 从裸 `0001` 改成 `chapters/0001.json`；③随 UI 改版过期的选择器（`.shelf-recent-card` 最近在读行、`.bottom-button` 底栏、「更多」面板里的书中地图、「排版」按钮）一并修。
