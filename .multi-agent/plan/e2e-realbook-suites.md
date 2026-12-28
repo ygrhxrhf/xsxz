@@ -33,6 +33,6 @@
 
 ## 断点记录
 
-- 状态：4 套 e2e 全部通过，PR #73 已挂 auto-merge，等 CI 全绿落地
-- 下一步第一条命令：`gh pr checks 73`
+- 状态：4 套 e2e 全部通过；PR #73 已 squash 合并（master `063a14b`）；HANDOFF 收口记录在 PR #74
+- 下一步第一条命令：`npm run plan:status`（其余未勾项属其他历史计划，非本任务范围）
 - 未验证项：Windows 真机 GPU 下的 WebGL e2e 复跑
