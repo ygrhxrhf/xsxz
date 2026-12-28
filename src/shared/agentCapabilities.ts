@@ -118,6 +118,11 @@ const openProp = (description: string): Field => ({
   additionalProperties: true,
   required: true,
 })
+const openPropOpt = (description: string): Field => ({
+  type: 'object',
+  description,
+  additionalProperties: true,
+})
 const openOpt = (description: string): Field => ({
   type: 'object',
   description,
@@ -1923,11 +1928,12 @@ const SPECS: readonly CapabilitySpec[] = [
       },
       // recallScope：'book'（默认）可读全书并允许未读章节，'progress' 只读已读前沿以内的正文。
       recallScope: pickOpt(['book', 'progress'], "检索范围：'book'（默认）可读全书，'progress' 只读已读进度以内的章节"),
+      readingContext: openPropOpt('AiReadingContext：读者当前章、段内偏移、正文指纹与选区；用于系统提示阅读游标及 progress 模式的阅读边界'),
       threadId: strOpt('会话 ID；省略即当前 active 会话'),
     }),
     result: 'AiJobStart',
     description:
-      '多轮对话 agent（pi 内核）：模型自主调用工具查看章节目录、读章节、检索原文、查记忆与笔记，适合追问与跨章综合。`recallScope=progress` 时只读已读前沿以内的正文，`book` 时可读全书。回答文本与引用经 job_wait/job_status 取。',
+      '多轮对话 agent（pi 内核）：模型自主调用工具查看章节目录、读章节分页、读当前段附近、检索原文、查记忆与笔记，适合追问与跨章综合。`recallScope=progress` 时只读已读边界（当前阅读坐标与已读前沿取较远者）以内的正文，`book` 时可读全书。回答文本与引用经 job_wait/job_status 取。',
     coreToolset: true,
   },
   {

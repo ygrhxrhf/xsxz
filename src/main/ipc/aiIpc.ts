@@ -26,7 +26,6 @@ import {
   trustedAiConfig,
 } from '../aiRuntime'
 import { AI_BUSY_MESSAGE } from '../ai'
-import { renderedParagraphs } from '../../shared/aiText'
 import type {
   AiChapterNote,
   AiCitation,
@@ -55,6 +54,12 @@ import {
   formatMemoryDigest,
   runReaderAgent,
 } from '../aiAgent'
+import {
+  buildReadingWindow,
+  normalizeAiReadingContext,
+  resolveReadingFence,
+  sliceChapterText,
+} from '../agentReading'
 import { aiBudgetWarning, promptBudget } from '../aiBudget'
 
 import {
@@ -684,31 +689,61 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
    * 与证据问答并存而不是替换它——证据问答每条结论强制绑引用，适合「核对剧情」；
    * 这里适合「聊着读」，追问和跨章综合不会被单轮流水线卡住。
    */
-  register('ai.agentChat', async (_e, args: { bookId: string; chapterId: string; messages: import('../../shared/types').AiChatMessage[]; threadId?: string; recallScope?: 'book' | 'progress' }) => {
+  register('ai.agentChat', async (_e, args: { bookId: string; chapterId: string; messages: import('../../shared/types').AiChatMessage[]; threadId?: string; recallScope?: 'book' | 'progress'; readingContext?: import('../../shared/types').AiReadingContext }) => {
     try {
       const book = await getBook(args.bookId)
       const frontier = await getReadFrontier(args.bookId)
       const progressChapterId = book.progress?.chapterId
       const recallScope = args.recallScope === 'progress' ? 'progress' : 'book'
+      if (!book.chapters.some((chapter) => chapter.id === args.chapterId)) return { ok: false, message: '章节不存在' }
+      const ordered = [...book.chapters].sort((left, right) => left.index - right.index)
+      const readingContext = normalizeAiReadingContext(args.readingContext)
+      const loadBody = async (chapterId: string): Promise<string> => (await readChapter(args.bookId, chapterId)).body
+      const fence = await resolveReadingFence({
+        ordered,
+        frontier,
+        recallScope,
+        fallbackChapterId: args.chapterId,
+        ...(readingContext ? { readingContext } : {}),
+        loadBody,
+      })
       // 「全书」是默认：问答不再被已读进度锁死；只有读者主动关掉「可聊全书」才要求有进度。
-      if (recallScope === 'progress' && !progressChapterId) {
+      // 进度可以来自已读前沿或本轮阅读坐标：只读了一屏还没落盘时，坐标本身就是边界。
+      if (recallScope === 'progress' && !progressChapterId && Object.keys(frontier.chapters).length === 0 && !readingContext) {
         return { ok: false, message: '已开启「仅限当前进度」，请先阅读一章再和 AI 聊；或在设置里允许聊全书。' }
       }
-      if (!book.chapters.some((chapter) => chapter.id === args.chapterId)) return { ok: false, message: '章节不存在' }
+      if (recallScope === 'progress' && !fence.lastReadableChapterId) {
+        return { ok: false, message: '已开启「仅限当前进度」，但还没有可用的已读位置；请先阅读一章或切回「可聊全书」。' }
+      }
       const question = [...args.messages].reverse().find((message) => message.role === 'user')?.content.trim() ?? ''
       if (!question) return { ok: false, message: '请输入问题' }
       const settings = await getSettings()
       const apiKey = await getApiKey()
       if (!apiKey) return { ok: false, message: '请先在设置中配置 API Key' }
       const config = trustedAiConfig(settings, apiKey)
-      const ordered = [...book.chapters].sort((left, right) => left.index - right.index)
       const progressPosition = ordered.findIndex((chapter) => chapter.id === progressChapterId)
-      const scopeChapterId = progressChapterId ?? args.chapterId
-      const readable = recallScope === 'book'
-        ? new Set(ordered.filter((chapter) => chapter.status === 'ready').map((chapter) => chapter.id))
-        : new Set(ordered.slice(0, Math.max(0, progressPosition) + 1)
-          .filter((chapter) => chapter.status === 'ready' && Boolean(frontier.chapters[chapter.id]))
-          .map((chapter) => chapter.id))
+      const scopeChapterId = recallScope === 'progress'
+        ? (fence.lastReadableChapterId ?? progressChapterId ?? args.chapterId)
+        : (progressChapterId ?? args.chapterId)
+      const cursorChapterId = readingContext && ordered.some((chapter) => chapter.id === readingContext.chapterId)
+        ? readingContext.chapterId
+        : (progressChapterId ?? args.chapterId)
+      const cursorChapter = ordered.find((chapter) => chapter.id === cursorChapterId)
+      const cursorBoundary = fence.boundary && fence.boundary.chapterId === cursorChapterId && fence.boundary.source === 'frontier'
+        ? fence.boundary
+        : null
+      const cursorPoint = cursorBoundary
+        ?? (readingContext && readingContext.chapterId === cursorChapterId
+          ? { paragraphIndex: readingContext.paragraphIndex, characterOffset: readingContext.characterOffset }
+          : frontier.chapters[cursorChapterId])
+      const cursorSelection = readingContext?.selection?.excerpt
+        ? {
+            ...(readingContext.selection.chapterId
+              ? { chapterTitle: ordered.find((chapter) => chapter.id === readingContext.selection?.chapterId)?.title ?? '' }
+              : {}),
+            excerpt: readingContext.selection.excerpt,
+          }
+        : undefined
       const history = args.messages.slice(0, -1).filter((message): message is { role: 'user' | 'assistant'; content: string } => message.role !== 'system')
       // 先定下这条问答写回哪个会话：指定了不存在的会话就当场报错，不能静默落回默认会话。
       const thread = await prepareChatThread(args.bookId, args.threadId)
@@ -740,12 +775,19 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
             config: { baseUrl: config.baseUrl, model: config.model, apiKey: config.apiKey },
             systemPrompt: buildReaderAgentSystemPrompt(
               book.title,
-              ordered[progressPosition]?.title ?? ordered.find((chapter) => chapter.id === args.chapterId)?.title ?? ordered[0]!.title,
+              cursorChapter?.title ?? ordered[progressPosition]?.title ?? ordered.find((chapter) => chapter.id === args.chapterId)?.title ?? ordered[0]!.title,
               recallScope,
               {
                 craft: craftToolsForTurn.tools.length > 0,
                 imaNotes: imaToolsForTurn.tools.length > 0,
                 imaKnowledgeBase: imaToolsForTurn.tools.some((tool) => tool.name === 'ima_search_knowledge'),
+              },
+              {
+                chapterTitle: cursorChapter?.title ?? ordered[0]?.title ?? '',
+                ...(cursorPoint?.paragraphIndex !== undefined ? { paragraphIndex: cursorPoint.paragraphIndex } : {}),
+                ...(cursorPoint?.characterOffset !== undefined ? { characterOffset: cursorPoint.characterOffset } : {}),
+                ...(cursorSelection ? { selection: cursorSelection } : {}),
+                spoilerProtected: recallScope === 'progress',
               },
             ),
             history,
@@ -760,30 +802,90 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
             onExternalSources: (sources) => sendAiExternalSources(jobId, sources),
             extraTools: extraToolsForTurn.tools,
             toolkit: {
-              listChapters: async () => Promise.all(ordered.map(async (chapter) => {
-                const body = await readChapter(args.bookId, chapter.id).catch(() => null)
-                const clipped = frontier.chapters[chapter.id]
-                const paragraphs = renderedParagraphs(body?.body ?? '')
-                const readRatio = !clipped || !paragraphs.length
-                  ? 0
-                  : isFullyRead(body?.body ?? '', clipped)
-                    ? 1
-                    : Math.min(0.99, (clipped.paragraphIndex + clipped.characterOffset / Math.max(1, paragraphs[clipped.paragraphIndex]?.length ?? 1)) / paragraphs.length)
-                return { id: chapter.id, index: chapter.index, title: chapter.title, readRatio }
-              })),
-              readChapter: async (chapterId) => {
+              // 目录只读元数据与已读前沿，不再逐章读正文；已读状态由围栏给出。
+              listChapters: async () => ordered.map((chapter) => {
+                const frontierPoint = frontier.chapters[chapter.id]
+                if (chapter.status !== 'ready') {
+                  return {
+                    id: chapter.id,
+                    index: chapter.index,
+                    title: chapter.title,
+                    readRatio: 0,
+                    readLabel: '尚不可读',
+                  }
+                }
+                if (recallScope === 'progress') {
+                  const boundary = fence.boundary
+                  if (!fence.isReadable(chapter.id)) {
+                    return { id: chapter.id, index: chapter.index, title: chapter.title, readRatio: 0, readLabel: '未读（不在已读范围）' }
+                  }
+                  if (boundary && chapter.id === boundary.chapterId) {
+                    return {
+                      id: chapter.id,
+                      index: chapter.index,
+                      title: chapter.title,
+                      readRatio: 0,
+                      readLabel: `读到第 ${boundary.paragraphIndex + 1} 段`,
+                    }
+                  }
+                  return { id: chapter.id, index: chapter.index, title: chapter.title, readRatio: 1, readLabel: '已读完' }
+                }
+                if (!frontierPoint) {
+                  return { id: chapter.id, index: chapter.index, title: chapter.title, readRatio: 0, readLabel: '未读' }
+                }
+                return {
+                  id: chapter.id,
+                  index: chapter.index,
+                  title: chapter.title,
+                  readRatio: 0,
+                  readLabel: `读到第 ${frontierPoint.paragraphIndex + 1} 段`,
+                }
+              }),
+              readChapter: async (chapterId, options) => {
                 const chapter = ordered.find((item) => item.id === chapterId)
                 if (!chapter) throw new Error('章节不存在')
-                if (!readable.has(chapterId)) {
-                  throw new Error(`《${chapter.title}》还没有可读正文，无法引用。`)
+                if (!fence.isReadable(chapterId)) {
+                  throw new Error(recallScope === 'progress'
+                    ? `《${chapter.title}》在已读边界之外，无法读取。`
+                    : `《${chapter.title}》还没有可读正文，无法引用。`)
                 }
-                const fullBody = recallScope === 'book'
-                  ? (await readChapter(args.bookId, chapterId)).body
-                  : (await readClippedChapter(args.bookId, chapterId, frontier)).body
-                if (fullBody.length > 12000) {
-                  return { title: chapter.title, body: `${fullBody.slice(0, 12000)}\n\n（本章过长，已截断前 12000 字；需要细节请用 search_read_text）`, full: false }
+                const readable = await fence.readBody(chapterId)
+                if (!readable.body.trim()) {
+                  throw new Error(recallScope === 'progress'
+                    ? `《${chapter.title}》在已读边界内还没有可读正文。`
+                    : `《${chapter.title}》还没有可读正文`)
                 }
-                return { title: chapter.title, body: fullBody, full: recallScope === 'book' ? true : isFullyRead((await readChapter(args.bookId, chapterId)).body, frontier.chapters[chapterId]) }
+                const slice = sliceChapterText(readable.body, options?.offset ?? 0, options?.maxChars ?? 12000)
+                return {
+                  title: chapter.title,
+                  body: slice.text,
+                  full: readable.full && slice.offset === 0 && slice.nextOffset === undefined,
+                  offset: slice.offset,
+                  totalChars: slice.totalChars,
+                  ...(slice.nextOffset !== undefined ? { nextOffset: slice.nextOffset } : {}),
+                }
+              },
+              readAround: async (request) => {
+                const chapterId = request.chapterId ?? cursorChapterId
+                const chapter = ordered.find((item) => item.id === chapterId)
+                if (!chapter) throw new Error('章节不存在')
+                if (!fence.isReadable(chapterId)) {
+                  throw new Error(`《${chapter.title}》在已读边界之外，无法读取。`)
+                }
+                const readable = await fence.readBody(chapterId)
+                if (!readable.body.trim()) throw new Error(`《${chapter.title}》在已读边界内还没有可读正文`)
+                const defaultParagraph = chapterId === cursorChapterId ? (cursorPoint?.paragraphIndex ?? 0) : 0
+                const useCursorOffset = request.paragraphIndex === undefined || request.paragraphIndex === defaultParagraph
+                const centerOffset = useCursorOffset
+                  ? (cursorPoint?.characterOffset ?? request.centerOffset)
+                  : request.centerOffset
+                const window = buildReadingWindow(readable.body, request.paragraphIndex ?? defaultParagraph, {
+                  ...(request.before !== undefined ? { before: request.before } : {}),
+                  ...(request.after !== undefined ? { after: request.after } : {}),
+                  ...(request.maxChars !== undefined ? { maxChars: request.maxChars } : {}),
+                  ...(centerOffset !== undefined ? { centerOffset } : {}),
+                })
+                return { title: chapter.title, window }
               },
               searchReadText: async (query) => {
                 const { citations: hits } = await retrieveLocalEvidence({
@@ -797,10 +899,8 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
                     ...(recallScope === 'book' ? { allowUnread: true } : {}),
                   },
                   readBody: async (chapterId) => ({
-                    body: recallScope === 'book'
-                      ? (await readChapter(args.bookId, chapterId)).body
-                      : (await readClippedChapter(args.bookId, chapterId, frontier)).body,
-                    status: (await readChapter(args.bookId, chapterId)).status,
+                    body: (await fence.readBody(chapterId)).body,
+                    status: ordered.find((chapter) => chapter.id === chapterId)?.status ?? 'ready',
                   }),
                   stopped: () => signal.aborted,
                 })
@@ -812,7 +912,9 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
               },
               chapterNotesDigest: async (chapterId) => {
                 const notes = await listChapterNotes(args.bookId)
-                const visibleNotes = notes.filter((note) => !chapterId || note.chapterId === chapterId)
+                const visibleNotes = notes.filter((note) =>
+                  (!chapterId || note.chapterId === chapterId)
+                  && (recallScope !== 'progress' || fence.isReadable(note.chapterId)))
                 return visibleNotes.slice(-8).map((note) =>
                   `《${ordered.find((chapter) => chapter.id === note.chapterId)?.title ?? note.chapterId}》\n${note.text}`).join('\n\n')
               },

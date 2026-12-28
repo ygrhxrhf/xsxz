@@ -15,12 +15,12 @@
 
 - [x] 1. 纯逻辑 `src/main/agentReading.ts` + 单测：阅读坐标归一、围栏边界（当前坐标与已读前沿取较远者）、有界窗口切片
       - 验：`npx vitest run src/main/agentReading.test.ts` → 14 项通过
-- [ ] 2. `src/main/aiAgent.ts` 扩展：阅读游标进入系统提示、新增 `read_around`、`read_chapter` 支持 `offset/maxChars/nextOffset`、历史与工具结果预算、`list_chapters` 轻量已读标签
-      - 验：`npx vitest run src/main/ai.prompts.test.ts src/main/aiAgent.test.ts` 与 `npm run typecheck`
-- [ ] 3. 契约同步：`src/shared/types/ai.ts` 定义 `AiReadingContext`，preload 与 `ai.agentChat` 接收可选参数，`docs/ipc-contract.md` 与 `src/shared/agentCapabilities.ts` 同步
-      - 验：`npx vitest run src/main/agentCapabilities.contract.test.ts src/main/ipcRequiredSets.contract.test.ts src/preload/ipcContract.test.ts`
-- [ ] 4. `src/main/ipc/aiIpc.ts` 接线：构建围栏、工具走围栏、`list_chapters` 不逐章读正文、笔记/检索按边界过滤、系统提示带阅读游标
-      - 验：`npx vitest run src/main/agentReading.test.ts src/main/aiAgent.test.ts` 与 `npm run typecheck`
+- [x] 2. `src/main/aiAgent.ts` 扩展：阅读游标进入系统提示、新增 `read_around`、`read_chapter` 支持 `offset/maxChars/nextOffset`、历史与工具结果预算、`list_chapters` 轻量已读标签
+      - 验：`npx vitest run src/main/ai.prompts.test.ts src/main/aiAgent.test.ts` → 15 项通过；`npm run typecheck` 通过
+- [x] 3. 契约同步：`src/shared/types/ai.ts` 定义 `AiReadingContext`，preload 与 `ai.agentChat` 接收可选参数，`docs/ipc-contract.md` 与 `src/shared/agentCapabilities.ts` 同步
+      - 验：`npx vitest run src/main/agentCapabilities.contract.test.ts src/main/ipcRequiredSets.contract.test.ts src/preload/ipcContract.test.ts` 通过
+- [x] 4. `src/main/ipc/aiIpc.ts` 接线：构建围栏、工具走围栏、`list_chapters` 不逐章读正文、笔记/检索按边界过滤、系统提示带阅读游标
+      - 验：`npm run typecheck` 通过；`npx vitest run src/main/agentReading.test.ts src/main/aiAgent.test.ts src/main/ai.prompts.test.ts` 通过
 - [ ] 5. 渲染端发送 `readingContext`：`readerAssistant.ts` 组装并随 `agentChat` 传入，`Reader.vue` 注入当前实时坐标；旧调用不传仍兼容
       - 验：`npx vitest run src/renderer/pages/readerAssistant.test.ts` 与 `npm run typecheck`
 - [ ] 6. 收尾验证与交付：`npm run typecheck`、定向测试、`npm run lint`、`npm run format:changed`、提交与 HANDOFF、`npm run plan:status`

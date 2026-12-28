@@ -15,8 +15,35 @@ import { lazyRequire } from './lazyRequire'
 /** agent 内核首次 require 实测 1039ms，只在真的发问时才需要。 */
 const piAgent = () => lazyRequire<typeof import('@mariozechner/pi-agent-core')>('@mariozechner/pi-agent-core')
 import type { AiCitation, AiMemoryFile, ExternalSource } from '../shared/types'
+import type { ReadingWindow } from './agentReading'
 
 export type ReaderAgentRecallScope = 'book' | 'progress'
+
+/** 系统提示里的阅读坐标摘要；正文永远由工具按需读取，不塞进提示词。 */
+export interface AgentReadingCursor {
+  chapterTitle: string
+  paragraphIndex?: number
+  characterOffset?: number
+  selection?: { chapterTitle?: string; excerpt: string }
+  spoilerProtected: boolean
+}
+
+export function formatReadingCursor(cursor: AgentReadingCursor): string {
+  const lines: string[] = []
+  const position = cursor.paragraphIndex !== undefined
+    ? `第 ${cursor.paragraphIndex + 1} 段${cursor.characterOffset !== undefined ? `第 ${cursor.characterOffset + 1} 字` : ''}`
+    : '章首/未定位到具体段落'
+  lines.push(`- 读者当前阅读位置：《${cursor.chapterTitle}》${position}`)
+  if (cursor.selection?.excerpt) {
+    const label = cursor.selection.chapterTitle ? `《${cursor.selection.chapterTitle}》选区` : '本轮选区'
+    const excerpt = cursor.selection.excerpt.replace(/\s+/g, ' ').trim()
+    lines.push(`- ${label}：「${excerpt.length > 120 ? `${excerpt.slice(0, 120)}…` : excerpt}」`)
+  }
+  lines.push(cursor.spoilerProtected
+    ? '- 当前开启「仅限已读进度」：read_chapter / read_around / search_read_text 只能读取已读边界以内的正文，边界之后的内容不可读，不要编造后文。'
+    : '- 当前允许访问全书；仍不要在读者没问时主动透出未读章节的后续。')
+  return lines.join('\n')
+}
 
 /**
  * 对话型 agent 的系统提示：说清可用工具、检索范围与回答口径。
@@ -37,6 +64,7 @@ export function buildReaderAgentSystemPrompt(
   currentChapterTitle: string,
   recallScope: ReaderAgentRecallScope = 'book',
   noteLibraries?: ReaderAgentNoteLibraries,
+  readingCursor?: AgentReadingCursor,
 ): string {
   const scopeRule = recallScope === 'progress'
     ? '- 已读范围之外的内容不要编：读者还没读到就直说“你还没读到那里”。'
@@ -56,11 +84,13 @@ ${noteTools}
 - 不要把书里读到的内容拿到笔记库反查，也不要把笔记库里的内容当成小说原文引用。
 - 问题确实横跨多个笔记库时（例如读者问「我笔记里关于 X 的记录」，而 ima 与 Crafty 都连着），在同一次回复里同时发起多个检索调用，让它们并行跑完再综合；只有一个来源够用时不要为了凑齐而全都调。
 - 引用笔记时必须写明来源标题（哪份笔记、哪个知识库），并说明它来自读者的笔记库而不是本书正文。` : ''
-  return `你是《${bookTitle}》这本书的阅读搭子，读者正读到这里：${currentChapterTitle}。
+  const cursorBlock = readingCursor ? `\n\n【阅读坐标（每轮更新，正文由工具读取）】\n${formatReadingCursor(readingCursor)}` : ''
+  return `你是《${bookTitle}》这本书的阅读搭子，读者正读到这里：${currentChapterTitle}。${cursorBlock}
 
 你可以调用工具：
 - list_chapters：看书名、章节与读者读到哪。
-- read_chapter：读一章正文。
+- read_around：按当前阅读位置/指定段落读前后若干段（有界窗口，优先用它看上下文）。
+- read_chapter：分页读一章正文（可用 offset 续读；只返回已读边界以内的部分）。
 - search_read_text：按关键词找原文，结果带段落坐标。
 - get_memory：人物、关系、伏笔、关键事件（已整理好的记忆）。
 - get_chapter_notes：AI 或读者写过的章节笔记。${noteRule}
@@ -70,9 +100,10 @@ ${noteTools}
   - 识别标准：读者询问某个字词的读音与本义、成语典故、现实历史地理常识或通用概念本义，且未点名《${bookTitle}》的角色/情节（也没有附带「选中原文」「【参考：…】」等书中上下文）。
   - 动作：**0 工具调用**，直接用自身通用知识简明作答；严禁去调 search_read_text 或 get_memory 空跑一圈，更不能拿“你还没读到那里”来拒绝回答常识。若某个词在小说里可能有专属设定，回答完通用本义后顺带补半句“（以上为通用释义；想看本书里的具体设定可以继续问我）”。
 - 【情况 B：本书剧情 / 人物关系 / 设定伏笔 / 原文上下文（需结合书籍）】
-  - 先用 memory / 章节笔记这类便宜材料；不够再 search_read_text 找原文；需要上下文与语气才 read_chapter。
+  - 先用 memory / 章节笔记这类便宜材料；不够再 search_read_text 找原文；需要上下文与语气时优先 read_around 读当前段前后，确需整章细节再用 read_chapter 分页读。
   - 读者划词「询问 AI」时，必须将选中原文与《${bookTitle}》的已读剧情、人物设定、伏笔和当前章节上下文联系起来回答，不要脱离本书只给泛泛的词典式解释。
   ${scopeRule}
+  - 工具结果出现截断或「可续读」提示时，按提示的 offset / paragraphIndex 继续查，不要把截断片段当成完整原文。
   - 不确定就说不确定，并指出需要查哪个工具。
 - 回答用简洁中文，直接说结论；需要引原文时给出处（章名与段号）。`
 }
@@ -105,19 +136,78 @@ export function formatMemoryDigest(memory: AiMemoryFile, limit = 40): string {
 
 /** 单轮里最多允许的工具调用次数：防止模型在小范围里反复检索停不下来。 */
 export const MAX_AGENT_TOOL_CALLS = 12
+/** 单条工具结果进入模型上下文的字符上限；超出明确提示续读，不静默丢字。 */
+export const MAX_AGENT_TOOL_RESULT_CHARS = 16000
+/** 发给模型的历史消息上限：条数与总字符双重约束，避免多轮后上下文越滚越大。 */
+export const MAX_AGENT_HISTORY_MESSAGES = 12
+export const MAX_AGENT_HISTORY_CHARS = 12000
+export const MAX_AGENT_HISTORY_MESSAGE_CHARS = 4000
+
+function boundToolText(text: string, maxChars = MAX_AGENT_TOOL_RESULT_CHARS): string {
+  if (text.length <= maxChars) return text
+  return `${text.slice(0, maxChars)}\n\n（工具结果超过 ${maxChars} 字已截断；请缩小范围或用分页/段落参数继续读取，不要把截断内容当成完整原文）`
+}
+
+/** 只保留最近几轮历史；最旧一条若是被截断的 assistant 回复，与它成对的 user 一起丢掉。 */
+export function trimAgentHistory(
+  history: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>,
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const kept: Array<{ role: 'user' | 'assistant'; content: string }> = []
+  let used = 0
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (kept.length >= MAX_AGENT_HISTORY_MESSAGES) break
+    const item = history[index]!
+    const content = item.content.length > MAX_AGENT_HISTORY_MESSAGE_CHARS
+      ? `${item.content.slice(0, MAX_AGENT_HISTORY_MESSAGE_CHARS)}…（历史过长已截断）`
+      : item.content
+    if (kept.length > 0 && used + content.length > MAX_AGENT_HISTORY_CHARS) break
+    kept.push({ role: item.role, content })
+    used += content.length
+  }
+  kept.reverse()
+  while (kept.length > 1 && kept[0]!.role === 'assistant') kept.shift()
+  return kept
+}
 
 export interface AgentChapterRef {
   id: string
   index: number
   title: string
-  /** 已读比例 0..1；0 表示还没读到。 */
+  /** 已读比例 0..1；0 表示还没读到。没有精确比例时可以是 0，由 readLabel 说明。 */
   readRatio: number
+  /** 更准确的已读状态文案（如「读到第 3 段」「未读（不在已读范围）」）；缺省时回退到 readRatio。 */
+  readLabel?: string
+}
+
+export interface AgentReadChapterResult {
+  title: string
+  body: string
+  /** true = 返回了本章全部可读范围（未被已读边界裁剪，也不是分页中间页）。 */
+  full: boolean
+  offset?: number
+  totalChars?: number
+  nextOffset?: number
+}
+
+export interface AgentReadAroundRequest {
+  chapterId?: string
+  paragraphIndex?: number
+  centerOffset?: number
+  before?: number
+  after?: number
+  maxChars?: number
+}
+
+export interface AgentReadAroundResult {
+  title: string
+  window: ReadingWindow
 }
 
 export interface AgentReaderToolkit {
   listChapters: () => Promise<AgentChapterRef[]>
-  /** 返回的是已读前沿以内的正文，调用方负责夹紧。 */
-  readChapter: (chapterId: string) => Promise<{ title: string; body: string; full: boolean }>
+  /** 返回的是已读边界以内的正文；调用方负责按围栏裁剪与分页。 */
+  readChapter: (chapterId: string, options?: { offset?: number; maxChars?: number }) => Promise<AgentReadChapterResult>
+  readAround: (request: AgentReadAroundRequest) => Promise<AgentReadAroundResult>
   searchReadText: (query: string) => Promise<AiCitation[]>
   memoryDigest: () => Promise<string>
   chapterNotesDigest: (chapterId?: string) => Promise<string>
@@ -148,6 +238,7 @@ export interface RunReaderAgentOptions {
 
 const TOOL_LABELS: Record<string, string> = {
   list_chapters: '查看章节目录',
+  read_around: '阅读当前段落附近',
   read_chapter: '阅读章节原文',
   search_read_text: '检索已读原文',
   get_memory: '查看小说记忆',
@@ -166,12 +257,12 @@ export interface AgentRunResult {
 function describeSnapshot(chapters: AgentChapterRef[]): string {
   if (!chapters.length) return '（这本书没有可读章节）'
   return chapters.map((chapter) => {
-    const mark = chapter.readRatio >= 0.999 ? '已读完' : chapter.readRatio > 0 ? `读到 ${Math.round(chapter.readRatio * 100)}%` : '未读'
-    return `- [${chapter.id}] 第${chapter.index + 1}章 ${chapter.title}（${mark}）`
+    const fallback = chapter.readRatio >= 0.999 ? '已读完' : chapter.readRatio > 0 ? `读到 ${Math.round(chapter.readRatio * 100)}%` : '未读'
+    return `- [${chapter.id}] 第${chapter.index + 1}章 ${chapter.title}（${chapter.readLabel ?? fallback}）`
   }).join('\n')
 }
 
-async function buildTools(toolkit: AgentReaderToolkit, state: { toolCalls: number; citations: AiCitation[]; onCitations?: (citations: AiCitation[]) => void }): Promise<AgentTool<any>[]> {
+export async function buildReaderAgentTools(toolkit: AgentReaderToolkit, state: { toolCalls: number; citations: AiCitation[]; onCitations?: (citations: AiCitation[]) => void }): Promise<AgentTool<any>[]> {
   // pi-ai 冷载实测约 530ms（含各厂商 SDK），只在真的构造工具 schema 时才 import。
   const { Type } = await import('@mariozechner/pi-ai')
   const collect = (citations: AiCitation[]): AiCitation[] => {
@@ -195,31 +286,99 @@ async function buildTools(toolkit: AgentReaderToolkit, state: { toolCalls: numbe
       },
     },
     {
+      name: 'read_around',
+      label: TOOL_LABELS.read_around!,
+      description: '读取当前阅读位置（或指定段）前后若干段正文，返回带段号的窗口。问语气、上下文、某句话前后发生了什么时优先用它，比读整章省额度。',
+      parameters: Type.Object({
+        chapterId: Type.Optional(Type.String({ description: '章节 id；省略则读读者当前章' })),
+        paragraphIndex: Type.Optional(Type.Number({ description: '目标段落下标（从 0 开始）；省略则用 reader 当前阅读位置' })),
+        centerOffset: Type.Optional(Type.Number({ description: '目标段内的字符偏移（可选）' })),
+        before: Type.Optional(Type.Number({ description: '向前读几段，默认 2，最多 20' })),
+        after: Type.Optional(Type.Number({ description: '向后读几段，默认 2，最多 20' })),
+        maxChars: Type.Optional(Type.Number({ description: '窗口字符上限，默认 4000，最多 8000' })),
+      }),
+      execute: async (_toolCallId: string, params: any) => {
+        state.toolCalls += 1
+        const chapterId = typeof params?.chapterId === 'string' && params.chapterId.trim() ? params.chapterId.trim() : undefined
+        const numberOrUndefined = (value: unknown): number | undefined =>
+          typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : undefined
+        const result = await toolkit.readAround({
+          ...(chapterId ? { chapterId } : {}),
+          ...(numberOrUndefined(params?.paragraphIndex) !== undefined ? { paragraphIndex: numberOrUndefined(params?.paragraphIndex)! } : {}),
+          ...(numberOrUndefined(params?.centerOffset) !== undefined ? { centerOffset: numberOrUndefined(params?.centerOffset)! } : {}),
+          ...(numberOrUndefined(params?.before) !== undefined ? { before: numberOrUndefined(params?.before)! } : {}),
+          ...(numberOrUndefined(params?.after) !== undefined ? { after: numberOrUndefined(params?.after)! } : {}),
+          ...(numberOrUndefined(params?.maxChars) !== undefined ? { maxChars: numberOrUndefined(params?.maxChars)! } : {}),
+        })
+        const window = result.window
+        if (!window.text.trim()) throw new Error(`《${result.title}》在已读范围内没有可读正文`)
+        const hints: string[] = []
+        if (window.hasBefore) hints.push(`往前可传 paragraphIndex=${Math.max(0, window.startParagraph - 1)}`)
+        if (window.hasAfter) hints.push(`往后可传 paragraphIndex=${window.endParagraph + 1}`)
+        const range = window.endParagraph >= window.startParagraph
+          ? `第 ${window.startParagraph + 1}–${window.endParagraph + 1} 段（目标第 ${window.centerParagraph + 1} 段）`
+          : '无可读段'
+        const text = [
+          `《${result.title}》${range}${window.truncated ? '（窗口已截断，可继续读相邻段）' : ''}`,
+          '',
+          window.text,
+          ...(hints.length ? ['', `（${hints.join('；')}）`] : []),
+        ].join('\n')
+        return {
+          content: [{ type: 'text', text: boundToolText(text) }],
+          details: {
+            title: result.title,
+            startParagraph: window.startParagraph,
+            endParagraph: window.endParagraph,
+            centerParagraph: window.centerParagraph,
+          },
+        }
+      },
+    },
+    {
       name: 'read_chapter',
       label: TOOL_LABELS.read_chapter!,
-      description: '读取一章的正文（只返回读者已读到的部分）。需要原文细节、语气或具体描写时使用；正文较长，按需调用。',
+      description: '分页读取一章正文（只返回读者已读边界以内的部分）。可用 offset 从上次的 nextOffset 继续读；需要上下文或语气时优先用 read_around，确需整章细节再用它。',
       parameters: Type.Object({
         chapterId: Type.String({ description: 'list_chapters 返回的章节 id' }),
+        offset: Type.Optional(Type.Number({ description: '从正文第几个字符开始读，默认 0；续读时传上次返回的 nextOffset' })),
+        maxChars: Type.Optional(Type.Number({ description: '本次最多返回多少字，默认 12000，范围 1000–16000' })),
       }),
       execute: async (_toolCallId: string, params: any) => {
         state.toolCalls += 1
         const chapterId = typeof params?.chapterId === 'string' ? params.chapterId : ''
         if (!chapterId) throw new Error('缺少 chapterId')
-        const chapter = await toolkit.readChapter(chapterId)
+        const offset = typeof params?.offset === 'number' && Number.isFinite(params.offset) ? Math.max(0, Math.trunc(params.offset)) : 0
+        const maxChars = typeof params?.maxChars === 'number' && Number.isFinite(params.maxChars) ? Math.trunc(params.maxChars) : undefined
+        const chapter = await toolkit.readChapter(chapterId, {
+          ...(offset > 0 ? { offset } : {}),
+          ...(maxChars !== undefined ? { maxChars } : {}),
+        })
         if (!chapter.body.trim()) throw new Error(`《${chapter.title}》还没有可读正文`)
+        const header = [
+          `《${chapter.title}》`,
+          chapter.full ? '' : '（只到读者已读位置）',
+          offset > 0 ? `（从第 ${offset} 字开始，共 ${chapter.totalChars ?? '?'} 字）` : '',
+        ].join('')
+        const footer = chapter.nextOffset !== undefined
+          ? `\n\n（后面还有内容；再用 read_chapter 传 offset=${chapter.nextOffset} 继续读）`
+          : ''
         return {
-          content: [{
-            type: 'text',
-            text: `《${chapter.title}》${chapter.full ? '' : '（只到读者已读位置）'}\n\n${chapter.body}`,
-          }],
-          details: { chapterId, title: chapter.title, full: chapter.full },
+          content: [{ type: 'text', text: boundToolText(`${header}\n\n${chapter.body}${footer}`) }],
+          details: {
+            chapterId,
+            title: chapter.title,
+            full: chapter.full,
+            offset: chapter.offset ?? offset,
+            ...(chapter.nextOffset !== undefined ? { nextOffset: chapter.nextOffset } : {}),
+          },
         }
       },
     },
     {
       name: 'search_read_text',
       label: TOOL_LABELS.search_read_text!,
-      description: '在已读正文里按关键词检索并返回带段落坐标的原文片段。找具体事件、人名、对话出处时使用，比通读章节省额度。',
+      description: '在已读边界以内的正文里按关键词检索并返回带段落坐标的原文片段。找具体事件、人名、对话出处时使用，比通读章节省额度。',
       parameters: Type.Object({
         query: Type.String({ description: '检索词：人名、地名、物件或一个短句' }),
       }),
@@ -234,7 +393,7 @@ async function buildTools(toolkit: AgentReaderToolkit, state: { toolCalls: numbe
         return {
           content: [{
             type: 'text',
-            text: citations.map((citation) => `〔${citation.chapterTitle} · 第${citation.paragraphIndex + 1}段〕${citation.excerpt}`).join('\n\n'),
+            text: boundToolText(citations.map((citation) => `〔${citation.chapterTitle} · 第${citation.paragraphIndex + 1}段〕${citation.excerpt}`).join('\n\n')),
           }],
           details: citations,
         }
@@ -249,7 +408,7 @@ async function buildTools(toolkit: AgentReaderToolkit, state: { toolCalls: numbe
         state.toolCalls += 1
         const digest = await toolkit.memoryDigest()
         return {
-          content: [{ type: 'text', text: digest || '还没有整理过小说记忆；可以用 search_read_text 或 read_chapter 直接查原文。' }],
+          content: [{ type: 'text', text: boundToolText(digest || '还没有整理过小说记忆；可以用 search_read_text 或 read_chapter 直接查原文。') }],
           details: { empty: !digest },
         }
       },
@@ -266,7 +425,7 @@ async function buildTools(toolkit: AgentReaderToolkit, state: { toolCalls: numbe
         const chapterId = typeof params?.chapterId === 'string' ? params.chapterId : undefined
         const digest = await toolkit.chapterNotesDigest(chapterId)
         return {
-          content: [{ type: 'text', text: digest || '这本书还没有章节笔记。' }],
+          content: [{ type: 'text', text: boundToolText(digest || '这本书还没有章节笔记。') }],
           details: { empty: !digest },
         }
       },
@@ -341,8 +500,8 @@ export async function runReaderAgent(options: RunReaderAgentOptions): Promise<Ag
       systemPrompt: options.systemPrompt,
       model: buildModel(options.config),
       thinkingLevel: 'off',
-      tools: [...(await buildTools(options.toolkit, state)), ...wrappedExtraTools],
-      messages: options.history.map((turn) => ({
+      tools: [...(await buildReaderAgentTools(options.toolkit, state)), ...wrappedExtraTools],
+      messages: trimAgentHistory(options.history).map((turn) => ({
         role: turn.role,
         content: turn.content,
         timestamp: Date.now(),
