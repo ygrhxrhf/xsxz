@@ -80,9 +80,7 @@ function clipBodyAt(body: string, paragraphIndex: number, characterOffset: numbe
   if (!paragraphs.length) return { body: '', full: false }
   const index = Math.max(0, Math.min(paragraphs.length - 1, paragraphIndex))
   const offset = Math.max(0, Math.min(paragraphs[index]!.length, characterOffset))
-  const clipped = [...paragraphs.slice(0, index), paragraphs[index]!.slice(0, offset)]
-    .filter(Boolean)
-    .join('\n\n')
+  const clipped = [...paragraphs.slice(0, index), paragraphs[index]!.slice(0, offset)].filter(Boolean).join('\n\n')
   return {
     body: clipped,
     full: index === paragraphs.length - 1 && offset >= paragraphs[index]!.length,
@@ -126,10 +124,7 @@ function fartherThan(a: ReadingBoundary, b: ReadingBoundary): boolean {
   return a.characterOffset > b.characterOffset
 }
 
-function frontierBoundaryOf(
-  ordered: readonly ReadingChapterRef[],
-  frontier: ReadFrontier,
-): ReadingBoundary | null {
+function frontierBoundaryOf(ordered: readonly ReadingChapterRef[], frontier: ReadFrontier): ReadingBoundary | null {
   let found: ReadingBoundary | null = null
   for (const [position, chapter] of ordered.entries()) {
     const point = frontier.chapters[chapter.id]
@@ -180,7 +175,9 @@ async function contextBoundaryOf(
 }
 
 export async function resolveReadingFence(options: ReadingFenceOptions): Promise<ReadingFence> {
-  const ordered = [...options.ordered].sort((left, right) => left.index - right.index || left.id.localeCompare(right.id))
+  const ordered = [...options.ordered].sort(
+    (left, right) => left.index - right.index || left.id.localeCompare(right.id),
+  )
   const ready = ordered.filter((chapter) => chapter.status === 'ready')
   if (options.recallScope === 'book') {
     const readable = new Set(ready.map((chapter) => chapter.id))
@@ -229,7 +226,10 @@ export async function resolveReadingFence(options: ReadingFenceOptions): Promise
   }
   const readableIds = ordered.filter((chapter) => readable.has(chapter.id)).map((chapter) => chapter.id)
   const boundaryChapter = ordered[resolvedBoundary.chapterIndex]
-  const boundaryBodyHash = await options.loadBody(resolvedBoundary.chapterId).then(bodyHashOf).catch(() => '')
+  const boundaryBodyHash = await options
+    .loadBody(resolvedBoundary.chapterId)
+    .then(bodyHashOf)
+    .catch(() => '')
   const boundaryIsFrontier = resolvedBoundary.source === 'frontier'
 
   return {
@@ -280,10 +280,22 @@ export interface ReadingWindow {
 }
 
 /** 以目标段为中心取前后若干段，带总字符上限；返回带段号的正文，模型可以直接续读。 */
-export function buildReadingWindow(body: string, paragraphIndex: number, options: ReadingWindowOptions = {}): ReadingWindow {
+export function buildReadingWindow(
+  body: string,
+  paragraphIndex: number,
+  options: ReadingWindowOptions = {},
+): ReadingWindow {
   const paragraphs = renderedParagraphs(body)
   if (!paragraphs.length) {
-    return { startParagraph: 0, endParagraph: -1, centerParagraph: 0, text: '', truncated: false, hasBefore: false, hasAfter: false }
+    return {
+      startParagraph: 0,
+      endParagraph: -1,
+      centerParagraph: 0,
+      text: '',
+      truncated: false,
+      hasBefore: false,
+      hasAfter: false,
+    }
   }
   const center = Math.max(0, Math.min(paragraphs.length - 1, Math.trunc(paragraphIndex)))
   const before = Math.max(0, Math.min(20, Math.trunc(options.before ?? 2)))

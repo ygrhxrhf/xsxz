@@ -26,11 +26,16 @@ const loadBody = async (id: string) => bodies[id] ?? ''
 
 function frontierWith(points: Record<string, { paragraphIndex: number; characterOffset: number }>): ReadFrontier {
   return {
-    chapters: Object.fromEntries(Object.entries(points).map(([id, point]) => [id, {
-      ...point,
-      bodyHash: sha(bodies[id] ?? ''),
-      updatedAt: '',
-    }])),
+    chapters: Object.fromEntries(
+      Object.entries(points).map(([id, point]) => [
+        id,
+        {
+          ...point,
+          bodyHash: sha(bodies[id] ?? ''),
+          updatedAt: '',
+        },
+      ]),
+    ),
     legacyConfirmed: true,
     legacyProposal: null,
     sessions: [],
@@ -39,22 +44,32 @@ function frontierWith(points: Record<string, { paragraphIndex: number; character
 
 describe('normalizeAiReadingContext', () => {
   it('keeps valid coordinates and drops malformed fields', () => {
-    expect(normalizeAiReadingContext({
-      chapterId: ' c2 ',
-      paragraphIndex: 1,
-      characterOffset: 3,
-      bodyHash: 'abc',
-      selection: { chapterId: 'c2', start: 4, end: 8, excerpt: ' 原文 ' },
-    })).toEqual({
+    expect(
+      normalizeAiReadingContext({
+        chapterId: ' c2 ',
+        paragraphIndex: 1,
+        characterOffset: 3,
+        bodyHash: 'abc',
+        selection: { chapterId: 'c2', start: 4, end: 8, excerpt: ' 原文 ' },
+      }),
+    ).toEqual({
       chapterId: 'c2',
       paragraphIndex: 1,
       characterOffset: 3,
       bodyHash: 'abc',
       selection: { chapterId: 'c2', start: 4, end: 8, excerpt: '原文' },
     })
-    expect(normalizeAiReadingContext({ chapterId: 'c2', paragraphIndex: -1, characterOffset: 1.5 })).toEqual({ chapterId: 'c2' })
-    expect(normalizeAiReadingContext({ chapterId: 'c2', selection: { start: 9, end: 3 } })).toEqual({ chapterId: 'c2', selection: { start: 9 } })
-    expect(normalizeAiReadingContext({ chapterId: 'c2', selection: { excerpt: 'x'.repeat(3000) } })?.selection?.excerpt?.length).toBe(2000)
+    expect(normalizeAiReadingContext({ chapterId: 'c2', paragraphIndex: -1, characterOffset: 1.5 })).toEqual({
+      chapterId: 'c2',
+    })
+    expect(normalizeAiReadingContext({ chapterId: 'c2', selection: { start: 9, end: 3 } })).toEqual({
+      chapterId: 'c2',
+      selection: { start: 9 },
+    })
+    expect(
+      normalizeAiReadingContext({ chapterId: 'c2', selection: { excerpt: 'x'.repeat(3000) } })?.selection?.excerpt
+        ?.length,
+    ).toBe(2000)
   })
 
   it('rejects non-objects and missing chapterId', () => {

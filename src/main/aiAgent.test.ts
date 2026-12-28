@@ -10,10 +10,11 @@ import {
   type AgentReaderToolkit,
 } from './aiAgent'
 
-const history = (count: number) => Array.from({ length: count }, (_, index) => ({
-  role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
-  content: `第${index}条`,
-}))
+const history = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+    content: `第${index}条`,
+  }))
 
 describe('阅读游标与系统提示', () => {
   it('把当前位置、选区与防剧透模式写进系统提示', () => {
@@ -92,8 +93,13 @@ function toolkit(overrides: Partial<AgentReaderToolkit> = {}): AgentReaderToolki
     readAround: async () => ({
       title: '第一章',
       window: {
-        startParagraph: 1, endParagraph: 3, centerParagraph: 2,
-        text: '〔第2段〕甲\n\n〔第3段〕乙\n\n〔第4段〕丙', truncated: true, hasBefore: true, hasAfter: true,
+        startParagraph: 1,
+        endParagraph: 3,
+        centerParagraph: 2,
+        text: '〔第2段〕甲\n\n〔第3段〕乙\n\n〔第4段〕丙',
+        truncated: true,
+        hasBefore: true,
+        hasAfter: true,
       },
     }),
     searchReadText: async () => [],
@@ -123,7 +129,12 @@ describe('buildReaderAgentTools', () => {
 
   it('forwards offset/maxChars to read_chapter and surfaces nextOffset', async () => {
     const readChapter = vi.fn(async () => ({
-      title: '第一章', body: '后半段正文', full: false, offset: 120, totalChars: 400, nextOffset: 240,
+      title: '第一章',
+      body: '后半段正文',
+      full: false,
+      offset: 120,
+      totalChars: 400,
+      nextOffset: 240,
     }))
     const { tool } = await toolByName('read_chapter', { readChapter })
     const result = await (tool.execute as any)('call-1', { chapterId: 'c1', offset: 120, maxChars: 5000 })
@@ -138,16 +149,31 @@ describe('buildReaderAgentTools', () => {
     const readAround = vi.fn(async () => ({
       title: '第一章',
       window: {
-        startParagraph: 1, endParagraph: 3, centerParagraph: 2,
-        text: '〔第2段〕甲', truncated: true, hasBefore: true, hasAfter: true,
+        startParagraph: 1,
+        endParagraph: 3,
+        centerParagraph: 2,
+        text: '〔第2段〕甲',
+        truncated: true,
+        hasBefore: true,
+        hasAfter: true,
       },
     }))
     const { tool } = await toolByName('read_around', { readAround })
     const result = await (tool.execute as any)('call-1', {
-      chapterId: 'c1', paragraphIndex: 2, centerOffset: 4, before: 1, after: 3, maxChars: 3000,
+      chapterId: 'c1',
+      paragraphIndex: 2,
+      centerOffset: 4,
+      before: 1,
+      after: 3,
+      maxChars: 3000,
     })
     expect(readAround).toHaveBeenCalledWith({
-      chapterId: 'c1', paragraphIndex: 2, centerOffset: 4, before: 1, after: 3, maxChars: 3000,
+      chapterId: 'c1',
+      paragraphIndex: 2,
+      centerOffset: 4,
+      before: 1,
+      after: 3,
+      maxChars: 3000,
     })
     const text = String(result.content[0].text)
     expect(text).toContain('第 2–4 段（目标第 3 段）')
@@ -156,7 +182,9 @@ describe('buildReaderAgentTools', () => {
   })
 
   it('caps oversized tool output and tells the model to continue reading', async () => {
-    const { tool } = await toolByName('get_memory', { memoryDigest: async () => '字'.repeat(MAX_AGENT_TOOL_RESULT_CHARS + 100) })
+    const { tool } = await toolByName('get_memory', {
+      memoryDigest: async () => '字'.repeat(MAX_AGENT_TOOL_RESULT_CHARS + 100),
+    })
     const result = await (tool.execute as any)('call-1', {})
     const text = String(result.content[0].text)
     expect(text.length).toBeLessThan(MAX_AGENT_TOOL_RESULT_CHARS + 200)
