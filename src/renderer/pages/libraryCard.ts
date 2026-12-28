@@ -90,7 +90,8 @@ export function libraryMenuEntries(
   const entries: LibraryMenuEntry[] = ['edit', 'recap']
   // 没有封面才给「生成 AI 封面」：已有封面的书，需要换封面走「编辑信息」里的选图。
   if (!book.coverPath) entries.push('gen-cover')
-  if (isDownloadBook(book)) entries.push('quality', 'check-update')
+  entries.push('quality')
+  if (isDownloadBook(book)) entries.push('check-update')
   if (hasFailedChapters(book)) entries.push('retry-failed', 'view-failed')
   entries.push('divider-export', 'export-txt', 'export-epub', 'craft-push', 'divider-trash', 'trash')
   return entries

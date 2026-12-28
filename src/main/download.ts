@@ -1,5 +1,5 @@
 import { BrowserWindow, WebContentsView, session } from 'electron'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { JSDOM } from './jsdomLazy'
@@ -19,6 +19,7 @@ import {
   markChapterStatus,
   mergeDownloadedCatalog,
   normalizeBookHost,
+  readChapter,
   refreshBookStatus,
   saveBook,
   writeChapterFile,
@@ -37,6 +38,8 @@ import type {
   DownloadPreview,
   ExtractBootstrap,
   PreviewPageKind,
+  RepairOptions,
+  RepairResult,
   FailCode,
   SiteRule,
   SiteRulePreview,
@@ -1909,8 +1912,8 @@ export async function retryFailed(bookId: string): Promise<{ ok: boolean; messag
 
 /** 仅重新提取指定章节；失败时保留原 URL 和正文。 */
 export async function redownloadChapter(
-  bookId: string, chapterId: string, rawUrl: string,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+  bookId: string, chapterId: string, rawUrl: string, options: RepairOptions = {},
+): Promise<RepairResult> {
   if (isLibraryRestoring() || isDownloadBusy()) return { ok: false, message: '已有书库或下载任务在进行中' }
   let url: URL
   try { url = new URL(rawUrl.trim()) } catch { return { ok: false, message: '章节地址无效' } }
@@ -1919,12 +1922,13 @@ export async function redownloadChapter(
     const book = await loadBook(bookId)
     const chapter = book.chapters.find((item) => item.id === chapterId)
     if (!chapter || book.importType !== 'download') return { ok: false, message: '下载章节不存在' }
+    if (isDownloadBusy()) return { ok: false, message: '已有下载任务在进行中' }
     const dl: ActiveDownload = {
       bookId, title: book.title, total: 1, done: 0, failed: 0,
       currentTitle: chapter.title, cancelled: false,
     }
     active.set(bookId, dl)
-    await emitProgress(bookId)
+    if (!options.previewOnly) await emitProgress(bookId)
     let message = ''
     try {
       const html = await loadPageHtml(url.toString())
@@ -1933,6 +1937,15 @@ export async function redownloadChapter(
       if (!extracted.ok) {
         message = extracted.failMessage || failMessage(extracted.failCode)
         return { ok: false, message }
+      }
+      const current = await readChapter(bookId, chapterId)
+      if (options.missingOnly && (current.body.trim() || chapter.url !== rawUrl)) {
+        return { ok: false, message: '本章已恢复或链接有变，请重新核对' }
+      }
+      const version = createHash('sha256').update(JSON.stringify([bookId, chapterId, url.href, current.body, extracted.body])).digest('hex')
+      if (options.previewOnly) return { ok: true, preview: { body: stripImageTokens(extracted.body), version } }
+      if (options.expectedVersion !== undefined && version !== options.expectedVersion) {
+        return { ok: false, message: '正文发生变化，请重新预览' }
       }
       const retryBody = await attachChapterImages({
         bookId,
@@ -1944,7 +1957,7 @@ export async function redownloadChapter(
       })
       await writeChapterFile(bookId, chapterId, {
         title: chapter.title, url: url.toString(), body: retryBody,
-        bodyRaw: stripImageTokens(extracted.bodyRaw ?? extracted.body), status: 'ready',
+        bodyRaw: current.body || stripImageTokens(extracted.bodyRaw ?? extracted.body), status: 'ready',
       })
       await refreshBookStatus(bookId)
       dl.done = 1
@@ -1958,7 +1971,7 @@ export async function redownloadChapter(
         dl.lastError = `${message || '重新提取失败'}；旧正文已保留`
       }
       dl.currentTitle = undefined
-      await emitProgress(bookId)
+      if (!options.previewOnly) await emitProgress(bookId)
       active.delete(bookId)
     }
   } catch (error) {

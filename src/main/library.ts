@@ -2147,6 +2147,7 @@ export async function writeChapterFile(bookId: string, chapterId: string, data: 
       }
       if (toWrite.url && meta.url !== toWrite.url) {
         meta.url = toWrite.url
+        if (nextStatus === 'ready') delete meta.suggestedUrl
         dirty = true
       }
       if (nextStatus === 'ready' && (meta.failCode || meta.failMessage)) {

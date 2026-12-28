@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
-import { getBook, normalizeChapterUrl, readChapter } from './library'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { bookDir, loadBook, mergeIncomingChapters, normalizeChapterUrl } from './library'
 import { looksGarbled } from './bodyText'
 import { UNLOCK_METHOD_ZH } from '../shared/types'
-import type { ChapterFile, QualityIssue, QualityReport } from '../shared/types'
+import type { CatalogChapter, ChapterFile, QualityIssue, QualityReport } from '../shared/types'
 
 const WALL_RE =
   /(?:请先登录|登录后(?:阅读|查看)|访问过于频繁|验证码|人机验证|403\s*forbidden|购买本章|付费(?:阅读|章节)|本章需要付费|订阅后(?:可|再)?阅读|解锁(?:本章|后续章节|后续内容)|VIP(?:章节|会员)?才能阅读|开通会员(?:才能|方可)?阅读)/i
@@ -11,8 +13,22 @@ const AD_RE =
 const TRUNCATED_END_RE = /(?:未完待续|本章未完|请翻下一页|点击下一页|下页继续|\.{3,}|…{2,})\s*$/i
 
 /** 报告只供人工核对，不改变章节状态或正文。 */
-export async function auditBook(bookId: string): Promise<QualityReport> {
-  const book = await getBook(bookId)
+export async function auditBook(bookId: string, catalog?: CatalogChapter[]): Promise<QualityReport> {
+  const book = await loadBook(bookId)
+  let comparison: QualityReport['catalog']
+  if (catalog) {
+    const copy = structuredClone(book)
+    const old = new Set(book.chapters.map(c => c.id))
+    mergeIncomingChapters(copy, catalog, { requeueChangedUrls: true })
+    const remote = new Set(catalog.map(c => normalizeChapterUrl(c.url)))
+    const byId = new Map(copy.chapters.map(c => [c.id, c]))
+    for (const ch of book.chapters) ch.suggestedUrl = byId.get(ch.id)?.suggestedUrl
+    comparison = {
+      total: catalog.length,
+      missing: copy.chapters.filter(c => !old.has(c.id)).map(c => ({ title: c.title, url: c.url!, index: c.index })),
+      localOnly: book.chapters.filter(c => c.url && !remote.has(normalizeChapterUrl(c.url)) && !c.suggestedUrl).map(c => c.title),
+    }
+  }
   const issues: QualityIssue[] = []
   const bodyHashes = new Map<string, string>()
   const urls = new Map<string, string>()
@@ -23,6 +39,7 @@ export async function auditBook(bookId: string): Promise<QualityReport> {
       chapterIndex: chapter.index,
       chapterTitle: chapter.title,
       kind,
+      ...(kind === 'changedUrl' && { suggestedUrl: chapter.suggestedUrl }),
       reason,
     })
     if (chapter.url) {
@@ -31,10 +48,24 @@ export async function auditBook(bookId: string): Promise<QualityReport> {
       if (previous) add('duplicateUrl', `疑似与「${previous}」共用章节链接`)
       else urls.set(key, chapter.title)
     }
-    if (chapter.status !== 'ready') continue
+    if (chapter.suggestedUrl) add('changedUrl', '原目录链接发生变化，旧正文已保留。请对比新旧内容。')
+    if (chapter.status !== 'ready') {
+      if (chapter.status !== 'pending' || book.status !== 'downloading') {
+        add('failedDownload', chapter.failMessage || '这一章尚未下载成功')
+      }
+      continue
+    }
     checked++
     let file: ChapterFile
-    try { file = await readChapter(bookId, chapter.id) } catch { continue }
+    try {
+      // readChapter 会把读盘失败转换为空字符串，体检要区分缺失、损坏和短章。
+      file = JSON.parse(await readFile(join(bookDir(bookId), chapter.file), 'utf8')) as ChapterFile
+      if (typeof file?.body !== 'string') throw Error('缺少正文')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') add('missingFile', chapter.url ? '正文文件缺失，可以按原链接补下' : '正文文件缺失，请从备份恢复或手动修复')
+      else add('invalidFile', '正文文件损坏或暂时不可读，请核对或从备份恢复')
+      continue
+    }
     const body = file.body.trim()
     const compact = body.replace(/\s+/g, '')
     if (file.unlockedBy) {
@@ -55,5 +86,5 @@ export async function auditBook(bookId: string): Promise<QualityReport> {
       else bodyHashes.set(hash, chapter.title)
     }
   }
-  return { bookId, checked, issues }
+  return { bookId, checked, issues, ...(comparison && { catalog: comparison }) }
 }

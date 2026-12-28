@@ -27,6 +27,7 @@ import { importTxt } from '../importTxt'
 import { generateBookCover } from '../coverImage'
 import { importEpub } from '../importEpub'
 import { auditBook } from '../quality'
+import { loadCatalog } from '../readingSession'
 import { exportBook } from '../exportBook'
 import { readReadingStats } from '../readingStats'
 import { getSettings } from '../settings'
@@ -300,8 +301,16 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
     try { await repairChapterBody(args.bookId, args.chapterId, args.body); bookOverview.wake(); return { ok: true } }
     catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
   })
-  register('library.audit', async (_e, args: { bookId: string }) => {
-    try { return { ok: true, report: await auditBook(args.bookId) } }
+  register('library.audit', async (_e, args: { bookId: string; compareCatalog?: boolean }) => {
+    try {
+      if (!args.compareCatalog) return { ok: true, report: await auditBook(args.bookId) }
+      const book = await getBook(args.bookId)
+      if (book.importType !== 'download' || !book.sourceUrl) return { ok: false, message: '此书没有在线目录' }
+      const catalog = await loadCatalog(book.sourceUrl, true)
+      if (!catalog.ok) return catalog
+      const rows = catalog.chapters.map((c, i) => ({ ...c, index: i + 1 }))
+      return { ok: true, report: await auditBook(args.bookId, rows) }
+    }
     catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }
   })
   register(

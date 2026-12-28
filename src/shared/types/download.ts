@@ -115,7 +115,12 @@ export interface QualityIssue {
   chapterId: string
   chapterIndex: number
   chapterTitle: string
+  suggestedUrl?: string
   kind:
+    | 'missingFile'
+    | 'invalidFile'
+    | 'failedDownload'
+    | 'changedUrl'
     | 'short'
     | 'truncated'
     | 'duplicateBody'
@@ -133,7 +138,17 @@ export interface QualityReport {
   bookId: string
   checked: number
   issues: QualityIssue[]
+  catalog?: { total: number; missing: CatalogChapter[]; localOnly: string[] }
 }
+
+export interface RepairOptions {
+  previewOnly?: boolean
+  expectedVersion?: string
+  missingOnly?: boolean
+}
+export type RepairResult =
+  | { ok: true; preview?: { body: string; version: string } }
+  | { ok: false; message: string }
 
 export interface SiteRulePreview {
   pageUrl: string

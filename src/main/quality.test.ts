@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -17,6 +17,24 @@ describe('章节质量报告与人工修复', () => {
     })
   })
   afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
+
+  it('区分缺文件、损坏、同名改址和未入库章节，远端比较不写入旧书', async () => {
+    for (const id of ['c0001', 'c0002']) {
+      await writeChapterFile('d_quality', id, { title: id, body: '测试', status: 'ready' })
+    }
+    const root = join(dir, 'd_quality')
+    const original = await readFile(join(root, 'book.json'), 'utf8')
+    await rm(join(root, 'chapters/0001.json'))
+    await writeFile(join(root, 'chapters/0002.json'), '{')
+    const report = await auditBook('d_quality', [
+      { title: '一', url: 'https://example.com/new1', index: 1 },
+      { title: '新章', url: 'https://example.com/new2', index: 2 },
+    ])
+    expect(report.issues.map(i => i.kind)).toEqual(expect.arrayContaining(['missingFile', 'invalidFile', 'changedUrl', 'failedDownload']))
+    expect(report.catalog?.missing.map(ch => ch.title)).toEqual(['新章'])
+    expect(report.catalog?.localOnly).toEqual(['二', '三'])
+    expect(await readFile(join(root, 'book.json'), 'utf8')).toBe(original)
+  })
 
   it('reports suspicious chapters without changing their status', async () => {
     const text = '这是正常正文。'.repeat(30)

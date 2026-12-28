@@ -35,8 +35,8 @@ export function registerDownloadIpc(register: IpcRegistrar, deps: DownloadIpcDep
     if (result.ok) deps.onBookAdded(result.bookId)
     return result
   })
-  register('download.redownloadChapter', async (_e, args: { bookId: string; chapterId: string; url: string }) =>
-    redownloadChapter(args.bookId, args.chapterId, args.url))
+  register('download.redownloadChapter', async (_e, args: { bookId: string; chapterId: string; url: string; options?: import('../../shared/types').RepairOptions }) =>
+    redownloadChapter(args.bookId, args.chapterId, args.url, args.options))
   register('download.cancel', async (_e, { bookId }: { bookId?: string }) => {
     cancelDownload(bookId)
     return { ok: true }

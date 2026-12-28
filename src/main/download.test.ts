@@ -765,6 +765,26 @@ describe('startDownload reads the displayed guest view', () => {
     expect((await listBooks()).length).toBe(1)
   })
 
+  it('预览不写盘，内容变动拒绝替换，只补空缺不覆盖正文，确认替换保留旧版', async () => {
+    const id = 'd_compare'
+    const oldUrl = 'https://example.com/old.html'
+    const url = 'https://example.com/new.html'
+    await createBookFromBootstrap({ bookId: id, title: '修复测试', author: '', importType: 'download',
+      chapterTitles: ['第一章'], chapterUrls: [oldUrl] })
+    await writeChapterFile(id, 'c0001', { title: '第一章', url: oldUrl, body: '旧正文', status: 'ready' })
+    setTestHtmlLoader(async () => fixture('chapter.html'))
+    const preview = await redownloadChapter(id, 'c0001', url, { previewOnly: true })
+    if (!preview.ok || !preview.preview) throw Error('未生成预览')
+    expect((await readChapter(id, 'c0001')).body).toBe('旧正文')
+    expect((await redownloadChapter(id, 'c0001', oldUrl, { missingOnly: true })).ok).toBe(false)
+    const options = { expectedVersion: preview.preview.version }
+    setTestHtmlLoader(async () => fixture('chapter.html').replace('从梦中惊醒', '在林间醒来'))
+    expect((await redownloadChapter(id, 'c0001', url, options)).ok).toBe(false)
+    setTestHtmlLoader(async () => fixture('chapter.html'))
+    expect((await redownloadChapter(id, 'c0001', url, options)).ok).toBe(true)
+    expect(await readChapter(id, 'c0001')).toMatchObject({ url, bodyRaw: '旧正文' })
+  })
+
   it('keeps the old body and URL when one-chapter re-extraction fails', async () => {
     await createBookFromBootstrap({ bookId: 'd_repair', title: '修复测试', author: '',
       importType: 'download', chapterTitles: ['第一章'],

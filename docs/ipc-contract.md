@@ -122,7 +122,7 @@
 | `library.updateChapterBody` | invoke | `{ bookId: string; chapterId: string; body: string; restoreRaw?: boolean }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.export` | invoke | `{ bookId: string; format: 'txt' \| 'epub'; destDir: string }` | `{ ok: true; path: string } \| { ok: false; message: string }` |
 | `library.searchInBook` | invoke | `{ bookId: string; query: string }` | `{ ok: true; hits: BookSearchHit[] } \| { ok: false; message: string }` |
-| `library.audit` | invoke | `{ bookId: string }` | `{ ok: true; report: QualityReport } \| { ok: false; message: string }` |
+| `library.audit` | invoke | `{ bookId: string; compareCatalog?: boolean }` | `{ ok: true; report: QualityReport } \| { ok: false; message: string }` |
 | `library.repairChapterBody` | invoke | `{ bookId: string; chapterId: string; body: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.migrate` | invoke | `{ targetPath: string }` | `{ ok: true; oldPath: string; newPath: string; files: number } \| { ok: false; message: string }` |
 | `library.getReadingStats` | invoke | `{ limitDays?: number }` | `{ ok: true; stats: ReadingStatsView } \| { ok: false; message: string }` |
@@ -174,7 +174,7 @@
 |---|---|---|---|
 | `download.preview` | invoke | 无（以当前浏览页为起点） | `{ ok: true; preview: DownloadPreview } \| { ok: false; message: string; pageKind?: 'catalog' \| 'chapter' \| 'unknown' }` |
 | `download.confirm` | invoke | `{ token: string }` | `{ ok: true; bookId: string } \| { ok: false; message: string }` |
-| `download.redownloadChapter` | invoke | `{ bookId: string; chapterId: string; url: string }` | `{ ok: true } \| { ok: false; message: string }` |
+| `download.redownloadChapter` | invoke | `{ bookId: string; chapterId: string; url: string; options?: RepairOptions }` | `{ ok: true; preview?: { body: string; version: string } } \| { ok: false; message: string }` |
 | `download.cancel` | invoke | `{ bookId?: string }` | `{ ok: true }` |
 | `download.retryFailed` | invoke | `{ bookId: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `download.openUnblock` | invoke | `{ bookId: string; chapterId: string }` | `{ ok: true; url: string } \| { ok: false; message: string }` |
@@ -212,7 +212,9 @@
 
 `RateLimited`（HTTP 429 / 503）不计入撞墙暂停：按站点 `Retry-After` 提示退避（缺失时用默认 30s，上限截到 120s），单章最多重试一次；连续 `RATE_LIMIT_STOP_COUNT` 章被限流则整本停止并提示稍后「重试失败章」，避免对已被限流的站零间隔硬撞。
 
-`download.preview`、追更和重试共用目录续页收集，跟随同源分页链接、去重并限制为 50 页。续页失败或达到上限仍有未检查页时返回错误，原书不变。`download.preview` 不写书库；样本章也用 `persist:novel` 隐藏 webContents 加载。确认令牌一次性、十分钟内有效，当前浏览页 URL 改变后拒绝确认。`download.redownloadChapter` 只提取指定章节，失败时保留原正文与原 URL。
+`download.preview`、追更和重试共用目录续页收集，跟随同源分页链接、去重并限制为 50 页。续页失败或达到上限仍有未检查页时返回错误，原书不变。`download.preview` 不写书库；样本章也用 `persist:novel` 隐藏 webContents 加载。确认令牌一次性、十分钟内有效，当前浏览页 URL 改变后拒绝确认。`download.redownloadChapter` 只提取指定章节，失败时保留原正文与原 URL。`options.previewOnly` 只返回纯文本和版本，确认时传 `expectedVersion` 核对新旧正文，`missingOnly` 只允许按原地址补空缺。替换后可用 bodyRaw 恢复替换前的正文。
+
+`library.audit` 默认只核对本机文件。启用 `compareCatalog` 才用网页阅读隐藏视图重新获取目录，返回 `catalog: { total, missing, localOnly }`。同名候选带 suggestedUrl，比较不改写目录或正文。
 
 禁止用裸 `fetch(chapterUrl)` 作为下书主路径。必须走同一 `persist:novel` 的隐藏 webContents。
 

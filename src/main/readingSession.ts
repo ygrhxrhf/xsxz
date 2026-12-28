@@ -275,11 +275,11 @@ export interface CatalogSnapshot {
   book?: BookIdentity
 }
 
-export async function loadCatalog(catalogUrl: string): Promise<CatalogSnapshot | { ok: false; message: string }> {
+export async function loadCatalog(catalogUrl: string, fresh = false): Promise<CatalogSnapshot | { ok: false; message: string }> {
   if (!isHttpUrl(catalogUrl)) return { ok: false, message: '目录地址无效' }
   const key = cacheKey(catalogUrl)
   const cached = catalogCache.get(key)
-  if (cached && cached.chapters.length) {
+  if (!fresh && cached && cached.chapters.length) {
     rememberCatalog(key, cached)
     return { ok: true, ...cached }
   }

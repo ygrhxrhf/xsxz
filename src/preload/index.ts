@@ -204,7 +204,7 @@ const api = {
       ipcRenderer.invoke('library.updateChapterBody', { bookId, chapterId, body, restoreRaw }),
     repairChapterBody: (bookId: string, chapterId: string, body: string) =>
       ipcRenderer.invoke('library.repairChapterBody', { bookId, chapterId, body }) as Promise<{ ok: boolean; message?: string }>,
-    audit: (bookId: string) => ipcRenderer.invoke('library.audit', { bookId }) as Promise<
+    audit: (bookId: string, compareCatalog = false) => ipcRenderer.invoke('library.audit', { bookId, compareCatalog }) as Promise<
       { ok: true; report: import('../shared/types').QualityReport } | { ok: false; message: string }
     >,
     migrate: (targetPath: string) => ipcRenderer.invoke('library.migrate', { targetPath }) as Promise<
@@ -248,8 +248,8 @@ const api = {
     confirm: (token: string) => ipcRenderer.invoke('download.confirm', { token }) as Promise<
       { ok: true; bookId: string } | { ok: false; message: string }
     >,
-    redownloadChapter: (bookId: string, chapterId: string, url: string) =>
-      ipcRenderer.invoke('download.redownloadChapter', { bookId, chapterId, url }) as Promise<{ ok: boolean; message?: string }>,
+    redownloadChapter: (bookId: string, chapterId: string, url: string, options?: import('../shared/types').RepairOptions) =>
+      ipcRenderer.invoke('download.redownloadChapter', { bookId, chapterId, url, options }) as Promise<import('../shared/types').RepairResult>,
     cancel: (bookId?: string) => ipcRenderer.invoke('download.cancel', { bookId }),
     retryFailed: (bookId: string) => ipcRenderer.invoke('download.retryFailed', { bookId }),
     openUnblock: (bookId: string, chapterId: string) =>
