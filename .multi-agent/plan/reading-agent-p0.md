@@ -23,8 +23,8 @@
       - 验：`npm run typecheck` 通过；`npx vitest run src/main/agentReading.test.ts src/main/aiAgent.test.ts src/main/ai.prompts.test.ts` 通过
 - [x] 5. 渲染端发送 `readingContext`：`readerAssistant.ts` 组装并随 `agentChat` 传入，`Reader.vue` 注入当前实时坐标；旧调用不传仍兼容
       - 验：`npx vitest run src/renderer/pages/readerReadingContext.test.ts src/renderer/pages/readerAssistant.test.ts` → 20 项通过；`npm run typecheck` 通过
-- [ ] 6. 收尾验证与交付：`npm run typecheck`、定向测试、`npm run lint`、`npm run format:changed`、提交与 HANDOFF、`npm run plan:status`
-      - 验：全部命令通过；HANDOFF 记录已验与未验项
+- [x] 6. 收尾验证与交付：`npm run typecheck`、定向测试、`npm run lint`、`npm run format:changed`、提交与 HANDOFF、`npm run plan:status`
+      - 验：`npm run typecheck` 通过；`npm test` 288 文件 / 2899 项全过；`npm run lint` 0 error；`npm run format:changed` 通过（14 个改动文件）；分 4 次提交（7fe99ea、e61caa2、7f3c681、7adc04c）；HANDOFF 已记录已验与未验项
 
 ## 不做（本轮范围外）
 
@@ -43,6 +43,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：进行中
-- 下一步第一条命令：`npx vitest run src/main/agentReading.test.ts`
+- 状态：已完成（6 步全勾）
+- 下一步第一条命令：`npm run plan:status`
 - 未验证项：Windows 真机；真实模型端到端工具调用表现（待手工 `test:live-ai`）

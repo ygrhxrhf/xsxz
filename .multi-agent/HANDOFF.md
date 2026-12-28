@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 阅读 agent P0：阅读坐标、防剧透围栏与工具上下文（2026-12-28）
+
+- 做了：①新增纯逻辑 `src/main/agentReading.ts`（`normalizeAiReadingContext` 坐标归一、`resolveReadingFence` 围栏、`buildReadingWindow` 段落窗口、`sliceChapterText` 分页）；②`progress` 模式边界改为「当前阅读坐标与已读前沿取较远者」，边界章按段落/字符裁剪，之前 ready 章全文、之后章不可读也不检索；③渲染端传来的坐标只当定位用，正文一律由主进程按书库正文重读并校验（渲染端 FNV 指纹不进 `readingContext`，避免被 SHA-256 校验判成旧坐标）；④`aiAgent.ts` 加阅读游标进系统提示、新增 `read_around`、`read_chapter` 支持 `offset/maxChars/nextOffset`、工具结果 16000 字上限、历史 12 条/12000 字预算；⑤`list_chapters` 不再逐章读正文（原实现每问都读全书章节正文算 readRatio），改由围栏给轻量已读标签；⑥`get_chapter_notes` 按围栏过滤、`search_read_text` 的 `readBody` 走围栏裁剪正文；⑦契约同步：`AiReadingContext` 进 `shared/types/ai.ts`、preload 第 6 个可选参数、`docs/ipc-contract.md`、`agentCapabilities.ts`；⑧渲染端 `readerReadingContext.ts` 组装坐标（`Reader.vue` 注入实时视口/页表坐标，paged 走 `realBookAnchor`、滚动走 `paragraphAnchor`），`startChatFrom` 与 `ask` 都带上。
+- 已验证证据：`npm run typecheck` 通过；`npm test` 288 文件 / 2899 项全过；`npm run lint` 0 error；`npm run format:changed` 通过（14 个改动文件）；定向 `agentReading`(14) / `aiAgent`(10) / `ai.prompts` / 三份契约测试 / `readerReadingContext`(3) / `readerAssistant` 均过；Reader 相关 5 个 UI/契约测试 51 条过。
+- 未验证项：Windows 真机；真实模型端到端工具调用表现（`read_around`/分页续读是否被模型正确使用）待手工 `npm run test:live-ai`；`progress` 边界章按坐标裁剪后的观感未真机核对。
+- 本轮不做（按计划界定）：`recallScope` 默认值仍是 `'book'`（默认改 `progress` 属产品决策，**尚未向用户确认**）；无 `request_spoiler_access` 授权卡、无书级防剧透策略持久化、无写操作提案与确认卡、无向量库/新 native 模块。
+- 计划见 `plan/reading-agent-p0.md`（6 步全勾）。下一步候选：默认防剧透策略确认后改默认值；或 P1（授权卡 + 书级策略持久化）。
+- 下一步第一条命令：`npm run plan:status`
+
 ## 真实书籍超长章分批分页（2026-12-28，PR #75）
 
 - 做了：①超长竖排章（可见段数 > 320）只把当前批（`REALBOOK_BATCH_SIZE=320`）喂给 `RealBookStage`，翻到批尾/翻回批首按段落锚点自动换批（`realBookBatchFollow`/`realBookBatchBack`，LEAD=24、BACK_STEP=248 防振荡）；②Reader 接线：分批判定、批切片、批注按批过滤（批外锚点会让竖排分页 throw）、恢复/跳转落位、换章重置；③Stage：`batchHead/batchTail/chapterHeading` 闸门与 `batch-forward/batch-backward`，分批时只在第一批排章题，`pendingRestore` 期间 `syncAnchor` 不上报旧页锚点，`applyRestore` 锚点不在页表时最多等 3 次重排；④断掉换批反馈环：Reader 的锚点跟随只往前迁窗，往回迁窗只由用户动作触发；⑤分批页码只报当前页，头部与工具栏一致（新增 `RealBookToolbar.pageLabel`）；⑥新增 `scripts/realbook-long-book-e2e.mjs` 与 `npm run e2e:realbook-long-book`。
