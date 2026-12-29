@@ -14,7 +14,7 @@ import { lazyRequire } from './lazyRequire'
 
 /** agent 内核首次 require 实测 1039ms，只在真的发问时才需要。 */
 const piAgent = () => lazyRequire<typeof import('@mariozechner/pi-agent-core')>('@mariozechner/pi-agent-core')
-import type { AiCitation, AiMemoryFile, ExternalSource } from '../shared/types'
+import type { AiCitation, AiMemoryFile, AiSpoilerDecision, ExternalSource } from '../shared/types'
 import type { ReadingWindow } from './agentReading'
 
 export type ReaderAgentRecallScope = 'book' | 'progress'
@@ -69,6 +69,9 @@ export function buildReaderAgentSystemPrompt(
   const scopeRule = recallScope === 'progress'
     ? '- 已读范围之外的内容不要编：读者还没读到就直说“你还没读到那里”。'
     : '- 读者主动追问后续剧情或结局时可以直接回答：read_chapter 与 search_read_text 此时可以访问全书，不要因为某章标着「未读」就拒答；但没人问的时候不要主动把未读章节的后续透出来。'
+  const spoilerToolLine = recallScope === 'progress'
+    ? '\n- request_spoiler_access：读者明确追问已读范围以外的剧情、而你判断必须看到后文才能回答时调用它（说明原因），等读者当场同意后本轮才可继续读取；读者拒绝就不要展开后文。没有明确追问时不要主动请求。'
+    : ''
   const noteTools = [
     noteLibraries?.imaNotes ? '- ima_search_notes：在读者自己的 ima 笔记里按标题搜索并读出正文。' : '',
     noteLibraries?.imaKnowledgeBase ? '- ima_search_knowledge：在读者选定的 ima 知识库里搜内容，结果带高亮片段。' : '',
@@ -93,7 +96,7 @@ ${noteTools}
 - read_chapter：分页读一章正文（可用 offset 续读；只返回已读边界以内的部分）。
 - search_read_text：按关键词找原文，结果带段落坐标。
 - get_memory：人物、关系、伏笔、关键事件（已整理好的记忆）。
-- get_chapter_notes：AI 或读者写过的章节笔记。${noteRule}
+- get_chapter_notes：AI 或读者写过的章节笔记。${spoilerToolLine}${noteRule}
 
 工作方式（先按问题性质分流，再决定是否调用工具）：
 - 【情况 A：字词释义 / 现实百科 / 通用文化常识（与本书具体剧情无关）】
@@ -205,6 +208,11 @@ export interface AgentReadAroundResult {
 
 export interface AgentReaderToolkit {
   listChapters: () => Promise<AgentChapterRef[]>
+  /**
+   * 请求读者一次性允许读已读边界之外的正文。只有 `progress` 模式且调用方能弹授权卡时提供；
+   * 缺省时 `request_spoiler_access` 工具根本不注册，模型只能按已读内容作答。
+   */
+  requestSpoilerAccess?: (request: { reason: string; chapterId?: string }) => Promise<AiSpoilerDecision>
   /** 返回的是已读边界以内的正文；调用方负责按围栏裁剪与分页。 */
   readChapter: (chapterId: string, options?: { offset?: number; maxChars?: number }) => Promise<AgentReadChapterResult>
   readAround: (request: AgentReadAroundRequest) => Promise<AgentReadAroundResult>
@@ -243,6 +251,7 @@ const TOOL_LABELS: Record<string, string> = {
   search_read_text: '检索已读原文',
   get_memory: '查看小说记忆',
   get_chapter_notes: '查看章节笔记',
+  request_spoiler_access: '请求越界阅读授权',
 }
 
 export interface AgentRunResult {
@@ -273,7 +282,7 @@ export async function buildReaderAgentTools(toolkit: AgentReaderToolkit, state: 
     return citations
   }
 
-  return [
+  const tools: AgentTool<any>[] = [
     {
       name: 'list_chapters',
       label: TOOL_LABELS.list_chapters!,
@@ -431,6 +440,37 @@ export async function buildReaderAgentTools(toolkit: AgentReaderToolkit, state: 
       },
     },
   ]
+  // 只有调用方能弹授权卡时才注册：progress 模式下的越界请求必须由读者当场同意。
+  if (toolkit.requestSpoilerAccess) {
+    tools.push({
+      name: 'request_spoiler_access',
+      label: TOOL_LABELS.request_spoiler_access!,
+      description: '读者明确追问已读范围以外的剧情、而必须看到后文才能回答时，先请求读者一次性授权；同意后本轮可读取全书，拒绝就只答已读内容。',
+      parameters: Type.Object({
+        reason: Type.String({ description: '为什么必须读已读范围之外的正文，用一两句读者能看懂的话说明' }),
+        chapterId: Type.Optional(Type.String({ description: '需要读的章节 id（可选）' })),
+      }),
+      execute: async (_toolCallId: string, params: any) => {
+        state.toolCalls += 1
+        const reason = typeof params?.reason === 'string' && params.reason.trim()
+          ? params.reason.trim()
+          : '需要查看已读范围之外的正文'
+        const chapterId = typeof params?.chapterId === 'string' && params.chapterId.trim()
+          ? params.chapterId.trim()
+          : undefined
+        const decision = await toolkit.requestSpoilerAccess!({ reason, ...(chapterId ? { chapterId } : {}) })
+        const text = decision === 'granted'
+          ? '读者已同意本次查看已读范围之外的内容：本轮后续工具调用可以读取全书，请继续取证并回答。'
+          : decision === 'denied'
+            ? '读者拒绝了一次性越界授权。请只基于已读内容作答，并直说这部分还没读到，不要编造后文。'
+            : decision === 'timeout'
+              ? '读者没有在限定时间内回应，按未授权处理。请只基于已读内容作答。'
+              : '本轮已取消，无需继续。'
+        return { content: [{ type: 'text', text }], details: { granted: decision === 'granted', decision } }
+      },
+    })
+  }
+  return tools
 }
 
 /** 自定义端点不保证支持 strict/推理参数：按「最保守的 OpenAI 兼容」发，宁可少特性也不要 400。 */

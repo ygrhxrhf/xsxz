@@ -196,3 +196,41 @@ describe('buildReaderAgentTools', () => {
     expect(text).toContain('已截断')
   })
 })
+
+describe('一次性越界授权工具', () => {
+  it('progress 模式提示模型可以请求授权，book 模式不提', () => {
+    expect(buildReaderAgentSystemPrompt('书', '第一章', 'progress')).toContain('request_spoiler_access')
+    expect(buildReaderAgentSystemPrompt('书', '第一章', 'book')).not.toContain('request_spoiler_access')
+  })
+
+  it('没有授权回调时不注册工具；有回调时注册并转发理由', async () => {
+    const without = await buildReaderAgentTools(toolkit(), { toolCalls: 0, citations: [] })
+    expect(without.map((item) => item.name)).not.toContain('request_spoiler_access')
+
+    const requestSpoilerAccess = vi.fn(async () => 'granted' as const)
+    const withGate = await buildReaderAgentTools(toolkit({ requestSpoilerAccess }), { toolCalls: 0, citations: [] })
+    const tool = withGate.find((item) => item.name === 'request_spoiler_access')
+    expect(tool).toBeTruthy()
+    const result = await (tool!.execute as any)('call-1', { reason: '  想确认结局  ', chapterId: ' c3 ' })
+    expect(requestSpoilerAccess).toHaveBeenCalledWith({ reason: '想确认结局', chapterId: 'c3' })
+    expect(String(result.content[0].text)).toContain('已同意')
+    expect(result.details).toEqual({ granted: true, decision: 'granted' })
+  })
+
+  it('拒绝或超时都提示模型只答已读内容，且计一次工具调用', async () => {
+    const state = { toolCalls: 0, citations: [] as import('../shared/types').AiCitation[] }
+    const requestSpoilerAccess = vi.fn(async () => 'denied' as const)
+    const tools = await buildReaderAgentTools(toolkit({ requestSpoilerAccess }), state)
+    const tool = tools.find((item) => item.name === 'request_spoiler_access')!
+    const denied = await (tool.execute as any)('call-1', {})
+    expect(String(denied.content[0].text)).toContain('拒绝')
+    expect(denied.details).toEqual({ granted: false, decision: 'denied' })
+    expect(state.toolCalls).toBe(1)
+
+    const timedOut = vi.fn(async () => 'timeout' as const)
+    const timeoutTools = await buildReaderAgentTools(toolkit({ requestSpoilerAccess: timedOut }), state)
+    const timeoutTool = timeoutTools.find((item) => item.name === 'request_spoiler_access')!
+    const result = await (timeoutTool.execute as any)('call-1', { reason: '想读后文' })
+    expect(String(result.content[0].text)).toContain('未授权')
+  })
+})
