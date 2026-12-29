@@ -6760,7 +6760,7 @@ onUnmounted(() => {
             <div class="ai-recall-row">
               <span class="ai-runtime-label">问答范围</span>
               <n-switch :value="chatRecallScope === 'book'" size="small" @update:value="setChatRecallScope" />
-              <span class="ai-recall-hint">{{ chatRecallScope === 'book' ? '允许聊全书（追问后续会直接回答）' : '仅限已读进度（怕剧透就保持关）' }}</span>
+              <span class="ai-recall-hint">{{ chatRecallScope === 'book' ? '允许聊全书（追问后续会直接回答，可能剧透）' : '仅限已读进度（防剧透，默认）' }}</span>
             </div>
             <div class="ai-clean-actions">
               <span class="ai-runtime-label">工具</span>
@@ -7362,7 +7362,7 @@ onUnmounted(() => {
             <div class="ai-settings-row">
               <div>
                 <div class="ai-settings-label">问答可聊全书</div>
-                <div class="ai-settings-hint">打开：追问后续剧情会直接回答；关闭：只使用当前已读进度。</div>
+                <div class="ai-settings-hint">默认关闭，只使用当前已读进度（防剧透）；打开后追问后续剧情会直接回答，可能透出未读内容。</div>
               </div>
               <n-switch :value="chatRecallScope === 'book'" size="small" @update:value="setChatRecallScope" />
             </div>

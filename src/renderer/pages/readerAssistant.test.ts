@@ -10,23 +10,49 @@ import { useReaderAssistant } from './readerAssistant'
  */
 const CHAPTER: ChapterMeta = { id: 'c1', index: 1, title: '第一章', file: '0001.json', status: 'ready' }
 const BOOK: Book = {
-  id: 'book-1', title: '助手书', author: '', tags: [], importType: 'txt',
-  createdAt: '', updatedAt: '', status: 'ready', chapters: [CHAPTER], progress: null,
+  id: 'book-1',
+  title: '助手书',
+  author: '',
+  tags: [],
+  importType: 'txt',
+  createdAt: '',
+  updatedAt: '',
+  status: 'ready',
+  chapters: [CHAPTER],
+  progress: null,
 }
 
 const api = {
   ai: {
-    getChat: vi.fn(), getSummaries: vi.fn(), getMemory: vi.fn(), getTimeline: vi.fn(),
-    timeline: vi.fn(), chapterNotes: vi.fn(), resumeCard: vi.fn(), getMaterialCoverage: vi.fn(),
-    getUsage: vi.fn(), chatStream: vi.fn(), agentChat: vi.fn(), generalChat: vi.fn(), explainText: vi.fn(), replaceChat: vi.fn(),
-    clearChat: vi.fn(), listThreads: vi.fn(), createThread: vi.fn(), deleteThread: vi.fn(),
-    storySoFar: vi.fn(), summarizeChapter: vi.fn(), semanticIndexStatus: vi.fn(),
+    getChat: vi.fn(),
+    getSummaries: vi.fn(),
+    getMemory: vi.fn(),
+    getTimeline: vi.fn(),
+    timeline: vi.fn(),
+    chapterNotes: vi.fn(),
+    resumeCard: vi.fn(),
+    getMaterialCoverage: vi.fn(),
+    getUsage: vi.fn(),
+    chatStream: vi.fn(),
+    agentChat: vi.fn(),
+    generalChat: vi.fn(),
+    explainText: vi.fn(),
+    replaceChat: vi.fn(),
+    clearChat: vi.fn(),
+    listThreads: vi.fn(),
+    createThread: vi.fn(),
+    deleteThread: vi.fn(),
+    storySoFar: vi.fn(),
+    summarizeChapter: vi.fn(),
+    semanticIndexStatus: vi.fn(),
   },
 }
 
 const notices: string[] = []
 
-function makeAssistant(overrides: { book?: Book | null; selectedExcerpt?: string; readingContext?: () => AiReadingContext | null } = {}) {
+function makeAssistant(
+  overrides: { book?: Book | null; selectedExcerpt?: string; readingContext?: () => AiReadingContext | null } = {},
+) {
   return useReaderAssistant({
     book: ref(overrides.book === undefined ? BOOK : overrides.book),
     currentChapter: ref(CHAPTER),
@@ -60,10 +86,27 @@ function makeAssistant(overrides: { book?: Book | null; selectedExcerpt?: string
   })
 }
 
+const store = new Map<string, string>()
+const memoryStorage = {
+  getItem: (key: string) => store.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    store.set(key, String(value))
+  },
+  removeItem: (key: string) => {
+    store.delete(key)
+  },
+  clear: () => {
+    store.clear()
+  },
+}
+
 beforeEach(() => {
   notices.length = 0
   vi.clearAllMocks()
-  for (const fn of Object.values(api.ai)) fn.mockResolvedValue({ ok: true, messages: [], notes: [], usage: { calls: 0 } })
+  store.clear()
+  vi.stubGlobal('localStorage', memoryStorage)
+  for (const fn of Object.values(api.ai))
+    fn.mockResolvedValue({ ok: true, messages: [], notes: [], usage: { calls: 0 } })
   api.ai.getChat.mockResolvedValue({ ok: true, version: 2, messages: [] })
   // 会话栏的默认桩：一本书还没有会话，界面就停在欢迎态。
   api.ai.listThreads.mockResolvedValue({ ok: true, threads: [], activeThreadId: '' })
@@ -101,115 +144,141 @@ describe('useReaderAssistant（助手面板域）', () => {
   })
 })
 
-  it('对话模式把参考范围附在问题后面，payload 与聊天记录一致', async () => {
-    const assistant = makeAssistant()
-    assistant.qaContextChips.value = { chapter: true, memory: false, notes: false }
-    assistant.chatInput.value = '玉印去了哪里？'
-    await assistant.sendChat()
+it('对话模式把参考范围附在问题后面，payload 与聊天记录一致', async () => {
+  const assistant = makeAssistant()
+  assistant.qaContextChips.value = { chapter: true, memory: false, notes: false }
+  assistant.chatInput.value = '玉印去了哪里？'
+  await assistant.sendChat()
 
-    expect(api.ai.agentChat).toHaveBeenCalledTimes(1)
-    const payload = api.ai.agentChat.mock.calls[0]![2] as { role: string; content: string }[]
-    expect(payload.at(-1)!.content).toBe('玉印去了哪里？\n\n【参考：本章原文】')
-    // 主进程会原样落盘：界面上的聊天记录必须和 payload 是同一句
-    // 主进程会原样落盘：界面上的聊天记录必须和 payload 是同一句（最后一条是刚占位的助手气泡）
-    expect(assistant.chatMessages.value.at(-2)!.content).toBe(payload.at(-1)!.content)
+  expect(api.ai.agentChat).toHaveBeenCalledTimes(1)
+  const payload = api.ai.agentChat.mock.calls[0]![2] as { role: string; content: string }[]
+  expect(payload.at(-1)!.content).toBe('玉印去了哪里？\n\n【参考：本章原文】')
+  // 主进程会原样落盘：界面上的聊天记录必须和 payload 是同一句
+  // 主进程会原样落盘：界面上的聊天记录必须和 payload 是同一句（最后一条是刚占位的助手气泡）
+  expect(assistant.chatMessages.value.at(-2)!.content).toBe(payload.at(-1)!.content)
+})
+
+it('证据模式不拼参考范围，只把问题原样发出去', async () => {
+  const assistant = makeAssistant()
+  assistant.qaContextChips.value = { chapter: true, memory: true, notes: true }
+  assistant.chatMode.value = 'evidence'
+  assistant.chatInput.value = '玉印去了哪里？'
+  await assistant.sendChat()
+
+  expect(api.ai.chatStream).toHaveBeenCalledTimes(1)
+  const payload = api.ai.chatStream.mock.calls[0]![2] as { role: string; content: string }[]
+  expect(payload.at(-1)!.content).toBe('玉印去了哪里？')
+})
+
+it('重问拿旧句子再发时不把参考范围叠成两行', async () => {
+  const assistant = makeAssistant()
+  assistant.qaContextChips.value = { chapter: false, memory: false, notes: true }
+  // 旧一轮的问题里已经带着上次那行标记：重问会把这句话原样再发一遍
+  assistant.chatMessages.value = [
+    { role: 'user' as const, content: '玉印去了哪里？\n\n【参考：本章原文】' },
+    { role: 'assistant' as const, content: '她把玉印交了出去。' },
+  ]
+  await assistant.reAskChatAnswer(1)
+
+  const payload = api.ai.agentChat.mock.calls[0]![2] as { role: string; content: string }[]
+  // 旧标记先剥掉，再按当前开关拼——否则会变成两行「【参考：…】」
+  expect(payload.at(-1)!.content).toBe('玉印去了哪里？\n\n【参考：我的批注】')
+})
+
+it('证据模式下点开关不改变状态', async () => {
+  const assistant = makeAssistant()
+  assistant.chatMode.value = 'evidence'
+  assistant.toggleQaContextChip('chapter')
+  expect(assistant.qaContextChips.value.chapter).toBe(false)
+})
+it('问答默认仅限已读进度；打开「可聊全书」后 agentChat 传 book，再关掉回到 progress', async () => {
+  const assistant = makeAssistant()
+  expect(assistant.chatRecallScope.value).toBe('progress')
+  assistant.chatInput.value = '这个人是谁？'
+  await assistant.sendChat()
+  expect(api.ai.agentChat.mock.calls[0]![4]).toBe('progress')
+  // 模拟第一轮已收尾，否则界面还在「生成中」，第二句会被挡住不发。
+  assistant.chatLoading.value = false
+  assistant.chatJobId.value = ''
+
+  assistant.setChatRecallScope(true)
+  expect(assistant.chatRecallScope.value).toBe('book')
+  expect(localStorage.getItem('spbf.chatRecallScope')).toBe('book')
+  assistant.chatInput.value = '结局是什么？'
+  await assistant.sendChat()
+  expect(api.ai.agentChat.mock.calls.at(-1)![4]).toBe('book')
+  assistant.chatLoading.value = false
+  assistant.chatJobId.value = ''
+
+  assistant.setChatRecallScope(false)
+  expect(assistant.chatRecallScope.value).toBe('progress')
+  assistant.chatInput.value = '再问一次'
+  await assistant.sendChat()
+  expect(api.ai.agentChat.mock.calls.at(-1)![4]).toBe('progress')
+})
+it('划词行内提问跟随读者的问答范围开关，不再硬编码聊全书', async () => {
+  const assistant = makeAssistant({
+    selectedExcerpt: '第二段。',
+    readingContext: () => ({ chapterId: 'c1', paragraphIndex: 1, characterOffset: 3 }),
   })
+  assistant.inlineAsk.show('这句话什么意思？')
+  await assistant.inlineAsk.submit()
+  expect(api.ai.agentChat.mock.calls[0]![4]).toBe('progress')
+  expect(api.ai.agentChat.mock.calls[0]![5]).toMatchObject({ chapterId: 'c1', paragraphIndex: 1 })
+  assistant.inlineAsk.close()
 
-  it('证据模式不拼参考范围，只把问题原样发出去', async () => {
-    const assistant = makeAssistant()
-    assistant.qaContextChips.value = { chapter: true, memory: true, notes: true }
-    assistant.chatMode.value = 'evidence'
-    assistant.chatInput.value = '玉印去了哪里？'
-    await assistant.sendChat()
-
-    expect(api.ai.chatStream).toHaveBeenCalledTimes(1)
-    const payload = api.ai.chatStream.mock.calls[0]![2] as { role: string; content: string }[]
-    expect(payload.at(-1)!.content).toBe('玉印去了哪里？')
+  assistant.setChatRecallScope(true)
+  assistant.inlineAsk.show('这句话什么意思？')
+  await assistant.inlineAsk.submit()
+  expect(api.ai.agentChat.mock.calls.at(-1)![4]).toBe('book')
+})
+it('问答时把此刻的阅读坐标与选区传给 agentChat，优先于已保存进度', async () => {
+  const assistant = makeAssistant({
+    selectedExcerpt: '第二段。',
+    readingContext: () => ({ chapterId: 'c1', paragraphIndex: 1, characterOffset: 3 }),
   })
+  await assistant.askSelectionInAgent('这句话什么意思？')
 
-  it('重问拿旧句子再发时不把参考范围叠成两行', async () => {
-    const assistant = makeAssistant()
-    assistant.qaContextChips.value = { chapter: false, memory: false, notes: true }
-    // 旧一轮的问题里已经带着上次那行标记：重问会把这句话原样再发一遍
-    assistant.chatMessages.value = [
-      { role: 'user' as const, content: '玉印去了哪里？\n\n【参考：本章原文】' },
-      { role: 'assistant' as const, content: '她把玉印交了出去。' },
-    ]
-    await assistant.reAskChatAnswer(1)
+  expect(api.ai.agentChat).toHaveBeenCalledTimes(1)
+  const context = api.ai.agentChat.mock.calls[0]![5] as AiReadingContext
+  expect(context.chapterId).toBe('c1')
+  expect(context.paragraphIndex).toBe(1)
+  expect(context.characterOffset).toBe(3)
+  expect(context.selection?.excerpt).toBe('第二段。')
+  // 选区锚点仍随用户消息落盘（界面/续聊用），与主进程 readingContext 各走各的。
+  expect(assistant.chatMessages.value.at(-2)?.context?.[0]?.excerpt).toBe('第二段。')
+})
 
-    const payload = api.ai.agentChat.mock.calls[0]![2] as { role: string; content: string }[]
-    // 旧标记先剥掉，再按当前开关拼——否则会变成两行「【参考：…】」
-    expect(payload.at(-1)!.content).toBe('玉印去了哪里？\n\n【参考：我的批注】')
+it('通用字词/百科模式（general）不拼参考范围，走 generalChat 通道并标记 scope=general', async () => {
+  const assistant = makeAssistant()
+  assistant.qaContextChips.value = { chapter: true, memory: true, notes: true }
+  assistant.chatMode.value = 'general'
+  assistant.chatInput.value = '“夺舍”原本是道教什么概念？'
+  await assistant.sendChat()
+
+  expect(api.ai.generalChat).toHaveBeenCalledTimes(1)
+  expect(api.ai.agentChat).not.toHaveBeenCalled()
+  expect(api.ai.chatStream).not.toHaveBeenCalled()
+  const payload = api.ai.generalChat.mock.calls[0]![1] as { role: string; content: string }[]
+  expect(payload.at(-1)!.content).toBe('“夺舍”原本是道教什么概念？')
+  expect(assistant.chatMessages.value.at(-1)?.scope).toBe('general')
+})
+
+it('划词「解释字词」点「在侧边栏中继续」后自动落到 general 模式，不会硬切回书籍 agent', async () => {
+  api.ai.explainText.mockResolvedValue({ ok: true, jobId: 'job-1' })
+  const assistant = makeAssistant({ selectedExcerpt: '踟蹰' })
+  await assistant.explainSelection('word')
+  assistant.inlineAsk.finish({ jobId: 'job-1', ok: true, text: '踟蹰：徘徊不前。' })
+  assistant.inlineAsk.continueInSidebar()
+
+  expect(assistant.chatMode.value).toBe('general')
+  expect(assistant.chatMessages.value.at(-1)).toMatchObject({
+    role: 'assistant',
+    content: '踟蹰：徘徊不前。',
+    citations: [],
+    scope: 'general',
   })
-
-  it('证据模式下点开关不改变状态', async () => {
-    const assistant = makeAssistant()
-    assistant.chatMode.value = 'evidence'
-    assistant.toggleQaContextChip('chapter')
-    expect(assistant.qaContextChips.value.chapter).toBe(false)
-  })
-  it('问答默认聊全书；关掉「可聊全书」后 agentChat 传 progress，重新锁回已读进度', async () => {
-    const assistant = makeAssistant()
-    assistant.chatInput.value = '结局是什么？'
-    await assistant.sendChat()
-    expect(api.ai.agentChat.mock.calls[0]![4]).toBe('book')
-    // 模拟第一轮已收尾，否则界面还在「生成中」，第二句会被挡住不发。
-    assistant.chatLoading.value = false
-    assistant.chatJobId.value = ''
-
-    assistant.setChatRecallScope(false)
-    expect(assistant.chatRecallScope.value).toBe('progress')
-    assistant.chatInput.value = '再问一次'
-    await assistant.sendChat()
-    expect(api.ai.agentChat.mock.calls.at(-1)![4]).toBe('progress')
-  })
-  it('问答时把此刻的阅读坐标与选区传给 agentChat，优先于已保存进度', async () => {
-    const assistant = makeAssistant({
-      selectedExcerpt: '第二段。',
-      readingContext: () => ({ chapterId: 'c1', paragraphIndex: 1, characterOffset: 3 }),
-    })
-    await assistant.askSelectionInAgent('这句话什么意思？')
-
-    expect(api.ai.agentChat).toHaveBeenCalledTimes(1)
-    const context = api.ai.agentChat.mock.calls[0]![5] as AiReadingContext
-    expect(context.chapterId).toBe('c1')
-    expect(context.paragraphIndex).toBe(1)
-    expect(context.characterOffset).toBe(3)
-    expect(context.selection?.excerpt).toBe('第二段。')
-    // 选区锚点仍随用户消息落盘（界面/续聊用），与主进程 readingContext 各走各的。
-    expect(assistant.chatMessages.value.at(-2)?.context?.[0]?.excerpt).toBe('第二段。')
-  })
-
-  it('通用字词/百科模式（general）不拼参考范围，走 generalChat 通道并标记 scope=general', async () => {
-    const assistant = makeAssistant()
-    assistant.qaContextChips.value = { chapter: true, memory: true, notes: true }
-    assistant.chatMode.value = 'general'
-    assistant.chatInput.value = '“夺舍”原本是道教什么概念？'
-    await assistant.sendChat()
-
-    expect(api.ai.generalChat).toHaveBeenCalledTimes(1)
-    expect(api.ai.agentChat).not.toHaveBeenCalled()
-    expect(api.ai.chatStream).not.toHaveBeenCalled()
-    const payload = api.ai.generalChat.mock.calls[0]![1] as { role: string; content: string }[]
-    expect(payload.at(-1)!.content).toBe('“夺舍”原本是道教什么概念？')
-    expect(assistant.chatMessages.value.at(-1)?.scope).toBe('general')
-  })
-
-  it('划词「解释字词」点「在侧边栏中继续」后自动落到 general 模式，不会硬切回书籍 agent', async () => {
-    api.ai.explainText.mockResolvedValue({ ok: true, jobId: 'job-1' })
-    const assistant = makeAssistant({ selectedExcerpt: '踟蹰' })
-    await assistant.explainSelection('word')
-    assistant.inlineAsk.finish({ jobId: 'job-1', ok: true, text: '踟蹰：徘徊不前。' })
-    assistant.inlineAsk.continueInSidebar()
-
-    expect(assistant.chatMode.value).toBe('general')
-    expect(assistant.chatMessages.value.at(-1)).toMatchObject({
-      role: 'assistant',
-      content: '踟蹰：徘徊不前。',
-      citations: [],
-      scope: 'general',
-    })
-  })
+})
 
 /**
  * 会话栏的动作层：切/建/删会话和发问时带的是哪个 threadId。
@@ -219,7 +288,10 @@ describe('useReaderAssistant（助手面板域）', () => {
  */
 describe('useReaderAssistant（问答会话）', () => {
   const thread = (id: string, title: string, messageCount = 1) => ({
-    id, title, messageCount, updatedAt: '2026-01-01T00:00:00.000Z',
+    id,
+    title,
+    messageCount,
+    updatedAt: '2026-01-01T00:00:00.000Z',
   })
 
   it('发问时把当前会话 id 透传给主进程，没有会话时传 undefined', async () => {
@@ -285,7 +357,9 @@ describe('useReaderAssistant（问答会话）', () => {
 
   it('切会话用磁盘上的那条历史整段覆盖界面，草稿一并清掉', async () => {
     api.ai.getChat.mockResolvedValue({
-      ok: true, version: 2, threadId: 'th_b',
+      ok: true,
+      version: 2,
+      threadId: 'th_b',
       messages: [{ role: 'user', content: 'B 会话的问题' }],
     })
     const assistant = makeAssistant()
@@ -304,10 +378,14 @@ describe('useReaderAssistant（问答会话）', () => {
 
   it('删掉当前会话后自动加载剩下的那条', async () => {
     api.ai.listThreads.mockResolvedValue({
-      ok: true, activeThreadId: 'th_b', threads: [thread('th_b', '剧情线')],
+      ok: true,
+      activeThreadId: 'th_b',
+      threads: [thread('th_b', '剧情线')],
     })
     api.ai.getChat.mockResolvedValue({
-      ok: true, version: 2, threadId: 'th_b',
+      ok: true,
+      version: 2,
+      threadId: 'th_b',
       messages: [{ role: 'user', content: '剩下来的那条会话' }],
     })
     const assistant = makeAssistant()
@@ -341,7 +419,9 @@ describe('useReaderAssistant（问答会话）', () => {
 
   it('删的不是当前会话时不重新加载历史，界面停在原处', async () => {
     api.ai.listThreads.mockResolvedValue({
-      ok: true, activeThreadId: 'th_a', threads: [thread('th_a', '人物线')],
+      ok: true,
+      activeThreadId: 'th_a',
+      threads: [thread('th_a', '人物线')],
     })
     const assistant = makeAssistant()
     assistant.chatThreadId.value = 'th_a'

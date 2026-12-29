@@ -179,15 +179,15 @@ function currentAgentReadingContext(selection: AiChatContextAnchor | null = null
   })
 }
 /**
- * 问答检索范围：默认 'book' 允许问全书（不问就不主动透未读剧情）；
- * 读者在运行面板里关掉「可聊全书」后变成 'progress'，检索重新锁在已读前沿。
+ * 问答检索范围：默认 'progress' 防剧透优先，只读已读边界以内的正文；
+ * 读者在运行面板或设置里显式打开「问答可聊全书」后变成 'book'，可读全书（含未读章节）。
  * 存 localStorage：这是读者「我怕不怕被剧透」的偏好，不该每开一次面板就重设。
  */
 function readChatRecallScope(): 'book' | 'progress' {
   try {
-    return localStorage.getItem(CHAT_RECALL_SCOPE_KEY) === 'progress' ? 'progress' : 'book'
+    return localStorage.getItem(CHAT_RECALL_SCOPE_KEY) === 'book' ? 'book' : 'progress'
   } catch {
-    return 'book'
+    return 'progress'
   }
 }
 const chatRecallScope = ref<'book' | 'progress'>(readChatRecallScope())
@@ -1507,7 +1507,7 @@ const inlineAsk = useInlineAsk({
           }
         : null,
     })
-    return window.api.ai.agentChat(book.value.id, currentChapter.value.id, [{ role: 'user', content: prompt }], undefined, 'book', readingContext)
+    return window.api.ai.agentChat(book.value.id, currentChapter.value.id, [{ role: 'user', content: prompt }], undefined, chatRecallScope.value, readingContext)
   },
   explainWord: async (word) => {
     return window.api.ai.explainText(word, book.value?.id)

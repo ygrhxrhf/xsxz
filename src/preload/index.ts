@@ -621,7 +621,7 @@ const api = {
     chatStream: (bookId: string, chapterId: string, messages: AiChatMessage[], threadId?: string) =>
       ipcRenderer.invoke('ai.chatStream', { bookId, chapterId, messages, threadId }) as Promise<AiJobStart>,
     /** 「对话」tab：pi 驱动的多轮 agent，模型可自行调工具查原文/检索/看记忆。 */
-    agentChat: (bookId: string, chapterId: string, messages: AiChatMessage[], threadId?: string, recallScope: 'book' | 'progress' = 'book', readingContext?: AiReadingContext) =>
+    agentChat: (bookId: string, chapterId: string, messages: AiChatMessage[], threadId?: string, recallScope: 'book' | 'progress' = 'progress', readingContext?: AiReadingContext) =>
       ipcRenderer.invoke('ai.agentChat', {
         bookId,
         chapterId,

@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 阅读 agent 默认防剧透策略切到 `progress`（2026-12-29）
+
+- 做了：用户确认「默认改为 `progress`、新默认对所有人生效（不加老用户迁移标记）」后：①preload `agentChat` 默认值、`aiIpc` handler 归一化、`buildReaderAgentSystemPrompt` 默认值、`readerAssistant.readChatRecallScope` 默认/回退全部改为 `'progress'`；②划词行内 `inlineAsk.ask` 不再硬编码 `'book'`，改传 `chatRecallScope.value`；③`Reader.vue` 运行面板与设置里的开关提示注明「默认关闭 / 可能剧透」；④`agentCapabilities.ts` 与 `docs/ipc-contract.md` 同步默认值；⑤`book` 模式 `memoryDigest` 不再按已读前沿过滤（显式打开「可聊全书」后记忆与正文/检索口径一致）；⑥测试：`readerAssistant.test.ts` 默认断言改 `progress`、覆盖切 `book` 再切回、补划词跟随开关用例（并加内存版 localStorage 桩）；`aiAgent.test.ts` 断言默认提示词为防剧透口径、显式 `book` 才允许全书。
+- 已验证证据：`npm run typecheck` 通过；`npm test` 288 文件 / 2900 项全过；`npm run lint` 仅有存量 warning 无 error；`npm run format:changed` 通过（14 个改动文件）；定向 `readerAssistant.test.ts` / `aiAgent.test.ts` / `ai.prompts.test.ts` / 三份契约测试 46 条全过。
+- 未验证项：Windows 真机；读者首次打开旧书时 `book.progress` 为空且未滚动即发问（有 `readingContext` 时按当前章首为界，无坐标时提示先读一章）的实际观感；`book` 模式记忆全量展示未做真机/真实模型核对。
+- 计划见 `plan/reading-agent-default-progress.md`（4 步全勾）。
+- 下一步候选：P1 授权卡（`request_spoiler_access` + 一次性授权）+ 书级策略持久化；或先手工 `npm run test:live-ai` 观察真实模型表现。
+- 下一步第一条命令：`npm run plan:status`
+
 ## 阅读 agent P0：阅读坐标、防剧透围栏与工具上下文（2026-12-28）
 
 - 做了：①新增纯逻辑 `src/main/agentReading.ts`（`normalizeAiReadingContext` 坐标归一、`resolveReadingFence` 围栏、`buildReadingWindow` 段落窗口、`sliceChapterText` 分页）；②`progress` 模式边界改为「当前阅读坐标与已读前沿取较远者」，边界章按段落/字符裁剪，之前 ready 章全文、之后章不可读也不检索；③渲染端传来的坐标只当定位用，正文一律由主进程按书库正文重读并校验（渲染端 FNV 指纹不进 `readingContext`，避免被 SHA-256 校验判成旧坐标）；④`aiAgent.ts` 加阅读游标进系统提示、新增 `read_around`、`read_chapter` 支持 `offset/maxChars/nextOffset`、工具结果 16000 字上限、历史 12 条/12000 字预算；⑤`list_chapters` 不再逐章读正文（原实现每问都读全书章节正文算 readRatio），改由围栏给轻量已读标签；⑥`get_chapter_notes` 按围栏过滤、`search_read_text` 的 `readBody` 走围栏裁剪正文；⑦契约同步：`AiReadingContext` 进 `shared/types/ai.ts`、preload 第 6 个可选参数、`docs/ipc-contract.md`、`agentCapabilities.ts`；⑧渲染端 `readerReadingContext.ts` 组装坐标（`Reader.vue` 注入实时视口/页表坐标，paged 走 `realBookAnchor`、滚动走 `paragraphAnchor`），`startChatFrom` 与 `ask` 都带上。

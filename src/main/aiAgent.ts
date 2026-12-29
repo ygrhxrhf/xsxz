@@ -47,8 +47,8 @@ export function formatReadingCursor(cursor: AgentReadingCursor): string {
 
 /**
  * 对话型 agent 的系统提示：说清可用工具、检索范围与回答口径。
- * `recallScope` 控制能否聊到未读章节：默认 `book`（问答不设防剧透锁），只有读者主动关掉
- * 「可聊全书」时才回退到旧的已读前沿约束。真正的取数边界由 toolkit 夹紧，这里只让模型少走弯路。
+ * `recallScope` 控制能否聊到未读章节：默认 `progress`（防剧透优先，只到已读边界），
+ * 只有读者主动打开「可聊全书」才放开全书。真正的取数边界由 toolkit 夹紧，这里只让模型少走弯路。
  */
 export interface ReaderAgentNoteLibraries {
   /** Craft 笔记库是否已连上。 */
@@ -62,7 +62,7 @@ export interface ReaderAgentNoteLibraries {
 export function buildReaderAgentSystemPrompt(
   bookTitle: string,
   currentChapterTitle: string,
-  recallScope: ReaderAgentRecallScope = 'book',
+  recallScope: ReaderAgentRecallScope = 'progress',
   noteLibraries?: ReaderAgentNoteLibraries,
   readingCursor?: AgentReadingCursor,
 ): string {

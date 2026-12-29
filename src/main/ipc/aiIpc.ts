@@ -694,7 +694,7 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
       const book = await getBook(args.bookId)
       const frontier = await getReadFrontier(args.bookId)
       const progressChapterId = book.progress?.chapterId
-      const recallScope = args.recallScope === 'progress' ? 'progress' : 'book'
+      const recallScope = args.recallScope === 'book' ? 'book' : 'progress'
       if (!book.chapters.some((chapter) => chapter.id === args.chapterId)) return { ok: false, message: '章节不存在' }
       const ordered = [...book.chapters].sort((left, right) => left.index - right.index)
       const readingContext = normalizeAiReadingContext(args.readingContext)
@@ -707,13 +707,13 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
         ...(readingContext ? { readingContext } : {}),
         loadBody,
       })
-      // 「全书」是默认：问答不再被已读进度锁死；只有读者主动关掉「可聊全书」才要求有进度。
+      // 「仅已读进度」是默认：AI 只读已读边界以内的正文；读者显式打开「可聊全书」后允许未读章节。
       // 进度可以来自已读前沿或本轮阅读坐标：只读了一屏还没落盘时，坐标本身就是边界。
       if (recallScope === 'progress' && !progressChapterId && Object.keys(frontier.chapters).length === 0 && !readingContext) {
-        return { ok: false, message: '已开启「仅限当前进度」，请先阅读一章再和 AI 聊；或在设置里允许聊全书。' }
+        return { ok: false, message: '当前为「仅限已读进度」，请先阅读一章再和 AI 聊；或在设置里打开「问答可聊全书」。' }
       }
       if (recallScope === 'progress' && !fence.lastReadableChapterId) {
-        return { ok: false, message: '已开启「仅限当前进度」，但还没有可用的已读位置；请先阅读一章或切回「可聊全书」。' }
+        return { ok: false, message: '当前为「仅限已读进度」，但还没有可用的已读位置；请先阅读一章或打开「问答可聊全书」。' }
       }
       const question = [...args.messages].reverse().find((message) => message.role === 'user')?.content.trim() ?? ''
       if (!question) return { ok: false, message: '请输入问题' }
@@ -907,7 +907,9 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
                 return hits
               },
               memoryDigest: async () => {
-                const memory = await visibleMemory(args.bookId, await readAiMemory(args.bookId), frontier)
+                const raw = await readAiMemory(args.bookId)
+                // 显式允许聊全书时不再按已读前沿裁剪记忆，否则会跟可读正文/检索口径打架。
+                const memory = recallScope === 'book' ? raw : await visibleMemory(args.bookId, raw, frontier)
                 return memory ? formatMemoryDigest(memory) : ''
               },
               chapterNotesDigest: async (chapterId) => {

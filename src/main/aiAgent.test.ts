@@ -35,6 +35,11 @@ describe('阅读游标与系统提示', () => {
     expect(prompt).toContain('read_around')
     expect(prompt).toContain('第 5 段第 13 字')
     expect(buildReaderAgentSystemPrompt('测试书', '第一章')).not.toContain('【阅读坐标')
+    // 默认防剧透：不传 recallScope 就是 progress，只有显式 book 才允许聊全书。
+    const defaultPrompt = buildReaderAgentSystemPrompt('测试书', '第一章')
+    expect(defaultPrompt).toContain('已读范围之外的内容不要编')
+    expect(defaultPrompt).not.toContain('此时可以访问全书')
+    expect(buildReaderAgentSystemPrompt('测试书', '第一章', 'book')).toContain('此时可以访问全书')
   })
 
   it('过长选区摘录会截断，避免把整段原文塞进提示词', () => {
