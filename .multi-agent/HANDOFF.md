@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 产品体检剩余项收口续修（2026-12-29，分支 fix/product-review-remainder-20261229）
+
+- 做了：①自动任务全库预算 `settle` 改为“预约时已计入 tokens，结算时替换为实际用量”，未知用量保留估算，`settle`/`release` 幂等，避免重复累加或把失败路径的估算放掉；②自动概览、自动整理、自动语义索引的失败/中断路径统一 `settle` 保守计费；③手动单本生成封面不再受“一键暂停自动 AI 任务”影响，自动补封面仍受暂停与月张数上限约束，设置文案同步；④`sync.apply` / `sync.run` 返回逐项 `items`（设置 / 每条规则 / 阅读数据），写回不完整时保留预览令牌可直接重试；⑤`SyncPanel` 展示成功与失败逐项结果，应用失败时保留预览和重试入口，失败原因单独高亮；⑥文档修正旧设置 `autoBookOverview` 默认值为 `true`，同步接口契约与 agent 能力清单补齐 `items`。
+- 已验证证据：`npm run typecheck` 通过；`npm test -- --maxWorkers=2` 296 文件 / 2982 项全过；`npm run lint` 无 error（仅存量 warning）；`npm run build` 通过；`npm run format:changed` 通过；`DISPLAY=:101 npm run e2e:ci` 启动兜底 11/11 + 产品体检回归 11/11；定向 `autoTaskBudget` / `coverImage` / `ruleMarket` / `SyncPanel.ui` / `preload/ipcContract` / `aiReadingFollow` / `bookOverview` / `semanticSearch` 共 118 项通过。
+- 未验证项：Windows 真机 GPU 与字体性能；真实模型账单与自建同步服务；真实小说站。
+- 已知边界：全库账本按自然月重置，图片上限按发出的请求计数；同步不做删除墓碑；超长章仍只完成竖排 320 段分批，分块读取 IPC 替换整章加载、纯正文纸页流/有限页缓存与横排分批未做。
+- 计划见 `.multi-agent/plan/product-review-remaining-20261229.md`（6 项全勾）。历史遗留未勾计划仍会让全局 `npm run plan:status` 非 0，本轮计划本身无未勾项。
+- 下一步第一条命令：`git push -u origin fix/product-review-remainder-20261229`
+
 ## 阅读 agent P1：一次性越界授权卡与书级防剧透策略持久化（2026-12-29）
 
 - 做了：①授权门纯逻辑 `src/main/aiSpoilerAccess.ts`（挂起/应答/90 秒超时/作业取消/未知 requestId 失效，发 `ai.spoilerRequest` / `ai.spoilerResolved`）；②书级策略 `src/main/spoilerPolicy.ts`（`<书>/ai/spoiler-policy.json` v1，默认 `progress`，脏文件/版本不符回落，原子落盘）；③`aiAgent.ts` 仅在 `progress` 且注入授权回调时注册 `request_spoiler_access` 工具与提示；④`aiIpc.ts` 新增 `ai.getSpoilerPolicy` / `ai.setSpoilerPolicy` / `ai.respondSpoilerAccess`，`ai.agentChat` 接入一次性授权门（同意后本轮围栏/目录/检索/记忆/笔记/引用范围与落盘 `uptoChapterId` 全切全书；首次被拒/超时后同一轮不再弹卡；`spoilerAccess` 仅 `true` 且 `progress` 启用）；⑤契约同步：`shared/types/ai.ts` 新类型、preload 新方法与监听、`agentCapabilities.ts`、`docs/ipc-contract.md`、`docs/agent-integration-design.md` §4.12（47 条）、`docs/disk-schema.md`、`docs/renderer-local-state.md` 与 `storageKeys.ts` 移除 `spbf.chatRecallScope`；⑥渲染端：`readerAssistant.ts` 按书加载/落盘策略（打开书加载、切换写 IPC、读不到按 progress 且不反复重试），`Reader.vue` 订阅授权事件并在侧栏问答输入区上方与划词卡片内显示一次性授权卡；⑦测试：`readerAssistant.test.ts` 改为按书持久化/换书不继承，`Reader.chatUi.test.ts` / `Reader.pagination.contract.test.ts` 补新 API 桩与白名单。

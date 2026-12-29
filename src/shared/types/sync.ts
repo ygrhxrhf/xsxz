@@ -29,6 +29,8 @@ export interface SyncResult {
   pulled: number
   /** 失败原因；成功时为空串。 */
   message: string
+  /** 逐项写回结果：成功与失败都列出，供面板报告；旧数据可缺省。 */
+  items?: Array<{ label: string; ok: boolean; message?: string }>
 }
 
 /** 同步前给读者看的差异摘要：只列条数和简短预览，不把完整正文带进界面。 */

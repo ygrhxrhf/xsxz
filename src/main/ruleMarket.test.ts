@@ -579,10 +579,17 @@ describe('registerRuleMarketIpc', () => {
     expect(res.preview.diff.rules).toContain('r.com')
     expect(state.appliedSettings).toHaveLength(0)
     expect(state.rules).toHaveLength(0)
-    const applied = (await handlers.get('sync.apply')!(null, { token: res.preview.token })) as { ok: boolean }
+    const applied = (await handlers.get('sync.apply')!(null, { token: res.preview.token })) as {
+      ok: boolean
+      result?: { items?: Array<{ label: string; ok: boolean; message?: string }> }
+    }
     expect(applied.ok).toBe(true)
     expect(state.appliedSettings).toEqual([{ reader: { fontSize: 22 } }])
     expect(state.rules.map((rule) => rule.host)).toEqual(['r.com'])
+    expect(applied.result?.items).toEqual([
+      { label: '设置', ok: true },
+      { label: '规则 r.com', ok: true },
+    ])
   })
 
   it('sync.run 设置写回失败时报失败，不报成功', async () => {
@@ -608,6 +615,62 @@ describe('registerRuleMarketIpc', () => {
     expect(res.ok).toBe(false)
     expect(res.message).toContain('设置')
     expect(res.message).toContain('磁盘已满')
+  })
+
+  it('sync.apply 写回失败时返回逐项结果并保留预览令牌供重试', async () => {
+    const remote = parseSyncBundle({
+      version: 1,
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      settings: { reader: { fontSize: 22 } },
+      rules: [{ host: 'bad.com', body: '.c' }],
+    })!
+    let ruleAttempts = 0
+    const { deps, state } = makeDeps({
+      applyLocalRule: async (rule) => {
+        ruleAttempts += 1
+        if (ruleAttempts === 1) throw new Error('规则文件损坏')
+        state.rules.push({ host: 'bad.com', body: '.c' })
+        return rule
+      },
+      transport: async () => ({ bundle: remote, message: '' }),
+    })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const preview = (await handlers.get('sync.preview')!()) as {
+      ok: boolean
+      preview: { token: string }
+    }
+
+    const failed = (await handlers.get('sync.apply')!(null, { token: preview.preview.token })) as {
+      ok: boolean
+      message: string
+      items: Array<{ label: string; ok: boolean; message?: string }>
+    }
+    expect(failed.ok).toBe(false)
+    expect(failed.message).toContain('规则文件损坏')
+    expect(failed.items).toEqual([
+      { label: '设置', ok: true },
+      { label: '规则 bad.com', ok: false, message: '规则文件损坏' },
+    ])
+    expect(state.rules).toHaveLength(0)
+
+    const retried = (await handlers.get('sync.apply')!(null, { token: preview.preview.token })) as {
+      ok: boolean
+      result?: { items?: Array<{ label: string; ok: boolean }> }
+    }
+    expect(retried.ok).toBe(true)
+    expect(retried.result?.items).toEqual([
+      { label: '设置', ok: true },
+      { label: '规则 bad.com', ok: true },
+    ])
+    expect(state.rules.map((rule) => rule.host)).toEqual(['bad.com'])
+
+    const expired = (await handlers.get('sync.apply')!(null, { token: preview.preview.token })) as {
+      ok: boolean
+      message: string
+    }
+    expect(expired.ok).toBe(false)
+    expect(expired.message).toContain('预览已过期')
   })
 
   it('sync.run 任一规则写回失败时报失败，并指出站点', async () => {

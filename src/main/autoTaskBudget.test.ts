@@ -44,6 +44,19 @@ describe('全库自动任务预算', () => {
     expect(status.tokens).toBe(3_000)
   })
 
+  it('结算时用实际用量替换预约，未知用量保留估算，重复结算不重复扣', async () => {
+    const ai = { ...DEFAULT_AI_PREFS, autoGlobalMonthlyTokenLimit: 100_000 }
+    const first = await reserveGlobalAutoTokens(ai, 8_000)
+    await first.settle(2_000)
+    await first.settle(9_000)
+    expect((await globalAutoTaskStatus(ai)).tokens).toBe(2_000)
+    const second = await reserveGlobalAutoTokens(ai, 5_000)
+    await second.settle()
+    expect((await globalAutoTaskStatus(ai)).tokens).toBe(7_000)
+    await second.release()
+    expect((await globalAutoTaskStatus(ai)).tokens).toBe(7_000)
+  })
+
   it('图片张数按全库累计，超过月上限后拒绝', async () => {
     const ai = { ...DEFAULT_AI_PREFS, autoMonthlyImageLimit: 2 }
     await reserveGlobalAutoImage(ai)

@@ -21,6 +21,7 @@ const account = ref('')
 const signingIn = ref(false)
 const syncing = ref(false)
 const result = ref<SyncResult | null>(null)
+const applyFailure = ref<{ message: string; items?: NonNullable<SyncResult['items']> } | null>(null)
 const preview = ref<SyncPreview | null>(null)
 const error = ref('')
 const errorTitle = ref('')
@@ -118,6 +119,7 @@ async function signOut() {
   }
   state.value = res.state
   result.value = null
+  applyFailure.value = null
   preview.value = null
   message.success('已退出，云端已存的数据不动')
 }
@@ -127,6 +129,7 @@ async function run() {
     await applyPreview()
     return
   }
+  applyFailure.value = null
   syncing.value = true
   try {
     const res = await window.api.sync.preview()
@@ -135,6 +138,7 @@ async function run() {
       message.error(res.message || '同步失败')
       return
     }
+    applyFailure.value = null
     preview.value = res.preview
     message.info('已拉取云端差异，确认后再写回本机')
   } finally {
@@ -148,9 +152,11 @@ async function applyPreview() {
   try {
     const res = await window.api.sync.apply(preview.value.token)
     if (!res.ok) {
+      applyFailure.value = { message: res.message || '应用同步失败', items: res.items }
       message.error(res.message || '应用同步失败')
       return
     }
+    applyFailure.value = null
     result.value = res.result
     preview.value = null
     message.success('同步完成')
@@ -160,6 +166,7 @@ async function applyPreview() {
 }
 
 function cancelPreview(): void {
+  applyFailure.value = null
   preview.value = null
 }
 
@@ -247,7 +254,23 @@ onMounted(() => {
     <div v-if="result" class="sync-result">
       <div>上次同步：{{ result.updatedAt }}</div>
       <div>上传 {{ result.pushed }} 条 · 拉回 {{ result.pulled }} 条</div>
+      <ul v-if="result.items?.length" class="sync-result__items">
+        <li v-for="item in result.items" :key="item.label" :class="{ 'is-failed': !item.ok }">
+          {{ item.ok ? '✓' : '✗' }} {{ item.label }}
+          <span v-if="item.message">：{{ item.message }}</span>
+        </li>
+      </ul>
       <div v-if="result.message" class="sync-result__message">{{ result.message }}</div>
+    </div>
+
+    <div v-if="applyFailure" class="sync-apply-failure" role="alert">
+      <div class="sync-result__message">{{ applyFailure.message }}</div>
+      <ul v-if="applyFailure.items?.length" class="sync-result__items">
+        <li v-for="(item, index) in applyFailure.items" :key="`${item.label}-${index}`" :class="{ 'is-failed': !item.ok }">
+          {{ item.ok ? '✓' : '✗' }} {{ item.label }}
+          <span v-if="item.message">：{{ item.message }}</span>
+        </li>
+      </ul>
     </div>
   </n-space>
 </template>
@@ -269,6 +292,16 @@ onMounted(() => {
 
 .sync-preview__empty {
   color: var(--text-muted);
+}
+
+.sync-result__items {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.sync-result__items .is-failed {
+  color: var(--error);
 }
 
 .sync-status {
@@ -304,6 +337,19 @@ onMounted(() => {
   background: var(--panel-soft, rgba(127, 127, 127, 0.1));
   line-height: 1.8;
   font-size: 13px;
+}
+
+.sync-apply-failure {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel-soft, rgba(127, 127, 127, 0.1));
+  line-height: 1.8;
+  font-size: 13px;
+  border: 1px solid var(--error);
+}
+
+.sync-apply-failure .sync-result__message {
+  color: var(--error);
 }
 
 .sync-result__message {

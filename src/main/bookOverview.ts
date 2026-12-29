@@ -520,7 +520,7 @@ export class BookOverviewService {
         } finally {
           if (!settled) {
             if (reservation) await reservation.settle().catch(() => {})
-            if (globalReservation) await globalReservation.release().catch(() => {})
+            if (globalReservation) await globalReservation.settle().catch(() => {})
           }
           this.aiJobId = ''
         }

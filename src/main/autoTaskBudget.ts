@@ -115,17 +115,23 @@ export async function reserveGlobalAutoTokens(
     file.tokens += estimate
     await save(file)
   })
+  let finished = false
   return {
     settle: async (used?: number) => {
+      if (finished) return
+      finished = true
       const reported = typeof used === 'number' && Number.isFinite(used) && used >= 0 ? Math.round(used) : 0
-      if (reported <= 0) return
       await serialize(async () => {
         const file = await read()
-        file.tokens += reported
+        // 预约时已把 estimate 计入 tokens；结算时替换成实际用量，
+        // 未知用量（reported=0）保留保守估算，不能重复累加。
+        file.tokens = Math.max(0, file.tokens - estimate + (reported > 0 ? reported : estimate))
         await save(file)
       })
     },
     release: async () => {
+      if (finished) return
+      finished = true
       await serialize(async () => {
         const file = await read()
         file.tokens = Math.max(0, file.tokens - estimate)

@@ -173,6 +173,29 @@ describe('generateBookCover', () => {
     expect(state.setCoverCalls[0].sourcePath.endsWith('.png')).toBe(true)
   })
 
+  it('手动生成不受自动任务暂停影响，自动补封面仍被暂停挡住', async () => {
+    ;(state.settings.ai as Record<string, unknown>).autoTasksPaused = true
+    budgetMocks.assertAutomaticTasksAllowed.mockImplementation(() => {
+      throw new Error('自动 AI 任务已暂停')
+    })
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ b64_json: pngBytes().toString('base64') }] }),
+    })
+
+    await expect(generateBookCover('d_test', { manual: true })).resolves.toMatchObject({ ok: true })
+    expect(budgetMocks.assertAutomaticTasksAllowed).not.toHaveBeenCalled()
+    expect(budgetMocks.reserveGlobalAutoImage).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await expect(generateBookCover('d_test')).resolves.toMatchObject({
+      ok: false,
+      code: 'disabled',
+      message: '自动 AI 任务已暂停',
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('prefers the dedicated image endpoint and its own key', async () => {
     ;(state.settings.coverGen as Record<string, unknown>).baseUrl = 'https://img.example.com/v1/'
     state.coverKey = 'sk-image-only'

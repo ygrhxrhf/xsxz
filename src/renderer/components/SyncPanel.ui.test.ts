@@ -220,7 +220,23 @@ describe('SyncPanel（账号与云同步）', () => {
   })
 
   it('同步成功后显示上传/拉回条数', async () => {
-    installApi({ status: vi.fn(async () => ({ ok: true, state: SIGNED_IN })) })
+    installApi({
+      status: vi.fn(async () => ({ ok: true, state: SIGNED_IN })),
+      apply: vi.fn(async () => ({
+        ok: true,
+        result: {
+          ok: true,
+          updatedAt: '2026-11-07 10:00:00',
+          pushed: 3,
+          pulled: 5,
+          message: '',
+          items: [
+            { label: '设置', ok: true },
+            { label: '规则 example.com', ok: false, message: '写盘失败' },
+          ],
+        } as SyncResult,
+      })),
+    })
     const app = await mountPanel()
 
     buttonByText('预览同步')!.click()
@@ -236,6 +252,9 @@ describe('SyncPanel（账号与云同步）', () => {
     const result = document.querySelector('.sync-result')?.textContent ?? ''
     expect(result).toContain('上传 3 条')
     expect(result).toContain('拉回 5 条')
+    expect(result).toContain('设置')
+    expect(result).toContain('规则 example.com')
+    expect(result).toContain('写盘失败')
     app.unmount()
   })
 
@@ -253,6 +272,65 @@ describe('SyncPanel（账号与云同步）', () => {
 
     expect(document.body.textContent).toContain('云端不可达')
     expect(document.querySelector('.sync-result')).toBeNull()
+    app.unmount()
+  })
+
+  it('应用失败时展示逐项结果，并保留确认写回按钮供重试', async () => {
+    let attempts = 0
+    installApi({
+      status: vi.fn(async () => ({ ok: true, state: SIGNED_IN })),
+      apply: vi.fn(async () => {
+        attempts += 1
+        if (attempts === 1) {
+          return {
+            ok: false,
+            message: '云端内容没有完全写回本机：规则 bad.com：写盘失败',
+            items: [
+              { label: '设置', ok: true },
+              { label: '规则 bad.com', ok: false, message: '写盘失败' },
+            ],
+          }
+        }
+        return {
+          ok: true,
+          result: {
+            ok: true,
+            updatedAt: '2026-11-07 10:00:00',
+            pushed: 2,
+            pulled: 2,
+            message: '',
+            items: [
+              { label: '设置', ok: true },
+              { label: '规则 bad.com', ok: true },
+            ],
+          } as SyncResult,
+        }
+      }),
+    })
+    const app = await mountPanel()
+
+    buttonByText('预览同步')!.click()
+    await nextTick()
+    await flush()
+    await nextTick()
+    buttonByText('确认写回本机')!.click()
+    await nextTick()
+    await flush()
+    await nextTick()
+
+    const failure = document.querySelector('.sync-apply-failure')?.textContent ?? ''
+    expect(failure).toContain('规则 bad.com')
+    expect(failure).toContain('写盘失败')
+    expect(document.querySelector('.sync-preview')).toBeTruthy()
+    expect(buttonByText('确认写回本机')).toBeTruthy()
+
+    buttonByText('确认写回本机')!.click()
+    await nextTick()
+    await flush()
+    await nextTick()
+
+    expect(document.querySelector('.sync-apply-failure')).toBeNull()
+    expect(document.querySelector('.sync-result')?.textContent).toContain('上传 2 条')
     app.unmount()
   })
 
