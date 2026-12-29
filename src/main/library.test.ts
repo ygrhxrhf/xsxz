@@ -317,6 +317,32 @@ describe('assertImportable', () => {
 })
 
 describe('mergeIncomingChapters', () => {
+  const chapter = (n: number) => ({ title: '第' + n + '章', url: 'https://example.com/book/' + n + '.html', index: n })
+  it('插章和倒序目录不改变原 ID、文件和进度，再次追更不会重复', () => {
+    const existing = book()
+    mergeIncomingChapters(existing, [chapter(1), chapter(3)])
+    const third = existing.chapters[1]
+    existing.progress = { chapterId: third.id, scrollRatio: 0.5, updatedAt: '2026-01-01' }
+    const rows = [4, 3, 2, 1].map(chapter)
+    expect(mergeIncomingChapters(existing, rows).added).toBe(2)
+    expect(existing.chapters.map(c => c.url)).toEqual([1, 2, 3, 4].map(i => chapter(i).url))
+    expect(existing.chapters.map(c => c.index)).toEqual([1, 2, 3, 4])
+    expect(existing.chapters[2]).toMatchObject({ id: 'c0002', file: 'chapters/0002.json' })
+    expect(existing.progress.chapterId).toBe('c0002')
+    expect(mergeIncomingChapters(existing, rows).added).toBe(0)
+  })
+
+  it('只有标题匹配的旧正文先保留，原链接再次出现时移除候选', () => {
+    const existing = book()
+    const old = { ...existing.chapters[0] }
+    const replacement = { ...chapter(8), title: old.title }
+    const opts = { requeueChangedUrls: true }
+    expect(mergeIncomingChapters(existing, [replacement], opts)).toEqual({ added: 0, changed: 1 })
+    expect(existing.chapters[0]).toEqual({ ...old, suggestedUrl: replacement.url })
+    mergeIncomingChapters(existing, [chapter(1)], opts)
+    expect(existing.chapters[0]).toEqual(old)
+  })
+
   it('aligns by normalized URL and keeps ready chapters', () => {
     const existing = book()
     const incoming: CatalogChapter[] = [

@@ -139,6 +139,7 @@ describe('library check-update card helpers', () => {
       'edit',
       'recap',
       'gen-cover',
+      'quality',
       'divider-export',
       'export-txt',
       'export-epub',
@@ -156,6 +157,7 @@ describe('library check-update card helpers', () => {
     })).toEqual([
       'edit',
       'recap',
+      'quality',
       'divider-export',
       'export-txt',
       'export-epub',

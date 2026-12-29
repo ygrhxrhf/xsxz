@@ -8,7 +8,7 @@ import { canonicalizeUrl } from '../shared/urlHash'
 interface SavedBrowsePosition { url: string; ratio: number; updatedAt: string }
 
 /** 网页阅读模式的位置：段落锚点优先，滚动比例兜底。 */
-interface SavedReadingPosition {
+export interface SavedReadingPosition {
   url: string
   paragraphIndex: number
   scrollRatio: number
@@ -150,4 +150,43 @@ export async function setReadingPos(url: string, paragraphIndex: number, scrollR
   }
   await save()
   return position
+}
+
+/** 全部网页阅读位置（同步用）。 */
+export async function listReadingPositions(): Promise<SavedReadingPosition[]> {
+  return Object.values((await load()).readingByUrl)
+}
+
+/**
+ * 合并云端拉回的网页阅读位置：同地址取 updatedAt 较新的一份，保留原时间戳不重写。
+ * 返回实际写入的条数。
+ */
+export async function mergeReadingPositions(
+  incoming: Array<Pick<SavedReadingPosition, 'url' | 'paragraphIndex' | 'scrollRatio' | 'updatedAt'>>,
+): Promise<number> {
+  if (incoming.length === 0) return 0
+  const state = await load()
+  let changed = 0
+  for (const entry of incoming) {
+    const key = readingKey(entry.url)
+    if (!key) continue
+    const current = state.readingByUrl[key]
+    if (current && staleTime(current.updatedAt) >= staleTime(entry.updatedAt)) continue
+    state.readingByUrl[key] = {
+      url: key,
+      paragraphIndex: Number.isFinite(entry.paragraphIndex) && entry.paragraphIndex >= 0 ? Math.trunc(entry.paragraphIndex) : 0,
+      scrollRatio: Number.isFinite(entry.scrollRatio) ? Math.max(0, Math.min(1, entry.scrollRatio)) : 0,
+      updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+    }
+    changed += 1
+  }
+  if (changed === 0) return 0
+  const entries = Object.values(state.readingByUrl)
+  if (entries.length > READING_POSITION_LIMIT) {
+    entries.sort((a, b) => staleTime(b.updatedAt) - staleTime(a.updatedAt))
+    state.readingByUrl = {}
+    for (const entry of entries.slice(0, READING_POSITION_LIMIT)) state.readingByUrl[entry.url] = entry
+  }
+  await save()
+  return changed
 }

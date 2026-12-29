@@ -1,9 +1,10 @@
 import { BrowserWindow, WebContentsView, session } from 'electron'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { JSDOM } from './jsdomLazy'
-import { extractPage, extractCatalog, extractBody, findCatalogPageUrls } from './extract'
+import { extractPage, extractCatalog, extractBody } from './extract'
+import { collectCatalogWithPages } from './catalogPages'
 import { attachChapterImages } from './chapterImages'
 import { stripImageTokens } from '../shared/chapterImageSource'
 import { NOVEL_SESSION_PARTITION } from '../shared/session'
@@ -16,8 +17,9 @@ import {
   listBooks,
   loadBook,
   markChapterStatus,
-  mergeIncomingChapters,
+  mergeDownloadedCatalog,
   normalizeBookHost,
+  readChapter,
   refreshBookStatus,
   saveBook,
   writeChapterFile,
@@ -36,6 +38,8 @@ import type {
   DownloadPreview,
   ExtractBootstrap,
   PreviewPageKind,
+  RepairOptions,
+  RepairResult,
   FailCode,
   SiteRule,
   SiteRulePreview,
@@ -910,6 +914,7 @@ export function identityFromPage(
 export async function followCatalogIfNeeded(
   bs: ExtractBootstrap,
   loadHtml: HtmlLoader,
+  current?: { html: string; url: string; rule?: SiteRule },
 ): Promise<{ ok: true; bootstrap: ExtractBootstrap } | { ok: false; code?: FailCode; message?: string }> {
   if (bs.pageKind === 'chapter' && bs.catalogUrl && bs.chapters.length === 0) {
     try {
@@ -923,10 +928,7 @@ export async function followCatalogIfNeeded(
           message: catPage.failMessage || FAIL_CODE_ZH.NeedLogin,
         }
       }
-      const chapters =
-        catPage.ok && catPage.bootstrap && catPage.bootstrap.chapters.length >= 2
-          ? catPage.bootstrap.chapters
-          : await collectCatalogWithPages(catHtml, bs.catalogUrl, catRule, loadHtml)
+      const chapters = await collectCatalogWithPages(catHtml, bs.catalogUrl, catRule, loadHtml)
       if (chapters.length < 2) {
         return { ok: false, code: 'CatalogNotFound', message: '这一章识别到了目录，但目录里没有足够的章节链接。' }
       }
@@ -941,48 +943,24 @@ export async function followCatalogIfNeeded(
           chapters,
         },
       }
-    } catch {
-      return { ok: false, code: 'CatalogNotFound', message: '无法访问目录页' }
+    } catch (error) {
+      const message = error instanceof Error && error.message.includes('目录续页') ? error.message : '无法访问目录页'
+      return { ok: false, code: 'CatalogNotFound', message }
     }
   }
 
   if (bs.chapters.length === 0) {
     return { ok: false, code: 'CatalogNotFound', message: CHAPTER_PAGE_HINT }
   }
-  return { ok: true, bootstrap: bs }
-}
-
-/**
- * 抓目录并按分页续页补齐：站点把目录切成多页（`?page=2`、`_2.html`、`/list/2/`）时，
- * 只取第一页会丢章。逐页抓回后续页，各自跑 `extractCatalog` 自校验，只有真产出章节才合并；
- * 单页失败跳过。不做 URL 归一化（`?page=N` 的抹平是有意的，改了会让同一本书重复入库）。
- */
-async function collectCatalogWithPages(
-  firstHtml: string,
-  catalogUrl: string,
-  rule: SiteRule | undefined,
-  loadHtml: HtmlLoader,
-): Promise<CatalogChapter[]> {
-  const merged = extractCatalog(firstHtml, catalogUrl, rule)
-  const seen = new Set(merged.map((chapter) => chapter.url))
-  const candidates = findCatalogPageUrls(firstHtml, catalogUrl, MAX_CONTINUATION_PAGES)
-  for (const url of candidates) {
+  if (bs.pageKind === 'catalog' && current) {
     try {
-      const html = await loadHtml(url)
-      const pageRule = await ruleForPage(url)
-      const extra = extractCatalog(html, url, pageRule)
-      if (extra.length === 0) continue
-      for (const chapter of extra) {
-        if (seen.has(chapter.url)) continue
-        seen.add(chapter.url)
-        merged.push(chapter)
-      }
-    } catch {
-      /* 续页抓取失败不改判：第一页的目录仍可用 */
+      const chapters = await collectCatalogWithPages(current.html, current.url, current.rule, loadHtml, bs.chapters)
+      return { ok: true, bootstrap: { ...bs, chapters } }
+    } catch (error) {
+      return { ok: false, code: 'CatalogNotFound', message: error instanceof Error ? error.message : '目录续页读取失败' }
     }
   }
-  // 合并后重排序号：目录顺序以「第一页在前、后续页追加」为准。
-  return merged.map((chapter, index) => ({ ...chapter, index: index + 1 }))
+  return { ok: true, bootstrap: bs }
 }
 
 function extractLooksEmpty(result: { ok: boolean; failCode?: FailCode }): boolean {
@@ -1008,15 +986,8 @@ async function startFromExtractedHtml(
     return { ok: false, code: result.failCode || 'UnknownPage', message: result.failMessage || '无法识别为书' }
   }
 
-  const followed = await followCatalogIfNeeded(result.bootstrap, loadPageHtml)
+  const followed = await followCatalogIfNeeded(result.bootstrap, loadPageHtml, { html: pageHtml, url: pageUrl, rule })
   if (!followed.ok) return followed
-  // 目录页直接入口：站点分页目录（?page=2 / _2.html / /list/2/）只取第一页会丢章，补抓续页。
-  if (followed.bootstrap.pageKind === 'catalog' && followed.bootstrap.chapters.length > 0) {
-    const merged = await collectCatalogWithPages(pageHtml, pageUrl, rule, loadPageHtml)
-    if (merged.length > followed.bootstrap.chapters.length) {
-      followed.bootstrap = { ...followed.bootstrap, chapters: merged }
-    }
-  }
   return beginDownloadFromBootstrap(followed.bootstrap, pageUrl)
 }
 
@@ -1085,12 +1056,12 @@ export async function previewDownload(): Promise<
   if (!wc || wc.isDestroyed()) return { ok: false, code: 'NavFailed', message: '无法获取当前页面' }
   const pageUrl = wc.getURL()
   if (!/^https?:\/\//i.test(pageUrl)) return { ok: false, code: 'UnknownPage', message: '请先打开一本书的目录页或章节页' }
-  const html = await wc.executeJavaScript('document.documentElement.outerHTML') as string
+  let html = await wc.executeJavaScript('document.documentElement.outerHTML') as string
   const rule = await ruleForPage(pageUrl)
   let extracted = extractPage(html, pageUrl, undefined, rule)
   if ((!extracted.ok || !extracted.bootstrap) && pageUrlHasPathLikeHash(pageUrl) && extractLooksEmpty(extracted)) {
-    const reloaded = await loadPageHtml(pageUrl)
-    extracted = extractPage(reloaded, pageUrl, undefined, rule)
+    html = await loadPageHtml(pageUrl)
+    extracted = extractPage(html, pageUrl, undefined, rule)
   }
   if (!extracted.ok || !extracted.bootstrap) {
     // extractPage 只在整体识别成功时才回 catalog，所以这里自己再判一次：
@@ -1106,8 +1077,8 @@ export async function previewDownload(): Promise<
           : extracted.failMessage || '无法识别为书'
     return previewFailure(message, pageKind, extracted.failCode || 'UnknownPage')
   }
-  const followed = await followCatalogIfNeeded(extracted.bootstrap, loadPageHtml)
-  if (!followed.ok) return previewFailure(followed.message || '无法识别目录', 'chapter', followed.code)
+  const followed = await followCatalogIfNeeded(extracted.bootstrap, loadPageHtml, { html, url: pageUrl, rule })
+  if (!followed.ok) return previewFailure(followed.message || '无法识别目录', extracted.bootstrap.pageKind === 'catalog' ? 'catalog' : 'chapter', followed.code)
   if (wc.isDestroyed() || wc.getURL() !== pageUrl) return { ok: false, message: '网页已切换，请重新预览' }
   const bootstrap = followed.bootstrap
   const order = sampleChapterOrder(bootstrap.chapters)
@@ -1216,14 +1187,9 @@ async function beginDownloadFromBootstrap(
 
   let book
   if (await bookExists(bookId)) {
-    book = await loadBook(bookId)
-    mergeIncomingChapters(book, bs.chapters)
-    if (bs.bookTitle && (!book.title || book.title === catalogUrl)) book.title = bs.bookTitle
-    if (bs.author && !book.author) book.author = bs.author
-    book.sourceUrl = catalogUrl
-    book.sourceHost = host
-    book.status = 'downloading'
-    await saveBook(book)
+    book = (await mergeDownloadedCatalog(bookId, bs.chapters, 'start', {
+      url: catalogUrl, host, title: bs.bookTitle, author: bs.author,
+    })).book
   } else {
     book = await createBookFromBootstrap({
       bookId,
@@ -1741,9 +1707,9 @@ export async function checkUpdate(
   }
 
   try {
-    const book = await loadBook(bookId)
-    const sourceUrl = (book.sourceUrl || '').trim()
-    if (book.importType !== 'download' || !sourceUrl) {
+    const initial = await loadBook(bookId)
+    const sourceUrl = (initial.sourceUrl || '').trim()
+    if (initial.importType !== 'download' || !sourceUrl) {
       return { ok: false, message: '无原始目录地址，无法检查更新' }
     }
 
@@ -1754,17 +1720,12 @@ export async function checkUpdate(
     if (hint) {
       return { ok: false, code: page.failCode, message: hint.message }
     }
-    const chapters: CatalogChapter[] =
-      page.ok && page.bootstrap && page.bootstrap.chapters.length > 0
-        ? page.bootstrap.chapters
-        : await collectCatalogWithPages(catHtml, sourceUrl, catRule, loadPageHtml)
+    const chapters = await collectCatalogWithPages(catHtml, sourceUrl, catRule, loadPageHtml)
     if (chapters.length === 0) {
       return { ok: false, code: 'CatalogNotFound', message: '目录页无法访问或内容变化' }
     }
 
-    const { added, changed } = mergeIncomingChapters(book, chapters, { requeueChangedUrls: true })
-    book.status = 'downloading'
-    await saveBook(book)
+    const { book, added, changed } = await mergeDownloadedCatalog(bookId, chapters, 'update')
 
     try {
       const dl: ActiveDownload = {
@@ -1918,19 +1879,14 @@ export async function retryFailed(bookId: string): Promise<{ ok: boolean; messag
       return { ok: false, message: '目录页无法访问或内容变化' }
     }
 
-    mergeIncomingChapters(book, chapters)
-    for (const ch of book.chapters) {
-      if (chapterNeedsDownload(ch.status) && ch.status !== 'pending') ch.status = 'pending'
-    }
-    book.status = 'downloading'
-    await saveBook(book)
+    const merged = await mergeDownloadedCatalog(bookId, chapters, 'retry')
 
     try {
       const dl: ActiveDownload = {
         bookId,
-        title: book.title,
-        total: book.chapters.length,
-        done: book.chapters.filter((c) => c.status === 'ready').length,
+        title: merged.book.title,
+        total: merged.book.chapters.length,
+        done: merged.book.chapters.filter((c) => c.status === 'ready').length,
         failed: 0,
         cancelled: false,
         deferTerminal: true,
@@ -1956,8 +1912,8 @@ export async function retryFailed(bookId: string): Promise<{ ok: boolean; messag
 
 /** 仅重新提取指定章节；失败时保留原 URL 和正文。 */
 export async function redownloadChapter(
-  bookId: string, chapterId: string, rawUrl: string,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+  bookId: string, chapterId: string, rawUrl: string, options: RepairOptions = {},
+): Promise<RepairResult> {
   if (isLibraryRestoring() || isDownloadBusy()) return { ok: false, message: '已有书库或下载任务在进行中' }
   let url: URL
   try { url = new URL(rawUrl.trim()) } catch { return { ok: false, message: '章节地址无效' } }
@@ -1966,12 +1922,13 @@ export async function redownloadChapter(
     const book = await loadBook(bookId)
     const chapter = book.chapters.find((item) => item.id === chapterId)
     if (!chapter || book.importType !== 'download') return { ok: false, message: '下载章节不存在' }
+    if (isDownloadBusy()) return { ok: false, message: '已有下载任务在进行中' }
     const dl: ActiveDownload = {
       bookId, title: book.title, total: 1, done: 0, failed: 0,
       currentTitle: chapter.title, cancelled: false,
     }
     active.set(bookId, dl)
-    await emitProgress(bookId)
+    if (!options.previewOnly) await emitProgress(bookId)
     let message = ''
     try {
       const html = await loadPageHtml(url.toString())
@@ -1980,6 +1937,15 @@ export async function redownloadChapter(
       if (!extracted.ok) {
         message = extracted.failMessage || failMessage(extracted.failCode)
         return { ok: false, message }
+      }
+      const current = await readChapter(bookId, chapterId)
+      if (options.missingOnly && (current.body.trim() || chapter.url !== rawUrl)) {
+        return { ok: false, message: '本章已恢复或链接有变，请重新核对' }
+      }
+      const version = createHash('sha256').update(JSON.stringify([bookId, chapterId, url.href, current.body, extracted.body])).digest('hex')
+      if (options.previewOnly) return { ok: true, preview: { body: stripImageTokens(extracted.body), version } }
+      if (options.expectedVersion !== undefined && version !== options.expectedVersion) {
+        return { ok: false, message: '正文发生变化，请重新预览' }
       }
       const retryBody = await attachChapterImages({
         bookId,
@@ -1991,7 +1957,7 @@ export async function redownloadChapter(
       })
       await writeChapterFile(bookId, chapterId, {
         title: chapter.title, url: url.toString(), body: retryBody,
-        bodyRaw: stripImageTokens(extracted.bodyRaw ?? extracted.body), status: 'ready',
+        bodyRaw: current.body || stripImageTokens(extracted.bodyRaw ?? extracted.body), status: 'ready',
       })
       await refreshBookStatus(bookId)
       dl.done = 1
@@ -2005,7 +1971,7 @@ export async function redownloadChapter(
         dl.lastError = `${message || '重新提取失败'}；旧正文已保留`
       }
       dl.currentTitle = undefined
-      await emitProgress(bookId)
+      if (!options.previewOnly) await emitProgress(bookId)
       active.delete(bookId)
     }
   } catch (error) {

@@ -5,6 +5,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { BookListItem, ChapterMeta, DownloadBlocked, DownloadProgress, FailCode, QualityIssue, QualityReport, ReadingStatsView, TrashItem, WebShelfBook } from '@shared/types'
 import { FAIL_CODE_ZH } from '@shared/types'
 import { aiSaveRecoveryActive } from '../aiSaveRecoveryLock'
+import LibraryImport from '../components/LibraryImport.vue'
 import { AUTO_UPDATE_DISMISS_KEY } from '../storageKeys'
 import {
   applyAddedChapterCount,
@@ -193,6 +194,13 @@ const repairOpen = ref(false)
 const repairIssue = ref<QualityIssue | null>(null)
 const repairBody = ref('')
 const repairUrl = ref('')
+const originalUrl = ref('')
+const repairPreview = ref<{ body: string; version: string } | null>(null)
+const missingBusy = ref(false)
+const repairable = computed(() => (qualityReport.value?.issues || []).filter(i =>
+  i.kind === 'missingFile' || i.kind === 'failedDownload'))
+const qualityDownload = computed(() => books.value.find(b => b.id === qualityReport.value?.bookId)?.importType === 'download')
+watch(repairUrl, () => { repairPreview.value = null })
 const repairCanUndo = ref(false)
 const repairSaving = ref(false)
 const qualityCleanPreview = ref('')
@@ -514,43 +522,47 @@ async function refresh() {
   }
 }
 
-async function handleImport() {
-  // 大型 txt / epub 要写几十秒盘，按钮不置灰时用户会以为没反应而反复点
-  if (importing.value) return
-  let filePaths: string[] | undefined
-  try {
-    ({ filePaths } = await window.api.dialog.openFile())
-  } catch {
-    message.error('打开文件选择器失败')
-    return
-  }
-  if (!filePaths?.length) return
-  importing.value = true
-  try {
-    const res = await window.api.library.import(filePaths[0])
-    if (res.ok) {
-      await refresh()
-      if (res.bookId) emit('open-book', res.bookId)
-    } else {
-      message.error(res.message || '导入失败')
-    }
-  } catch {
-    message.error('导入失败，请确认文件可用后重试')
-  } finally {
-    importing.value = false
-  }
-}
-
-async function checkQuality(bookId: string, show = true) {
+let qualityEpoch = 0
+async function checkQuality(bookId: string, show = true, compareCatalog = false) {
+  if (!show && qualityReport.value?.bookId !== bookId) return
+  const epoch = ++qualityEpoch
   qualityLoading.value = true
   try {
-    const res = await window.api.library.audit(bookId)
+    const res = await window.api.library.audit(bookId, compareCatalog)
+    if (epoch !== qualityEpoch) return
     if (!res.ok) { message.error(res.message); return }
     qualityReport.value = res.report
     qualityBookTitle.value = books.value.find((book) => book.id === bookId)?.title || ''
     qualityCounts.value = { ...qualityCounts.value, [bookId]: res.report.issues.length }
     if (show) qualityOpen.value = true
-  } finally { qualityLoading.value = false }
+  } catch { message.error('质量检查失败，请稍后重试') }
+  finally { if (epoch === qualityEpoch) qualityLoading.value = false }
+}
+
+// 只补空缺；正常正文、疑似短章和改址候选不参与批处理。
+async function fillMissing() {
+  const bookId = qualityReport.value?.bookId
+  if (!bookId || missingBusy.value) return
+  const items = [...repairable.value]
+  missingBusy.value = true
+  try {
+    const { book } = await window.api.library.get(bookId)
+    const urls = new Map(book?.chapters.map(ch => [ch.id, ch.url]))
+    let count = 0
+    for (const issue of items) {
+      if (!qualityOpen.value || qualityReport.value?.bookId !== bookId) break
+      const url = urls.get(issue.chapterId)
+      if (!url) continue
+      const result = await window.api.download.redownloadChapter(bookId, issue.chapterId, url, { missingOnly: true })
+      if (result.ok) count++
+    }
+    message.info(`已补回 ${count} 章，未补回 ${items.length - count} 章`)
+  } catch { message.error('补章中断，请重新检查') }
+  finally {
+    missingBusy.value = false
+    await checkQuality(bookId, false)
+    await refresh()
+  }
 }
 
 async function openRepair(issue: QualityIssue) {
@@ -573,7 +585,9 @@ async function openRepair(issue: QualityIssue) {
   qualityCleanPreview.value = ''
   qualityCleanConfirmation.value = ''
   repairCanUndo.value = Boolean(chapter.chapter?.bodyRaw && chapter.chapter.bodyRaw !== chapter.chapter.body)
-  repairUrl.value = book.book?.chapters.find((item) => item.id === issue.chapterId)?.url || ''
+  originalUrl.value = book.book?.chapters.find((item) => item.id === issue.chapterId)?.url || ''
+  repairUrl.value = issue.suggestedUrl || originalUrl.value
+  repairPreview.value = null
   repairOpen.value = true
 }
 
@@ -630,19 +644,26 @@ async function saveRepairBody() {
   } finally { repairSaving.value = false }
 }
 
-async function redownloadRepairChapter() {
+async function redownloadRepairChapter(apply = false) {
   const bookId = qualityReport.value?.bookId
   const issue = repairIssue.value
   if (!bookId || !issue) return
   repairSaving.value = true
   try {
-    const res = await window.api.download.redownloadChapter(bookId, issue.chapterId, repairUrl.value)
+    const res = await window.api.download.redownloadChapter(bookId, issue.chapterId, repairUrl.value,
+      apply && repairPreview.value ? { expectedVersion: repairPreview.value.version } : { previewOnly: true })
+    if (res.ok && res.preview) { repairPreview.value = res.preview; return }
     if (!res.ok) { message.error(res.message || '重新提取失败；旧正文已保留'); return }
-    message.success('本章已重新提取')
-    repairOpen.value = false
+    const updated = await window.api.library.readChapter(bookId, issue.chapterId)
+    repairBody.value = updated.chapter?.body || ''
+    repairCanUndo.value = Boolean(updated.chapter?.bodyRaw && updated.chapter.bodyRaw !== repairBody.value)
+    originalUrl.value = repairUrl.value
+    repairPreview.value = null
+    message.success(repairCanUndo.value ? '本章已重新提取，可恢复原有正文' : '本章已重新提取')
     await checkQuality(bookId, false)
     await refresh()
-  } finally { repairSaving.value = false }
+  } catch { message.error('重新提取失败，请重新检查正文') }
+  finally { repairSaving.value = false }
 }
 
 async function undoRepairBody() {
@@ -679,8 +700,7 @@ async function handleDelete(bookId: string) {
 const trashOpen = ref(false)
 const trashLoading = ref(false)
 const trashItems = ref<TrashItem[]>([])
-/** 导入进行中：按钮置灰 + 文案改成「导入中…」，避免重复提交。 */
-const importing = ref(false)
+
 
 async function openTrash() {
   trashOpen.value = true
@@ -1370,7 +1390,10 @@ onMounted(() => {
         if (failedOpen.value && failedBookId.value === p.bookId) void reloadFailedRows(p.bookId)
       }
       void refresh()
-      if (p.bookId && p.status !== 'cancelled') void checkQuality(p.bookId, false)
+      if (p.bookId && p.qualityIssueCount !== undefined) {
+        qualityCounts.value = { ...qualityCounts.value, [p.bookId]: p.qualityIssueCount }
+      }
+      if (qualityOpen.value && !missingBusy.value && !repairSaving.value && p.status !== 'cancelled') void checkQuality(p.bookId, false)
     }
   })
   unsubBlocked = window.api.download.onBlocked((payload) => {
@@ -1458,9 +1481,7 @@ onUnmounted(() => {
         <n-button v-if="duplicateGroups.length" class="shelf-action" @click="duplicateOpen = true">可能重复 {{ duplicateGroups.length }} 组</n-button>
         <n-button class="shelf-action" @click="openStats">阅读统计</n-button>
         <n-button class="shelf-action" @click="openTrash">回收站</n-button>
-        <n-button class="shelf-action" :loading="importing" :disabled="importing" @click="handleImport">
-          {{ importing ? '导入中…' : '导入 txt / epub' }}
-        </n-button>
+        <LibraryImport @refresh="refresh" @open="id => emit('open-book', id)" />
       </div>
     </header>
     <div class="page-metrics" role="list" aria-label="书库概况">
@@ -1583,7 +1604,7 @@ onUnmounted(() => {
         <rect x="122" y="38" width="11" height="44" rx="2" />
       </svg>
       <h3>还没有书</h3>
-      <p>导入一本 txt 或 epub 就直接进书架；网页书在浏览页点「加书架」，识别出目录后会自动把整本下载进来。</p>
+      <p>选择 TXT、EPUB 或文件夹，核对目录后导入书架；网页书在浏览页点「加书架」，识别出目录后会自动把整本下载进来。</p>
       <div class="empty-actions">
         <n-button type="primary" @click="emit('go-browse')">去浏览</n-button>
       </div>
@@ -1852,22 +1873,50 @@ onUnmounted(() => {
     </n-modal>
 
     <n-modal v-model:show="qualityOpen" preset="card" :title="`质量检查 · ${qualityBookTitle}`" style="width:min(720px, 92vw)">
-      <p>已检查 {{ qualityReport?.checked || 0 }} 章。以下均为疑似问题，请核对后修复。</p>
+      <n-space v-if="qualityReport && qualityDownload" align="center">
+        <n-button :loading="qualityLoading" :disabled="missingBusy" @click="checkQuality(qualityReport.bookId, true, true)">核对在线目录</n-button>
+        <n-button v-if="repairable.length" :disabled="qualityLoading" :loading="missingBusy" @click="fillMissing">只补缺失和失败章（{{ repairable.length }}）</n-button>
+        <span v-if="missingBusy">关闭面板后停止补后续章节</span>
+      </n-space>
+      <section v-if="qualityReport?.catalog" class="quality-catalog">
+        <p>在线 {{ qualityReport.catalog.total }} 章 · 待补 {{ qualityReport.catalog.missing.length }} 章 · 仅本地 {{ qualityReport.catalog.localOnly.length }} 章</p>
+        <details v-if="qualityReport.catalog.missing.length">
+          <summary>查看待补目录</summary>
+          <div v-for="row in qualityReport.catalog.missing" :key="row.url">第 {{ row.index }} 章 · {{ row.title }}</div>
+        </details>
+        <details v-if="qualityReport.catalog.localOnly.length">
+          <summary>查看仅本地章节（会保留）</summary>
+          <div v-for="(title,i) in qualityReport.catalog.localOnly" :key="i">{{ title }}</div>
+        </details>
+        <n-button v-if="qualityReport.catalog.missing.length" type="primary" :disabled="missingBusy || qualityLoading" @click="handleCheckUpdate(qualityReport.bookId)">检查更新并补章</n-button>
+      </section>
+      <p>本地已检查 {{ qualityReport?.checked || 0 }} 章正文。请核对以下问题后再修复。</p>
       <n-empty v-if="!qualityReport?.issues.length" description="没有发现疑似问题" />
       <div v-else class="fail-list" style="max-height:55vh;overflow:auto">
         <div v-for="(issue, index) in qualityReport.issues" :key="`${issue.chapterId}-${issue.kind}-${index}`" class="fail-row">
           <div><div class="fail-title">第 {{ issue.chapterIndex }} 章 · {{ issue.chapterTitle }}</div><div class="fail-reason">{{ issue.reason }}</div></div>
-          <n-button size="small" @click="openRepair(issue)">修复</n-button>
+          <n-button size="small" :disabled="missingBusy || qualityLoading" @click="openRepair(issue)">{{ issue.kind === 'changedUrl' ? '对比' : '修复' }}</n-button>
         </div>
       </div>
     </n-modal>
     <n-modal v-model:show="repairOpen" preset="card" :title="`修复章节 · ${repairIssue?.chapterTitle || ''}`" style="width:min(760px, 92vw)">
       <n-space vertical>
-        <label>章节链接</label>
-        <n-input v-model:value="repairUrl" placeholder="https://…" />
-        <n-button :disabled="repairSaving || !repairUrl" :loading="repairSaving" @click="redownloadRepairChapter">按此链接重新提取</n-button>
+        <template v-if="qualityDownload">
+          <p v-if="originalUrl && repairUrl !== originalUrl" style="overflow-wrap:anywhere">本地原链接 · {{ originalUrl }}</p>
+          <label>候选章节链接</label>
+          <n-input v-model:value="repairUrl" :disabled="repairSaving" placeholder="https://…" />
+          <n-button :disabled="repairSaving || !repairUrl" :loading="repairSaving" @click="redownloadRepairChapter()">预览链接正文</n-button>
+          <template v-if="repairPreview">
+            <label>在线正文 · 核对下方本地原文后再替换</label>
+            <n-input :value="repairPreview.body" type="textarea" :rows="7" readonly />
+            <n-space>
+              <n-button :disabled="repairSaving" @click="repairPreview = null">保留本地正文</n-button>
+              <n-button type="warning" :loading="repairSaving" @click="redownloadRepairChapter(true)">确认替换本章</n-button>
+            </n-space>
+          </template>
+        </template>
         <label>纯文本正文</label>
-        <n-input v-model:value="repairBody" type="textarea" :rows="12" />
+        <n-input v-model:value="repairBody" type="textarea" :readonly="!!repairPreview" :rows="repairPreview ? 7 : 12" />
         <template v-if="repairIssue?.kind === 'suspectedAd' && repairBody.replace(/\s+/g, '').length >= 500">
           <n-button :loading="qualityCleanLoading" @click="previewQualityClean(false)">AI 清正文预览</n-button>
           <p v-if="qualityCleanConfirmation">{{ qualityCleanConfirmation }} <n-button size="tiny" @click="previewQualityClean(true)">确认生成</n-button></p>
@@ -1880,7 +1929,7 @@ onUnmounted(() => {
         <p v-else-if="repairIssue && ['suspectedWall', 'unlockedBody', 'duplicateBody', 'duplicateUrl', 'truncated', 'short'].includes(repairIssue.kind)">此类问题请核对、重新提取或手动修复；AI 不补写缺失剧情。</p>
         <n-space justify="end">
           <n-button v-if="repairCanUndo" :disabled="repairSaving" @click="undoRepairBody">恢复原始正文</n-button>
-          <n-button type="primary" :disabled="!repairBody.trim()" :loading="repairSaving" @click="saveRepairBody">保存正文</n-button>
+          <n-button v-if="!repairPreview" type="primary" :disabled="!repairBody.trim()" :loading="repairSaving" @click="saveRepairBody">保存正文</n-button>
         </n-space>
       </n-space>
     </n-modal>
@@ -2060,6 +2109,18 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.quality-catalog {
+  max-height: 25vh;
+  overflow: auto;
+  margin-top: 12px;
+  padding: 12px 16px;
+  background: var(--panel-soft);
+  border-radius: 8px;
+}
+.quality-catalog summary { cursor: pointer; }
+.quality-catalog details { margin: 8px 0; }
+.quality-catalog p { margin: 0 0 8px; }
+
 /* ============================================================
    书库 · 设计语言（竖排书封 · 书斋）
    —— 纸面画布、发丝线、衬线书名、橄榄绿印章、装帧感封面。

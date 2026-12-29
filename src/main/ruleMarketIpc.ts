@@ -1,7 +1,14 @@
 import { app, safeStorage } from 'electron'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { RuleMarketEntry, RuleMarketSource, SiteRule, SyncAccountState, SyncBundle } from '../shared/types'
+import type {
+  RuleMarketEntry,
+  RuleMarketSource,
+  SiteRule,
+  SyncAccountState,
+  SyncBundle,
+  SyncScopePrefs,
+} from '../shared/types'
 import { atomicWriteText } from './atomicFile'
 import {
   localRuleToMarketEntry,
@@ -9,7 +16,16 @@ import {
   mergeMarketEntries,
   parseMarketListing,
 } from './ruleMarket'
-import { buildSyncBundle, parseSyncBundle, stripCredentialFields } from './syncCloud'
+import { normalizeSyncScopePrefs } from './settings'
+import {
+  buildSyncBundle,
+  countSyncExtras,
+  filterExtrasByScope,
+  getSyncExtras,
+  parseSyncBundle,
+  stripCredentialFields,
+  type SyncExtras,
+} from './syncCloud'
 
 /**
  * 规则市场与账号同步的 IPC 注册。
@@ -71,24 +87,58 @@ export interface RuleMarketIpcDeps {
   fetchText(url: string): Promise<string>
   /** 设置快照（构造同步包用）。 */
   readSettings(): Promise<unknown>
-  /** 把云端拉回的设置写回本机；没有就只同步规则。 */
-  applyRemoteSettings?(settings: Record<string, unknown>): Promise<void>
+  /**
+   * 把云端拉回的设置写回本机（白名单字段）。必须走与设置页相同的
+   * `updateSettings` 与联动路径；写失败要抛错，让同步如实报告失败。
+   */
+  applyRemoteSettings(settings: Record<string, unknown>): Promise<void>
   /** 凭据存储（令牌）。 */
   credentials: CredentialStore
   /** 登录状态存储。 */
   account: AccountStore
   /** 同步传输；缺省用内置的 HTTP 传输。 */
   transport?: SyncTransport
+  /** 书库恢复期间拒绝同步写回（与设置页同一条守卫）。 */
+  isLibraryRestoring?(): boolean
+  /**
+   * 读取本机额外同步数据（阅读进度、书签、批注），按用户开启的范围过滤。
+   * 返回的数据会随同步包上传，调用方只需返回本地数据。
+   */
+  readSyncExtras?(scope: SyncScopePrefs): Promise<SyncExtras>
+  /**
+   * 把云端拉回的额外同步数据写回本机（已按范围过滤的形状，但仍需过滤）。
+   * 返回失败原因列表；空数组表示全部成功。
+   */
+  applySyncExtras?(remote: SyncExtras, scope: SyncScopePrefs): Promise<string[]>
 }
 
 /**
- * 内置同步端点。
+ * 旧版本在用户没填端点时写入的占位地址。
  *
- * 这是占位域名：本项目没有自营的同步服务，因此 `sync.run` 在它上面必然失败，
- * 并如实返回「同步端点不可达」。要真同步，用 `sync.signIn` 的 `endpoint`
- * 参数指向自己的服务端（自带 HTTP 接口即可）。
+ * 本项目没有自营同步服务，继续用占位地址只会在「同步端点不可达」上浪费时间。
+ * 现在端点必须由用户显式填写；读到旧占位值时按未配置处理，提示重新登录。
  */
-const DEFAULT_SYNC_ENDPOINT = 'https://sync.spbf.app'
+const LEGACY_PLACEHOLDER_ENDPOINT = 'https://sync.spbf.app'
+
+/** 校验并规范化用户自己的同步端点：必须是 http(s) 绝对地址，不带账号密码。 */
+function normalizeSyncEndpoint(value: unknown): string {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (!text) throw new Error('请填写同步端点（你自己的 HTTP 服务地址）')
+  let parsed: URL
+  try {
+    parsed = new URL(text)
+  } catch {
+    throw new Error('同步端点必须是 http(s) 绝对地址')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('同步端点必须是 http(s) 绝对地址')
+  }
+  if (parsed.toString().replace(/\/+$/, '') === LEGACY_PLACEHOLDER_ENDPOINT) {
+    throw new Error('不能使用旧的占位同步地址，请填写自己的同步服务地址')
+  }
+  if (parsed.username || parsed.password) throw new Error('同步端点不能包含账号密码')
+  return parsed.toString().replace(/\/+$/, '')
+}
 
 const FILE_VERSION = 1
 
@@ -236,7 +286,12 @@ function errorMessage(error: unknown): string {
 async function readAccountState(deps: RuleMarketIpcDeps): Promise<SyncAccountState> {
   const token = await deps.credentials.get().catch(() => '')
   const { account, endpoint } = await deps.account.read().catch(() => ({ account: '', endpoint: '' }))
-  return { signedIn: Boolean(token), account, endpoint }
+  return {
+    signedIn: Boolean(token),
+    account,
+    // 旧版占位地址不算已配置：界面按空端点显示，提示用户重新登录填写。
+    endpoint: endpoint === LEGACY_PLACEHOLDER_ENDPOINT ? '' : endpoint,
+  }
 }
 
 /**
@@ -322,10 +377,17 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
     try {
       const token = typeof payload?.token === 'string' ? payload.token.trim() : ''
       if (!token) return { ok: false, message: '令牌不能为空' }
-      const endpoint = (typeof payload?.endpoint === 'string' ? payload.endpoint.trim() : '') || DEFAULT_SYNC_ENDPOINT
+      // 没有自营同步服务：端点必须由用户指定，绝不再回落到占位域名。
+      let endpoint: string
+      try {
+        endpoint = normalizeSyncEndpoint(payload?.endpoint)
+      } catch (error) {
+        return { ok: false, message: errorMessage(error) }
+      }
       const account = typeof payload?.account === 'string' ? payload.account.trim() : ''
-      await deps.credentials.set(token)
+      // 先落账号与端点，再存令牌：令牌存不下时状态仍是未登录，不会留下「已登录但没有端点」。
       await deps.account.write({ account, endpoint })
+      await deps.credentials.set(token)
       return { ok: true, state: await readAccountState(deps) }
     } catch (error) {
       return { ok: false, message: errorMessage(error) }
@@ -342,14 +404,32 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
 
   register('sync.run', async () => {
     try {
+      if (deps.isLibraryRestoring?.()) return { ok: false, message: '书库正在恢复，请稍后再试' }
       const token = await deps.credentials.get().catch(() => '')
       if (!token) return { ok: false, message: '未登录，请先登录同步账号' }
       const { endpoint } = await deps.account.read().catch(() => ({ account: '', endpoint: '' }))
-      const target = endpoint || DEFAULT_SYNC_ENDPOINT
+      let target: string
+      try {
+        if (!endpoint || endpoint === LEGACY_PLACEHOLDER_ENDPOINT) {
+          throw new Error('同步端点未配置，请退出后重新登录并填写自己的同步服务地址')
+        }
+        target = normalizeSyncEndpoint(endpoint)
+      } catch (error) {
+        return { ok: false, message: errorMessage(error) }
+      }
 
       const settings = await deps.readSettings()
+      const scope = normalizeSyncScopePrefs((settings as { sync?: unknown } | null)?.sync)
       const rules = await deps.listLocalRules().catch(() => [])
-      const bundle = buildSyncBundle(settings, rules)
+      let extras: SyncExtras = {}
+      if (deps.readSyncExtras) {
+        try {
+          extras = filterExtrasByScope(await deps.readSyncExtras(scope), scope)
+        } catch (error) {
+          return { ok: false, message: `读取本机同步数据失败：${errorMessage(error)}` }
+        }
+      }
+      const bundle = buildSyncBundle(settings, rules, undefined, extras)
 
       // 兜底再剔一次凭据形状：同步包是唯一出境的数据，不能带任何 Key 或令牌。
       const safeBundle: SyncBundle = {
@@ -363,15 +443,36 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
       }
 
       const remote = response.bundle
-      if (deps.applyRemoteSettings) {
-        await deps.applyRemoteSettings(stripCredentialFields(remote.settings)).catch(() => {})
+      // 写回失败不能报成功：设置或任一规则没落盘，都要如实返回失败原因。
+      const failures: string[] = []
+      try {
+        await deps.applyRemoteSettings(stripCredentialFields(remote.settings))
+      } catch (error) {
+        failures.push(`设置：${errorMessage(error)}`)
       }
       for (const rule of remote.rules) {
-        await deps.applyLocalRule(rule).catch(() => {})
+        try {
+          await deps.applyLocalRule(rule)
+        } catch (error) {
+          failures.push(`规则 ${rule.host}：${errorMessage(error)}`)
+        }
+      }
+      const remoteExtras = filterExtrasByScope(getSyncExtras(remote), scope)
+      if (deps.applySyncExtras && countSyncExtras(remoteExtras) > 0) {
+        try {
+          failures.push(...(await deps.applySyncExtras(remoteExtras, scope)))
+        } catch (error) {
+          failures.push(`阅读数据：${errorMessage(error)}`)
+        }
+      }
+      if (failures.length > 0) {
+        return { ok: false, message: `云端内容没有完全写回本机：${failures.join('；')}` }
       }
 
-      const pulled = remote.rules.length + Object.keys(remote.settings).length
-      const pushed = safeBundle.rules.length + Object.keys(safeBundle.settings).length
+      const pulled =
+        remote.rules.length + Object.keys(remote.settings).length + countSyncExtras(remoteExtras)
+      const pushed =
+        safeBundle.rules.length + Object.keys(safeBundle.settings).length + countSyncExtras(getSyncExtras(safeBundle))
       return {
         ok: true,
         result: {

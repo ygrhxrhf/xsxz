@@ -1268,7 +1268,7 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['disk'],
     params: obj({
       token: str('访问令牌；本人提供，保存在本机'),
-      endpoint: strOpt('同步端点地址；缺省用内置端点'),
+      endpoint: str('同步端点地址；必须是自己的 http(s) 服务，没有内置端点'),
       account: strOpt('显示用的账号标识'),
     }),
     result: '{ ok: true; state: SyncAccountState } 或 { ok: false, message }',
@@ -1294,7 +1294,7 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['disk'],
     params: obj(),
     result: '{ ok: true; result: SyncResult } 或 { ok: false, message }',
-    description: '把设置快照与站点规则同步到云端并拉回云端版本；书库正文与 API Key 不参与同步，需先 dryRun。',
+    description: '把设置快照、站点规则及用户开启的阅读进度/书签/批注同步到云端并拉回云端版本；书库正文与 API Key 不参与同步，需先 dryRun。',
     coreToolset: false,
   },
 

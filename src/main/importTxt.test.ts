@@ -32,6 +32,31 @@ describe('importTxt', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
+  it('预览不建书，支持整本一章，并在文件变化时要求重新预览', async () => {
+    const src = join(dir, '预览.txt')
+    await writeFile(src, '第一章 开始\n正文甲\n第二章 结束\n正文乙')
+    const scan = await importTxt(src, { previewOnly: true, encoding: 'utf-8' })
+    expect(scan.preview).toMatchObject({ count: 2, sample: '正文甲' })
+    await expect(loadBook(scan.bookId)).rejects.toThrow()
+    const opts = { expectedId: scan.bookId, singleChapter: true }
+    expect((await importTxt(src, { ...opts, previewOnly: true })).preview?.count).toBe(1)
+    const imported = await importTxt(src, opts)
+    expect((await loadBook(imported.bookId)).chapters).toHaveLength(1)
+    expect((await importTxt(src)).existing).toBe(true)
+    await writeFile(src, '变动后的正文')
+    await expect(importTxt(src, opts)).rejects.toThrow('重新预览')
+  })
+
+  it('拒绝不支持的编码和没有正文的 TXT', async () => {
+    const src = join(dir, '编码.txt')
+    await writeFile(src, '第一章 开始\n正文甲')
+    await expect(importTxt(src, { encoding: 'rot13' })).rejects.toThrow('不支持的编码')
+
+    const empty = join(dir, '空.txt')
+    await writeFile(empty, ' \r\n\t')
+    await expect(importTxt(empty)).rejects.toThrow('TXT 文件没有正文')
+  })
+
   it('splits chapters, copies origin, and does not overwrite on reimport', async () => {
     const src = join(dir, 'sample.txt')
     await writeFile(src, '前言\n第一章 起\n正文甲\n第二章 承\n正文乙\n', 'utf-8')

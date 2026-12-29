@@ -8,7 +8,7 @@ import {
   refreshBookStatus,
   writeChaptersBatch,
 } from './library'
-import type { ChapterFile } from '../shared/types'
+import type { ChapterFile, ImportOptions, ImportPreview } from '../shared/types'
 
 /**
  * 章节标题行：`第1章` / `第 1 章` / `第1回`，以及楔子、番外这类非编号标题。
@@ -135,20 +135,43 @@ function normalizeNewlines(text: string): string {
   return text.replace(/\r\n?/g, '\n')
 }
 
-export async function importTxt(filePath: string): Promise<{ bookId: string }> {
+export async function importTxt(
+  filePath: string,
+  options: ImportOptions = {},
+): Promise<{ bookId: string; existing?: boolean; preview?: ImportPreview }> {
   const buf = await readFile(filePath)
   const bytes = new Uint8Array(buf)
   const bookId = bookIdFromBytes(bytes)
   // 只有完整入库才短路。半本书（导入中途被杀）要重跑，否则残缺章节永远修不回来。
+  if (options.expectedId && options.expectedId !== bookId) throw Error('文件已更新，请重新预览')
   if (await isBookComplete(bookId)) {
-    return { bookId }
+    return { bookId, existing: true }
   }
 
-  const text = normalizeNewlines(decodeTxtBuffer(buf).text)
+  const encoding = options.encoding
+  if (encoding && !['utf-8', 'utf-16le', 'utf-16be', 'gb18030', 'gbk', 'big5'].includes(encoding)) {
+    throw Error('不支持的编码')
+  }
+  const decoded = encoding ? { text: new TextDecoder(encoding).decode(buf), encoding } : decodeTxtBuffer(buf)
+  const text = normalizeNewlines(decoded.text).replace(/^\uFEFF/, '')
+  if (!text.trim()) throw Error('TXT 文件没有正文')
   const fileName = basename(filePath, extname(filePath))
-  const parts = splitByChapter(text)
+  const parts = options.singleChapter ? [] : splitByChapter(text)
   const titles = parts.length > 0 ? parts.map((p) => p.title) : [fileName]
   const bodies = parts.length > 0 ? parts.map((p) => p.body) : [text]
+
+  if (options.previewOnly) {
+    return {
+      bookId,
+      preview: {
+        title: fileName,
+        encoding: decoded.encoding,
+        count: titles.length,
+        titles: titles.slice(0, 12),
+        sample: bodies[0].slice(0, 400),
+      },
+    }
+  }
 
   const book = await createBookFromBootstrap({
     bookId,

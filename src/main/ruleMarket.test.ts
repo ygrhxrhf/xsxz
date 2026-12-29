@@ -33,6 +33,7 @@ import {
   registerRuleMarketIpc,
   type RuleMarketIpcDeps,
 } from './ruleMarketIpc'
+import { parseSyncBundle, type SyncExtras } from './syncCloud'
 
 describe('normalizeMarketHost', () => {
   it('小写、去掉一层 www，并接受 URL 形态', () => {
@@ -245,6 +246,7 @@ function makeDeps(overrides: Partial<RuleMarketIpcDeps> = {}) {
     token: '',
     account: { account: '', endpoint: '' },
     pushed: [] as unknown[],
+    appliedSettings: [] as Array<Record<string, unknown>>,
   }
   const deps: RuleMarketIpcDeps = {
     listLocalRules: async () => state.rules as never,
@@ -263,6 +265,9 @@ function makeDeps(overrides: Partial<RuleMarketIpcDeps> = {}) {
     },
     fetchText: async () => '[]',
     readSettings: async () => ({ reader: { fontSize: 18 }, apiKey: 'leak' }),
+    applyRemoteSettings: async (settings) => {
+      state.appliedSettings.push(settings)
+    },
     credentials: {
       get: async () => state.token,
       set: async (token) => { state.token = token },
@@ -408,10 +413,48 @@ describe('registerRuleMarketIpc', () => {
     expect(res.message).toContain('令牌')
   })
 
+  it('sync.signIn 要求填写自己的 http(s) 端点，拒绝占位地址与非法地址', async () => {
+    const { deps, state } = makeDeps()
+    const handlers = registerHandlers(deps)
+    for (const endpoint of [
+      undefined,
+      '  ',
+      'ftp://sync.example.com',
+      'https://sync.spbf.app',
+      'https://user:pass@sync.example.com',
+      'not a url',
+    ]) {
+      const res = (await handlers.get('sync.signIn')!(null, { token: 'my-token', endpoint })) as {
+        ok: boolean
+        message: string
+      }
+      expect(res.ok, `endpoint=${String(endpoint)} 应被拒绝`).toBe(false)
+      expect(res.message.length).toBeGreaterThan(0)
+    }
+    // 失败时不能留下半个登录态。
+    expect(state.token).toBe('')
+    expect(state.account.endpoint).toBe('')
+  })
+
+  it('sync.signIn 去掉端点末尾斜杠再保存', async () => {
+    const { deps } = makeDeps()
+    const handlers = registerHandlers(deps)
+    const res = (await handlers.get('sync.signIn')!(null, {
+      token: 'my-token',
+      endpoint: 'https://sync.example.com/base/',
+    })) as { ok: boolean; state: { endpoint: string } }
+    expect(res.ok).toBe(true)
+    expect(res.state.endpoint).toBe('https://sync.example.com/base')
+  })
+
   it('sync.signOut 清本机令牌，不动云端', async () => {
     const { deps, state } = makeDeps()
     const handlers = registerHandlers(deps)
-    await handlers.get('sync.signIn')!(null, { token: 'my-token', account: 'me' })
+    await handlers.get('sync.signIn')!(null, {
+      token: 'my-token',
+      endpoint: 'https://sync.example.com',
+      account: 'me',
+    })
     const res = (await handlers.get('sync.signOut')!()) as { ok: boolean; state: { signedIn: boolean } }
     expect(res.ok).toBe(true)
     expect(res.state.signedIn).toBe(false)
@@ -430,7 +473,11 @@ describe('registerRuleMarketIpc', () => {
   it('sync.run 上传的包不含令牌与 Key', async () => {
     const { deps, state } = makeDeps()
     const handlers = registerHandlers(deps)
-    await handlers.get('sync.signIn')!(null, { token: 'token-should-not-leak', account: 'me' })
+    await handlers.get('sync.signIn')!(null, {
+      token: 'token-should-not-leak',
+      endpoint: 'https://sync.example.com',
+      account: 'me',
+    })
     const res = (await handlers.get('sync.run')!()) as { ok: boolean; message: string }
     expect(res.ok).toBe(false)
     expect(state.pushed).toHaveLength(1)
@@ -438,5 +485,275 @@ describe('registerRuleMarketIpc', () => {
     const bundle = JSON.stringify((state.pushed[0] as { bundle: unknown }).bundle)
     expect(bundle).not.toContain('token-should-not-leak')
     expect(bundle).not.toContain('leak')
+  })
+
+  it('sync.run 没有自己的端点或只有旧占位地址时拒绝上传', async () => {
+    const { deps, state } = makeDeps()
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 'my-token', endpoint: 'https://sync.example.com' })
+
+    for (const endpoint of ['', 'https://sync.spbf.app']) {
+      state.account = { account: 'me', endpoint }
+      const res = (await handlers.get('sync.run')!()) as { ok: boolean; message: string }
+      expect(res.ok).toBe(false)
+      expect(res.message).toContain('同步端点未配置')
+    }
+    expect(state.pushed).toHaveLength(0)
+  })
+
+  it('sync.status 把旧占位端点显示为未配置', async () => {
+    const { deps, state } = makeDeps()
+    const handlers = registerHandlers(deps)
+    state.token = 'my-token'
+    state.account = { account: 'me', endpoint: 'https://sync.spbf.app' }
+    const res = (await handlers.get('sync.status')!()) as { ok: boolean; state: { endpoint: string } }
+    expect(res.ok).toBe(true)
+    expect(res.state.endpoint).toBe('')
+  })
+
+  it('sync.run 把云端设置与站点规则写回本机，并忽略白名单外的设置', async () => {
+    const remote = parseSyncBundle({
+      version: 1,
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      settings: {
+        reader: { fontSize: 22 },
+        baseUrl: 'https://evil.example.com/v1',
+        apiKey: 'leak',
+      },
+      rules: [{ host: 'r.com', body: '.c' }],
+    })
+    const { deps, state } = makeDeps({
+      transport: async (input) => {
+        state.pushed.push(input)
+        return { bundle: remote, message: '' }
+      },
+    })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const res = (await handlers.get('sync.run')!()) as {
+      ok: boolean
+      result: { pushed: number; pulled: number; updatedAt: string }
+    }
+
+    expect(res.ok).toBe(true)
+    expect(state.appliedSettings).toEqual([{ reader: { fontSize: 22 } }])
+    expect(state.rules.map((rule) => rule.host)).toEqual(['r.com'])
+    expect(state.rules[0]!.body).toBe('.c')
+    expect(res.result.pulled).toBe(2)
+    expect(res.result.updatedAt).toBe('2026-03-01T00:00:00.000Z')
+  })
+
+  it('sync.run 设置写回失败时报失败，不报成功', async () => {
+    const remote = parseSyncBundle({
+      version: 1,
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      settings: { reader: { fontSize: 22 } },
+      rules: [],
+    })
+    const { deps, state } = makeDeps({
+      applyRemoteSettings: async () => {
+        throw new Error('磁盘已满')
+      },
+      transport: async (input) => {
+        state.pushed.push(input)
+        return { bundle: remote, message: '' }
+      },
+    })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const res = (await handlers.get('sync.run')!()) as { ok: boolean; message: string }
+
+    expect(res.ok).toBe(false)
+    expect(res.message).toContain('设置')
+    expect(res.message).toContain('磁盘已满')
+  })
+
+  it('sync.run 任一规则写回失败时报失败，并指出站点', async () => {
+    const remote = parseSyncBundle({
+      version: 1,
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      settings: {},
+      rules: [{ host: 'bad.com', body: '.c' }],
+    })
+    const { deps, state } = makeDeps({
+      applyLocalRule: async () => {
+        throw new Error('规则文件损坏')
+      },
+      transport: async (input) => {
+        state.pushed.push(input)
+        return { bundle: remote, message: '' }
+      },
+    })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const res = (await handlers.get('sync.run')!()) as { ok: boolean; message: string }
+
+    expect(res.ok).toBe(false)
+    expect(res.message).toContain('规则 bad.com')
+    expect(res.message).toContain('规则文件损坏')
+  })
+
+  it('sync.run 在书库恢复期间不写回', async () => {
+    const { deps, state } = makeDeps({ isLibraryRestoring: () => true })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const res = (await handlers.get('sync.run')!()) as { ok: boolean; message: string }
+
+    expect(res.ok).toBe(false)
+    expect(res.message).toContain('恢复')
+    expect(state.pushed).toHaveLength(0)
+    expect(state.appliedSettings).toEqual([])
+  })
+
+  it('sync.run 按设置里的同步范围上传并写回额外数据', async () => {
+    const localExtras: SyncExtras = {
+      progress: [
+        { bookId: 'book1', progress: { chapterId: 'c1', scrollRatio: 0.5, updatedAt: '2026-03-01T00:00:00.000Z' } },
+      ],
+      annotations: [
+        {
+          bookId: 'book1',
+          item: { id: 'bm', bookId: 'book1', chapterId: 'c1', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-03-01T00:00:00.000Z' },
+        },
+        {
+          bookId: 'book1',
+          item: { id: 'hl', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '摘录', createdAt: '2026-03-01T00:00:00.000Z' },
+        },
+      ],
+    }
+    const remoteExtras = {
+      progress: [
+        { bookId: 'book1', progress: { chapterId: 'c2', scrollRatio: 0.8, updatedAt: '2026-04-01T00:00:00.000Z' } },
+      ],
+      annotations: [
+        {
+          bookId: 'book1',
+          item: { id: 'hl2', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '云端', createdAt: '2026-04-01T00:00:00.000Z' },
+        },
+        {
+          bookId: 'book1',
+          item: { id: 'bm2', bookId: 'book1', chapterId: 'c1', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-04-01T00:00:00.000Z' },
+        },
+      ],
+    }
+    const readSyncExtras = vi.fn(async () => localExtras)
+    const applySyncExtras = vi.fn(async () => [] as string[])
+    const { deps, state } = makeDeps({
+      readSettings: async () => ({ sync: { progress: true, bookmarks: false, annotations: true } }),
+      readSyncExtras,
+      applySyncExtras,
+      transport: async (input) => {
+        state.pushed.push(input)
+        return {
+          bundle: parseSyncBundle({
+            version: 1,
+            updatedAt: '2026-04-01T00:00:00.000Z',
+            settings: {},
+            rules: [],
+            ...remoteExtras,
+          }),
+          message: '',
+        }
+      },
+    })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const res = (await handlers.get('sync.run')!()) as {
+      ok: boolean
+      result: { pushed: number; pulled: number }
+    }
+
+    expect(res.ok).toBe(true)
+    expect(readSyncExtras).toHaveBeenCalledWith({ progress: true, bookmarks: false, annotations: true })
+    const uploaded = (state.pushed[0] as { bundle: Record<string, unknown> }).bundle
+    // 书签关闭：书签既不上传也不在写回列表中
+    expect((uploaded.annotations as Array<{ item: { id: string } }>).map((entry) => entry.item.id)).toEqual(['hl'])
+    expect(uploaded.progress).toHaveLength(1)
+    expect(applySyncExtras).toHaveBeenCalledWith(
+      expect.objectContaining({
+        progress: remoteExtras.progress,
+        annotations: [remoteExtras.annotations[0]],
+      }),
+      { progress: true, bookmarks: false, annotations: true },
+    )
+    // 1 进度 + 1 划线上传；云端 1 进度 + 1 划线拉回
+    expect(res.result.pushed).toBe(2)
+    expect(res.result.pulled).toBe(2)
+  })
+
+  it('sync.run 全部范围关闭时不上传也不写回额外数据', async () => {
+    const readSyncExtras = vi.fn(async () => ({
+      progress: [{ bookId: 'book1', progress: { chapterId: 'c1', scrollRatio: 0.5, updatedAt: '2026-03-01T00:00:00.000Z' } }],
+    }))
+    const applySyncExtras = vi.fn(async () => [] as string[])
+    const { deps, state } = makeDeps({
+      readSettings: async () => ({ sync: { progress: false, bookmarks: false, annotations: false } }),
+      readSyncExtras,
+      applySyncExtras,
+      transport: async (input) => {
+        state.pushed.push(input)
+        return {
+          bundle: parseSyncBundle({
+            version: 1,
+            updatedAt: '2026-04-01T00:00:00.000Z',
+            settings: {},
+            rules: [],
+            progress: [{ bookId: 'book1', progress: { chapterId: 'c9', scrollRatio: 0.9, updatedAt: '2026-04-01T00:00:00.000Z' } }],
+          }),
+          message: '',
+        }
+      },
+    })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const res = (await handlers.get('sync.run')!()) as { ok: boolean; result: { pulled: number; pushed: number } }
+
+    expect(res.ok).toBe(true)
+    expect(readSyncExtras).toHaveBeenCalledWith({ progress: false, bookmarks: false, annotations: false })
+    expect((state.pushed[0] as { bundle: Record<string, unknown> }).bundle.progress).toBeUndefined()
+    expect(applySyncExtras).not.toHaveBeenCalled()
+    expect(res.result.pulled).toBe(0)
+    expect(res.result.pushed).toBe(0)
+  })
+
+  it('sync.run 额外数据写回失败或读取失败时如实报失败', async () => {
+    const { deps: depsRead, state } = makeDeps({
+      readSyncExtras: async () => {
+        throw new Error('书库目录不可读')
+      },
+    })
+    const handlers = registerHandlers(depsRead)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const readFail = (await handlers.get('sync.run')!()) as { ok: boolean; message: string }
+    expect(readFail.ok).toBe(false)
+    expect(readFail.message).toContain('书库目录不可读')
+    expect(state.pushed).toHaveLength(0)
+
+    const { deps: depsApply } = makeDeps({
+      applySyncExtras: async () => ['标注（book1）：磁盘已满'],
+      transport: async (input) => {
+        state.pushed.push(input)
+        return {
+          bundle: parseSyncBundle({
+            version: 1,
+            updatedAt: '2026-04-01T00:00:00.000Z',
+            settings: {},
+            rules: [],
+            annotations: [
+              {
+                bookId: 'book1',
+                item: { id: 'hl', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '摘录', createdAt: '2026-04-01T00:00:00.000Z' },
+              },
+            ],
+          }),
+          message: '',
+        }
+      },
+    })
+    const handlers2 = registerHandlers(depsApply)
+    await handlers2.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const applyFail = (await handlers2.get('sync.run')!()) as { ok: boolean; message: string }
+    expect(applyFail.ok).toBe(false)
+    expect(applyFail.message).toContain('磁盘已满')
   })
 })

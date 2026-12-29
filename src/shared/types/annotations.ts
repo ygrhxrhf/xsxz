@@ -25,6 +25,8 @@ export interface Annotation {
   /** 划线颜色；缺省黄色。书签不渲染底色，可以不存。 */
   color?: AnnotationColor
   createdAt: string
+  /** 最后一次修改时间（改备注/标签/颜色/坐标时更新）；旧数据缺省时按 createdAt 比较。 */
+  updatedAt?: string
 }
 
 export type AnnotationNoteSource = 'user' | 'ai'
@@ -67,6 +69,8 @@ export interface WebAnnotation {
   note?: string
   noteSource?: AnnotationNoteSource
   createdAt: string
+  /** 最后一次修改时间；旧数据缺省时按 createdAt 比较。 */
+  updatedAt?: string
 }
 
 export interface WebAnnotationUpdate {

@@ -765,6 +765,26 @@ describe('startDownload reads the displayed guest view', () => {
     expect((await listBooks()).length).toBe(1)
   })
 
+  it('预览不写盘，内容变动拒绝替换，只补空缺不覆盖正文，确认替换保留旧版', async () => {
+    const id = 'd_compare'
+    const oldUrl = 'https://example.com/old.html'
+    const url = 'https://example.com/new.html'
+    await createBookFromBootstrap({ bookId: id, title: '修复测试', author: '', importType: 'download',
+      chapterTitles: ['第一章'], chapterUrls: [oldUrl] })
+    await writeChapterFile(id, 'c0001', { title: '第一章', url: oldUrl, body: '旧正文', status: 'ready' })
+    setTestHtmlLoader(async () => fixture('chapter.html'))
+    const preview = await redownloadChapter(id, 'c0001', url, { previewOnly: true })
+    if (!preview.ok || !preview.preview) throw Error('未生成预览')
+    expect((await readChapter(id, 'c0001')).body).toBe('旧正文')
+    expect((await redownloadChapter(id, 'c0001', oldUrl, { missingOnly: true })).ok).toBe(false)
+    const options = { expectedVersion: preview.preview.version }
+    setTestHtmlLoader(async () => fixture('chapter.html').replace('从梦中惊醒', '在林间醒来'))
+    expect((await redownloadChapter(id, 'c0001', url, options)).ok).toBe(false)
+    setTestHtmlLoader(async () => fixture('chapter.html'))
+    expect((await redownloadChapter(id, 'c0001', url, options)).ok).toBe(true)
+    expect(await readChapter(id, 'c0001')).toMatchObject({ url, bodyRaw: '旧正文' })
+  })
+
   it('keeps the old body and URL when one-chapter re-extraction fails', async () => {
     await createBookFromBootstrap({ bookId: 'd_repair', title: '修复测试', author: '',
       importType: 'download', chapterTitles: ['第一章'],
@@ -1157,6 +1177,69 @@ describe('checkUpdate', () => {
     expect(['ready', 'failed', 'empty'].includes(seventhFile.status) || seventhFile.failCode === 'Intercepted').toBe(
       true,
     )
+  })
+
+  it('新卷同名章不能顶替旧章，保留用户修订，重复追更不重复建章', async () => {
+    const { bookId } = await seedSixChapterBook()
+    await updateChapterBody(bookId, 'c0001', '手工修订')
+    setTestHtmlLoader(async url => url.includes('index.html')
+      ? catalogWithSeventh().replace('第七章 新篇', '第一章 前世记忆') : fixture('chapter.html'))
+    const result = await checkUpdate(bookId)
+    await waitForIdle()
+    expect(result).toMatchObject({ ok: true, added: 1, changed: 0 })
+    const after = await loadBook(bookId)
+    expect(after.chapters).toHaveLength(7)
+    expect(after.chapters[0].url).toContain('/1.html')
+    expect(after.chapters[6].url).toContain('/7.html')
+    expect((await readChapter(bookId, 'c0001')).body).toBe('手工修订')
+    expect(await checkUpdate(bookId)).toMatchObject({ added: 0, changed: 0 })
+    await waitForIdle()
+  })
+
+  it('预览、确认、追更、章节入口共用分页结果，末页只有一章并回链时也不漏不重', async () => {
+    const url = 'https://example.com/book/index.html'
+    const first = fixture('catalog.html').replace('</body>', '<a href="?page=2">下一页</a></body>')
+    const page = (ids: number[], next: number) => '<html><body><div id="list"><dl>' +
+      ids.map(id => '<dd><a href="/book/' + id + '.html">第' + id + '章 远行</a></dd>').join('') +
+      '</dl></div><a href="?page=' + next + '">下一页</a></body></html>'
+    let end = [9]
+    const loader = async (href: string) => {
+      loadedUrls.push(href)
+      if (href.includes('page=2')) return page([7, 8], 3)
+      if (href.includes('page=3')) return page(end, 2)
+      if (href === url || href.endsWith('/book/')) return first
+      return fixture('chapter.html')
+    }
+    setTestHtmlLoader(loader)
+    setBrowseView({ webContents: {
+      isDestroyed: () => false, getURL: () => url, executeJavaScript: async () => first,
+    } } as never)
+    const preview = await previewDownload()
+    if (!preview.ok) throw Error(preview.message)
+    expect(preview.preview.chapterCount).toBe(9)
+    expect(loadedUrls.filter(u => u.includes('page=2'))).toHaveLength(1)
+    const start = await confirmDownload(preview.preview.token)
+    if (!start.ok) throw Error(start.message)
+    await waitForIdle()
+    expect((await loadBook(start.bookId)).chapters.filter(c => c.status === 'ready')).toHaveLength(9)
+    end = [9, 10]
+    expect(await checkUpdate(start.bookId)).toMatchObject({ added: 1 })
+    await waitForIdle()
+    expect((await loadBook(start.bookId)).chapters).toHaveLength(10)
+    const fromChapter = extractPage(fixture('chapter.html'), 'https://example.com/book/1.html')
+    const follow = await followCatalogIfNeeded(fromChapter.bootstrap!, loader)
+    expect(follow.ok && follow.bootstrap.chapters.length).toBe(10)
+  })
+
+  it('续页读不到时明确指出未核对，不能回报没有更新或覆盖已有书', async () => {
+    const { bookId } = await seedSixChapterBook()
+    const first = fixture('catalog.html').replace('</body>', '<a href="?page=2">下一页</a></body>')
+    setTestHtmlLoader(async url => {
+      if (url.includes('page=2')) throw Error('offline')
+      return first
+    })
+    expect(await checkUpdate(bookId)).toMatchObject({ ok: false, message: expect.stringContaining('目录续页') })
+    expect((await loadBook(bookId)).status).toBe('ready')
   })
 
   it('目录分页时把后续页的章节也并进来，不再只取第一页', async () => {

@@ -1,17 +1,20 @@
 /** 账号云同步 / Crafty 联动 / 规则市场的共享类型。 */
+import type { Annotation, WebAnnotation } from './annotations'
 import type { SiteRule } from './browse'
+import type { ReadingProgress } from './library'
 
 /**
  * 账号与云同步的状态。本机自用优先：没有账号也能用全部功能。
  *
- * 账号只用于「把设置与站点规则同步到自己的云端」，书库正文不上云。
+ * 账号用于把设置、站点规则，以及（用户开启时）阅读进度、书签、批注同步到
+ * 自己的云端。书库正文、API Key 与令牌始终不上云。
  */
 export interface SyncAccountState {
   /** 是否已登录（已保存访问令牌）。 */
   signedIn: boolean
   /** 显示用的账号标识（邮箱或用户名）；未登录为空串。 */
   account: string
-  /** 令牌所在存储的同步端点；未登录为空串。 */
+  /** 用户自己的同步端点；未登录或只有旧版占位地址时为空串。 */
   endpoint: string
 }
 
@@ -28,7 +31,32 @@ export interface SyncResult {
   message: string
 }
 
-/** 云同步传输的数据包：设置快照 + 站点规则 + 标注摘要。 */
+/** 一本本地书的阅读进度（按 bookId 归属，bookId 由文件内容派生，两端一致）。 */
+export interface SyncProgressEntry {
+  bookId: string
+  /** 完整进度，含 `updatedAt` 作为冲突时的新旧依据。 */
+  progress: ReadingProgress
+}
+
+/** 一条网页阅读模式的位置（按规范化章节地址归属）。 */
+export interface SyncWebProgressEntry {
+  url: string
+  paragraphIndex: number
+  scrollRatio: number
+  updatedAt: string
+}
+
+/** 本地书的一条书签/划线（带所属 bookId）。 */
+export interface SyncBookAnnotation {
+  bookId: string
+  item: Annotation
+}
+
+/**
+ * 云同步传输的数据包：设置白名单快照 + 站点规则 + 用户开启的额外范围。
+ *
+ * 额外字段都是可选的：未开启对应范围时不出现，旧版客户端读到也会忽略。
+ */
 export interface SyncBundle {
   version: 1
   updatedAt: string
@@ -36,6 +64,14 @@ export interface SyncBundle {
   settings: Record<string, unknown>
   /** 同步的站点规则（按 host 唯一）。 */
   rules: SiteRule[]
+  /** 本地书阅读进度（scope.progress 开启时）。 */
+  progress?: SyncProgressEntry[]
+  /** 网页阅读位置（scope.progress 开启时）。 */
+  webProgress?: SyncWebProgressEntry[]
+  /** 书签与划线/批注（scope.bookmarks / annotations 开启时按 kind 过滤）。 */
+  annotations?: SyncBookAnnotation[]
+  /** 网页阅读模式的书签与划线/批注（同上按 kind 过滤）。 */
+  webAnnotations?: WebAnnotation[]
 }
 
 /**

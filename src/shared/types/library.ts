@@ -3,6 +3,26 @@ import type { UnlockMethod } from './download'
 
 export type ImportType = 'download' | 'txt' | 'epub'
 
+export interface ImportOptions {
+  previewOnly?: boolean
+  encoding?: string
+  singleChapter?: boolean
+  skipAi?: boolean
+  expectedId?: string
+}
+
+export interface ImportPreview {
+  title: string
+  encoding: string
+  count: number
+  titles: string[]
+  sample: string
+}
+
+export type ImportResult =
+  | { ok: true; bookId: string; existing?: boolean; preview?: ImportPreview }
+  | { ok: false; message: string }
+
 export type ChapterStatus = 'pending' | 'ready' | 'failed' | 'empty'
 
 export type FailCode =
@@ -36,6 +56,8 @@ export interface ChapterMeta {
   index: number
   title: string
   url?: string
+  /** 同名但地址已改变，待核对的候选链接。 */
+  suggestedUrl?: string
   file: string
   status: ChapterStatus
   failCode?: FailCode

@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import JSZip from 'jszip'
+import { decodePath, readNavigation, splitSpineDocument, type EpubNavigation } from './epubSections'
 import {
   bookIdFromBytes,
   copyOriginFile,
@@ -14,7 +15,7 @@ import {
 } from './library'
 import { chapterImageText } from '../shared/chapterImages'
 import { imageBytesInfo } from '../shared/imageBytes'
-import type { ChapterFile } from '../shared/types'
+import type { ChapterFile, ImportOptions, ImportPreview } from '../shared/types'
 
 /** 段落级结束标签换成空行：直接按标签切会把每段切成一行，正文结构全丢。 */
 const EPUB_BLOCK_END_RE = /<\/(?:p|div|h[1-6]|li|blockquote|section|article|tr|td|dd|dt)\s*>|<br\s*\/?>/gi
@@ -142,10 +143,6 @@ function xmlTagText(xml: string, tag: string): string | null {
   return m ? m[1].trim() : null
 }
 
-function normalizeHref(href: string): string {
-  return href.split('#')[0].replace(/^\.\//, '').replace(/\\/g, '/')
-}
-
 async function findOpfPath(zip: JSZip): Promise<string> {
   const container = await zip.file('META-INF/container.xml')?.async('text')
   if (container) {
@@ -163,10 +160,12 @@ function parseOpf(opf: string): {
   title: string
   creator: string
   coverHref: string | null
+  navigation: string[]
 } {
   // 按整标签解析：分别抓 id 列表和 href 列表时，只要有一个 item 缺属性，
   // 后面所有 id 就会和错误的 href 对上。
   const manifest: Record<string, string> = {}
+  const navigation: string[] = []
   const itemRe = /<item\b[^>]*>/gi
   let m: RegExpExecArray | null
   while ((m = itemRe.exec(opf)) !== null) {
@@ -174,6 +173,8 @@ function parseOpf(opf: string): {
     const id = attrOf(tag, 'id')
     const href = attrOf(tag, 'href')
     if (id && href) manifest[id] = href
+    if (href && attrOf(tag, 'properties')?.split(/\s+/).includes('nav')) navigation.unshift(href)
+    else if (href && (attrOf(tag, 'media-type') === 'application/x-dtbncx+xml' || /(?:toc|nav|ncx)/i.test(href))) navigation.push(href)
   }
   const idrefs = xmlAttr(opf, 'itemref', 'idref')
   const title = xmlTagText(opf, 'dc:title') || xmlTagText(opf, 'title') || ''
@@ -190,92 +191,69 @@ function parseOpf(opf: string): {
     const propItem = /<item\b[^>]*properties\s*=\s*["'][^"']*cover-image[^"']*["'][^>]*>/i.exec(opf)?.[0]
     if (propItem) coverHref = attrOf(propItem, 'href')
   }
-  return { manifest, spine: idrefs, title, creator, coverHref }
+  return { manifest, spine: idrefs, title, creator, coverHref, navigation }
 }
 
-function parseTocTitles(tocText: string): Map<string, string> {
-  const byHref = new Map<string, string>()
-  const ncx = /<navPoint[^>]*>[\s\S]*?<text>([^<]+)<\/text>[\s\S]*?<content\s+src\s*=\s*"([^"]+)"[\s\S]*?<\/navPoint>/gi
-  let m: RegExpExecArray | null
-  while ((m = ncx.exec(tocText)) !== null) {
-    const href = normalizeHref(m[2])
-    if (href && !byHref.has(href)) byHref.set(href, m[1].trim())
-  }
-  const nav = /<a[^>]+href\s*=\s*"([^"]+)"[^>]*>([^<]+)<\/a>/gi
-  while ((m = nav.exec(tocText)) !== null) {
-    const href = normalizeHref(m[1])
-    if (href && !byHref.has(href)) byHref.set(href, m[2].trim())
-  }
-  return byHref
-}
-
-function titleForHref(byHref: Map<string, string>, href: string, fallback: string): string {
-  const key = normalizeHref(href)
-  if (byHref.has(key)) return byHref.get(key)!
-  const base = key.split('/').pop() || key
-  for (const [h, title] of byHref) {
-    if (h === base || h.endsWith('/' + base) || base === (h.split('/').pop() || h)) return title
-  }
-  return fallback
-}
-
-export async function importEpub(filePath: string): Promise<{ bookId: string }> {
+export async function importEpub(
+  filePath: string,
+  options: ImportOptions = {},
+): Promise<{ bookId: string; existing?: boolean; preview?: ImportPreview }> {
   const buf = await readFile(filePath)
   const bytes = new Uint8Array(buf)
   const bookId = bookIdFromBytes(bytes)
   // 只有完整入库才短路；半本书（导入中途被杀）要重跑，否则残缺章节永远修不回来。
+  if (options.expectedId && options.expectedId !== bookId) throw Error('文件已更新，请重新预览')
   if (await isBookComplete(bookId)) {
-    return { bookId }
+    return { bookId, existing: true }
   }
 
   const zip = await JSZip.loadAsync(buf)
   const opfPath = await findOpfPath(zip)
   const opfDir = opfPath.includes('/') ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : ''
   const opfXml = (await zip.file(opfPath)?.async('text')) || ''
-  const { manifest, spine, title, creator, coverHref } = parseOpf(opfXml)
-
-  const byHref = new Map<string, string>()
-  for (const href of Object.values(manifest)) {
-    if (!/toc|nav|ncx/i.test(href)) continue
-    const tocFile = zip.file(opfDir + href) || zip.file(href)
+  const { manifest, spine, title, creator, coverHref, navigation } = parseOpf(opfXml)
+  const toc: EpubNavigation = new Map()
+  for (const href of navigation) {
+    const tocFile = zip.file(decodePath(resolveZipPath(opfPath, href))) || zip.file(href)
     if (!tocFile) continue
-    const tocText = await tocFile.async('text')
-    for (const [k, v] of parseTocTitles(tocText)) {
-      if (!byHref.has(k)) byHref.set(k, v)
-    }
+    const entries = readNavigation(await tocFile.async('text'), tocFile.name, resolveZipPath)
+    for (const [path, links] of entries) if (!toc.has(path)) toc.set(path, links)
   }
 
   const chapters: ChapterFile[] = []
-  let chapterNo = 0
-  for (let i = 0; i < spine.length; i++) {
-    const href = manifest[spine[i]]
-    if (!href) continue
-    const fullPath = opfDir + href
-    const file = zip.file(fullPath) || zip.file(href)
-    if (!file) continue
+  for (const id of spine) {
+    const href = manifest[id]
+    const path = href && decodePath(resolveZipPath(opfPath, href))
+    const file = path && (zip.file(path) || zip.file(href))
+    if (!file) throw Error('EPUB 缺少正文文件：' + (href || id))
     const xhtml = await file.async('text')
-    // 先抽图再剥标签：图片会变成正文里的 [图] 标记段落，落盘到书目录 images/。
-    const withImages = await inlineChapterImages(zip, xhtml, fullPath, bookId, chapterNo + 1)
-    const body = stripXhtml(withImages)
-    // 章号按「已生成的章节数」走，不用 spine 下标：跳过的插图页/空页会让章号断号
-    const fallbackTitle = `第${chapterNo + 1}章`
-    if (body.length < 10) {
-      // 整页插图的章节以前被直接丢掉，导致正文跳号、插图消失：留一个占位
-      if (!/<img\b/i.test(xhtml)) continue
-      chapterNo++
-      chapters.push({ title: titleForHref(byHref, href, fallbackTitle), body: '[插图]', status: 'ready' })
-      continue
+    const sections = splitSpineDocument(xhtml, toc.get(file.name))
+    for (const section of sections) {
+      const number = chapters.length + 1
+      // 预览不落图片；正文文字与正式导入一致，只是不内联图片。
+      const withImages = options.previewOnly
+        ? section.html
+        : await inlineChapterImages(zip, section.html, file.name, bookId, number)
+      const body = stripXhtml(withImages) || (/<img\b/i.test(section.html) ? '[插图]' : '')
+      if (!body) continue
+      chapters.push({ title: section.title || `第${number}章`, body, status: 'ready' })
     }
-    chapterNo++
-    chapters.push({
-      title: titleForHref(byHref, href, fallbackTitle),
-      body,
-      status: 'ready',
-    })
   }
 
   if (chapters.length === 0) throw new Error('epub 无可用章节')
 
+  if (options.previewOnly) {
+    return {
+      bookId,
+      preview: {
+        title: title || basename(filePath, extname(filePath)),
+        encoding: 'EPUB',
+        count: chapters.length,
+        titles: chapters.slice(0, 12).map((chapter) => chapter.title),
+        sample: chapters[0].body.slice(0, 400),
+      },
+    }
+  }
   const book = await createBookFromBootstrap({
     bookId,
     title: title || basename(filePath, extname(filePath)),

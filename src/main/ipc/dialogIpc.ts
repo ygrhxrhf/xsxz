@@ -6,7 +6,8 @@
  * 绝不退化成无父窗的对话框（那会跑到任务栏后面去）。
  */
 
-import { writeFile } from 'node:fs/promises'
+import { readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { dialog } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type { IpcRegistrar } from './libraryIpc'
@@ -19,15 +20,40 @@ export interface DialogIpcDeps {
 export function registerDialogIpc(register: IpcRegistrar, deps: DialogIpcDeps): void {
   const { getParentWindow } = deps
 
-  register('dialog.openFile', async () => {
+  register('dialog.openFile', async (_e, args?: { mode?: 'books' | 'folder' }) => {
     const parent = getParentWindow()
     if (!parent) return { filePaths: [] }
     const result = await dialog.showOpenDialog(parent, {
-      title: '选择要导入的文件',
+      title: args?.mode === 'folder' ? '选择小说文件夹（含子目录）' : '选择要导入的文件',
       filters: [{ name: '小说文件', extensions: ['txt', 'epub'] }],
-      properties: ['openFile'],
+      properties: args?.mode === 'folder' ? ['openDirectory'] : args?.mode === 'books' ? ['openFile', 'multiSelections'] : ['openFile'],
     })
-    return { filePaths: result.filePaths }
+    if (args?.mode !== 'folder' || !result.filePaths[0]) return { filePaths: result.filePaths }
+    // 逐层展开所选目录：只收 .txt/.epub。withFileTypes 的 isDirectory/isFile 对符号链接都为 false，
+    // 所以目录链接不会被跟进，文件链接也不会被当成本地可导入文件。
+    const pending = [result.filePaths[0]]
+    const filePaths: string[] = []
+    let skipped = 0
+    for (let i = 0; i < pending.length; i++) {
+      const dir = pending[i]!
+      try {
+        for (const item of await readdir(dir, { withFileTypes: true })) {
+          if (item.isDirectory()) pending.push(join(dir, item.name))
+          else if (item.isFile() && /\.(txt|epub)$/i.test(item.name)) filePaths.push(join(dir, item.name))
+        }
+      } catch {
+        skipped++
+      }
+    }
+    filePaths.sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
+    return {
+      filePaths,
+      message: skipped
+        ? `已跳过 ${skipped} 个无法读取的文件夹`
+        : filePaths.length
+          ? ''
+          : '文件夹里没有 TXT 或 EPUB 文件',
+    }
   })
   register('dialog.openZip', async () => {
     const parent = getParentWindow()

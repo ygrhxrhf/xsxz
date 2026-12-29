@@ -90,12 +90,14 @@ export async function addAnnotation(
     }
     if (!draft.excerpt) throw new Error('划线缺少原文摘录')
   }
+  const now = new Date().toISOString()
   const annotation: Annotation = {
     ...draft,
     start: Math.max(0, draft.start),
     end: Math.max(0, draft.end),
     id: randomUUID(),
-    createdAt: new Date().toISOString(),
+    createdAt: now,
+    updatedAt: now,
   }
   const source = normalizeNoteSource(draft.noteSource)
   if (!annotation.note || !source) delete annotation.noteSource
@@ -154,6 +156,7 @@ export async function updateAnnotation(
       if (color) item.color = color
     }
     updated = item
+    item.updatedAt = new Date().toISOString()
     await writeAll(bookId, data)
   })
   return updated
@@ -166,4 +169,32 @@ export async function removeAnnotation(bookId: string, annotationId: string): Pr
     if (next.length === data.items.length) return
     await writeAll(bookId, { version: 1, items: next })
   })
+}
+
+/** 同步用时间戳：新数据带 updatedAt，旧数据回退 createdAt。 */
+function annotationStamp(item: Pick<Annotation, 'createdAt' | 'updatedAt'>): number {
+  const time = Date.parse(item.updatedAt || item.createdAt)
+  return Number.isFinite(time) ? time : 0
+}
+
+/**
+ * 合并云端拉回的标注（按 id 去重，较新的一份覆盖旧的一份）。
+ * 调用方负责校验条目形状与书/章存在；返回实际写入的条数。
+ */
+export async function mergeAnnotations(bookId: string, incoming: Annotation[]): Promise<number> {
+  if (incoming.length === 0) return 0
+  let changed = 0
+  await withBookLock(bookId, async () => {
+    const data = await readAll(bookId)
+    const byId = new Map(data.items.map((item) => [item.id, item]))
+    for (const candidate of incoming) {
+      const current = byId.get(candidate.id)
+      if (current && annotationStamp(current) >= annotationStamp(candidate)) continue
+      byId.set(candidate.id, { ...candidate, bookId })
+      changed += 1
+    }
+    if (changed === 0) return
+    await writeAll(bookId, { version: 1, items: [...byId.values()] })
+  })
+  return changed
 }

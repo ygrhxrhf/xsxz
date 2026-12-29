@@ -23,12 +23,12 @@
 
 | 频道 | 方向 | 请求 | 响应 |
 |---|---|---|---|
-| `dialog.openFile` | invoke | 无 | `{ filePaths: string[] }` |
+| `dialog.openFile` | invoke | `{ mode?: 'books' \| 'folder' }` | `{ filePaths: string[]; message?: string }` |
 | `dialog.openDirectory` | invoke | `{ title?: string }` | `{ filePaths: string[] }` |
 | `dialog.openZip` | invoke | 无 | `{ filePaths: string[] }` |
 | `dialog.saveImage` | invoke | `{ dataUrl: string; defaultName?: string }` | `{ ok: true; path: string } \| { ok: false; message?: string; canceled?: boolean }` |
 
-`openFile` 用于导入 txt / epub。`openDirectory` 用于选择书库根目录，也用于本机导出 txt / epub 与书库备份的目标目录；调用方通过 `title` 说明用途（如「选择导出目录」「选择备份目录」「选择书库目录」），主进程校验为非空字符串后回退默认标题。`openZip` 用于选择书库备份文件（zip 过滤）。`saveImage` 用于保存金句卡片：渲染端把画好的 PNG 以 `data:image/png;base64,` 形式传入（其他格式一律拒收），主进程弹保存对话框写入用户选的路径，用户取消时返回 `{ ok: false, canceled: true }`。主进程打开原生对话框。
+`openFile` 用于导入 txt / epub：省略 `mode` 单选一个文件，`books` 多选，`folder` 选择目录后由主进程递归收集其中的 TXT / EPUB（跳过符号链接，按路径自然排序）。目录里没有可导入文件或部分子目录读不到时，用 `message` 说明。`openDirectory` 用于选择书库根目录，也用于本机导出 txt / epub 与书库备份的目标目录；调用方通过 `title` 说明用途（如「选择导出目录」「选择备份目录」「选择书库目录」），主进程校验为非空字符串后回退默认标题。`openZip` 用于选择书库备份文件（zip 过滤）。`saveImage` 用于保存金句卡片：渲染端把画好的 PNG 以 `data:image/png;base64,` 形式传入（其他格式一律拒收），主进程弹保存对话框写入用户选的路径，用户取消时返回 `{ ok: false, canceled: true }`。主进程打开原生对话框。
 
 ---
 
@@ -110,7 +110,7 @@
 | `library.readChapterBodyChunk` | invoke | `{ sessionId: string; field: 'body' \| 'bodyRaw'; offset: number; length: number }` | `{ ok: true; text: string; offset: number; nextOffset: number; totalLength: number } \| { ok: false; message: string }` |
 | `library.closeChapterBody` | invoke | `{ sessionId: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.delete` | invoke | `{ bookId: string }` | `{ ok: true } \| { ok: false; message: string }` |
-| `library.import` | invoke | `{ filePath: string }` | `{ ok: true; bookId: string } \| { ok: false; message: string }` |
+| `library.import` | invoke | `{ filePath: string; options?: ImportOptions }` | `{ ok: true; bookId: string; existing?: boolean; preview?: ImportPreview } \| { ok: false; message: string }` |
 | `library.setProgress` | invoke | `{ bookId: string; progress: ReadingProgress }` | `{ ok: true }` |
 | `library.getReadFrontier` | invoke | `{ bookId: string }` | `{ ok: true; frontier: ReadFrontier } \| { ok: false; message: string }` |
 | `library.markReadFrontier` | invoke | `{ bookId: string; chapterId: string; paragraphIndex: number; characterOffset: number }` | `{ ok: true; position: ReadFrontierPosition } \| { ok: false; message: string }` |
@@ -122,7 +122,7 @@
 | `library.updateChapterBody` | invoke | `{ bookId: string; chapterId: string; body: string; restoreRaw?: boolean }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.export` | invoke | `{ bookId: string; format: 'txt' \| 'epub'; destDir: string }` | `{ ok: true; path: string } \| { ok: false; message: string }` |
 | `library.searchInBook` | invoke | `{ bookId: string; query: string }` | `{ ok: true; hits: BookSearchHit[] } \| { ok: false; message: string }` |
-| `library.audit` | invoke | `{ bookId: string }` | `{ ok: true; report: QualityReport } \| { ok: false; message: string }` |
+| `library.audit` | invoke | `{ bookId: string; compareCatalog?: boolean }` | `{ ok: true; report: QualityReport } \| { ok: false; message: string }` |
 | `library.repairChapterBody` | invoke | `{ bookId: string; chapterId: string; body: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.migrate` | invoke | `{ targetPath: string }` | `{ ok: true; oldPath: string; newPath: string; files: number } \| { ok: false; message: string }` |
 | `library.getReadingStats` | invoke | `{ limitDays?: number }` | `{ ok: true; stats: ReadingStatsView } \| { ok: false; message: string }` |
@@ -150,6 +150,8 @@
 
 `Settings.ai.autoReadingFollow` 缺省为 `false`，同样只能由用户显式开启。`Settings.ai.followMaxChaptersPerRun` 缺省 `12`，是增量记忆与自动追剧单次运行最多处理的章节数（记忆仍按每 5 章一批送模型），主进程只接受 `1..50` 的安全整数，其它值回退缺省。两者都由 `normalizeAiPrefs` 白名单补齐；设置页保存时省略这两个键表示保持磁盘上的原值，不得当成 `false` / 缺省清零。
 
+`dialog.openFile` 默认单选，books 多选，folder 递归收集所选目录内的 TXT 与 EPUB，跳过符号链接。`library.import` 的 options 支持只读 previewOnly、TXT 编码 encoding、整书单章 singleChapter、核对文件 expectedId 和本次不自动调用 AI 的 skipAi。预览返回书名、编码、章数、前 12 个标题和最多 400 字样本。重复文件返回 existing，不重复调用 AI。
+
 `library.import` 的路径由主进程 `dialog.showOpenDialog` 选出后传入，或设置页先选文件再 invoke。只接受 `.txt` / `.epub`（大小写不敏感）；其它后缀或不带后缀返回 `{ ok: false, message }`（中文，说明不支持的类型）。不得把 `.docx` 等当 txt 硬读。
 
 `restoreRaw: true` 时用 `bodyRaw` 覆盖 `body`（清正文撤销）。
@@ -174,7 +176,7 @@
 |---|---|---|---|
 | `download.preview` | invoke | 无（以当前浏览页为起点） | `{ ok: true; preview: DownloadPreview } \| { ok: false; message: string; pageKind?: 'catalog' \| 'chapter' \| 'unknown' }` |
 | `download.confirm` | invoke | `{ token: string }` | `{ ok: true; bookId: string } \| { ok: false; message: string }` |
-| `download.redownloadChapter` | invoke | `{ bookId: string; chapterId: string; url: string }` | `{ ok: true } \| { ok: false; message: string }` |
+| `download.redownloadChapter` | invoke | `{ bookId: string; chapterId: string; url: string; options?: RepairOptions }` | `{ ok: true; preview?: { body: string; version: string } } \| { ok: false; message: string }` |
 | `download.cancel` | invoke | `{ bookId?: string }` | `{ ok: true }` |
 | `download.retryFailed` | invoke | `{ bookId: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `download.openUnblock` | invoke | `{ bookId: string; chapterId: string }` | `{ ok: true; url: string } \| { ok: false; message: string }` |
@@ -212,11 +214,13 @@
 
 `RateLimited`（HTTP 429 / 503）不计入撞墙暂停：按站点 `Retry-After` 提示退避（缺失时用默认 30s，上限截到 120s），单章最多重试一次；连续 `RATE_LIMIT_STOP_COUNT` 章被限流则整本停止并提示稍后「重试失败章」，避免对已被限流的站零间隔硬撞。
 
-`download.preview` 不写书库；样本章也用 `persist:novel` 隐藏 webContents 加载。确认令牌一次性、十分钟内有效，当前浏览页 URL 改变后拒绝确认。`download.redownloadChapter` 只提取指定章节，失败时保留原正文与原 URL。
+`download.preview`、追更和重试共用目录续页收集，跟随同源分页链接、去重并限制为 50 页。续页失败或达到上限仍有未检查页时返回错误，原书不变。`download.preview` 不写书库；样本章也用 `persist:novel` 隐藏 webContents 加载。确认令牌一次性、十分钟内有效，当前浏览页 URL 改变后拒绝确认。`download.redownloadChapter` 只提取指定章节，失败时保留原正文与原 URL。`options.previewOnly` 只返回纯文本和版本，确认时传 `expectedVersion` 核对新旧正文，`missingOnly` 只允许按原地址补空缺。替换后可用 bodyRaw 恢复替换前的正文。
+
+`library.audit` 默认只核对本机文件。启用 `compareCatalog` 才用网页阅读隐藏视图重新获取目录，返回 `catalog: { total, missing, localOnly }`。同名候选带 suggestedUrl，比较不改写目录或正文。
 
 禁止用裸 `fetch(chapterUrl)` 作为下书主路径。必须走同一 `persist:novel` 的隐藏 webContents。
 
-`download.checkUpdate` 只补该书已存 `sourceUrl` 的新目录项；`added` 只计新追加的目录行（重试已有 `failed` / `empty` 不加 `added`），`changed` 计同名但源 URL 变了的章（站点重排目录），这些章会被重新排队下载。与 `start` / `retryFailed` 共用单任务锁。导入书或无 `sourceUrl` 时返回 `{ ok: false, message: '无原始目录地址，无法检查更新' }`。本频道只追加，不改 `start` / `retryFailed` 含义。
+`download.checkUpdate` 只补该书已存 `sourceUrl` 的新目录项；`added` 只计新增的目录行（含插章，重试不计），`changed` 计两侧标题唯一且旧 URL 消失的改址章。已就绪的章节只保存候选地址，待用户核对，旧链接仍在目录时同名新章独立入库。与 `start` / `retryFailed` 共用单任务锁。导入书或无 `sourceUrl` 时返回 `{ ok: false, message: '无原始目录地址，无法检查更新' }`。本频道只追加，不改 `start` / `retryFailed` 含义。
 
 `download.checkAll` 对书库里每本「下载来源且有 sourceUrl」的书**串行**调 `checkUpdate`：每本等下载队列空闲再继续，两本之间留约 1s 间隔；导入书 / 无 sourceUrl 直接跳过不计入 results。任一单本失败不中断批量（记录进 results），但等待空闲超时会中止剩余。`cancelCheckAll` 停止检查剩余的书，也会取消当前正在补章的那本（等同 `download.cancel()`）。批量进行中重复调用返回 `{ ok:false }`。
 
@@ -460,18 +464,24 @@
 
 ## 账号与云同步
 
-账号只用于「把设置与站点规则同步到自己的云端」。**书库正文、API Key、书签与批注不上云。**
+账号用于「把设置与站点规则同步到自己的云端」。用户可在同步面板开启额外范围，把阅读进度、书签、批注同步到自己的同步端点；**书库正文、API Key 与令牌永远不上云**。
 
 | 频道 | 方向 | 请求 | 响应 |
 |---|---|---|---|
 | `sync.status` | invoke | 无 | `{ ok: true; state: SyncAccountState }` |
-| `sync.signIn` | invoke | `{ token: string; endpoint?: string; account?: string }` | `{ ok: true; state: SyncAccountState } \| { ok: false; message: string }` |
+| `sync.signIn` | invoke | `{ token: string; endpoint: string; account?: string }` | `{ ok: true; state: SyncAccountState } \| { ok: false; message: string }` |
 | `sync.signOut` | invoke | 无 | `{ ok: true; state: SyncAccountState }` |
 | `sync.run` | invoke | 无 | `{ ok: true; result: SyncResult } \| { ok: false; message: string }` |
 
 - 未登录也能用全部功能；`signedIn` 为 false 时 `sync.run` 返回「未登录」的中文提示，不做静默上传。
+- 项目没有自营同步服务：`endpoint` 必填，必须是 http(s) 绝对地址且不带账号密码；旧版本写入的占位地址 `https://sync.spbf.app` 视为未配置，`sync.run` 返回「同步端点未配置」并提示重新登录。
 - 令牌只存在本机（`safeStorage` 加密，与 `apiKeyEnc` 同一条路径），**不写入同步数据包，也不返回给渲染层**。
-- 同步数据包 `SyncBundle` 只含设置白名单字段与站点规则；任一字段含凭据形状（Key / token / password）时在主进程被剔除。
+- 同步数据包 `SyncBundle` 必含设置白名单字段与站点规则；任一字段含凭据形状（Key / token / password）时在主进程被剔除。云端返回的设置同样按白名单过滤，`baseUrl` / `model` / `libraryPath` 等白名单外字段不会写回本机。
+- 额外同步范围由 `Settings.sync` 控制：`progress`（本地书阅读进度 + 网页阅读位置）、`bookmarks`（书签）、`annotations`（划线与批注），三项默认开启，可在同步面板逐项关闭；该设置本身是本机隐私选择，不进同步包。关闭的范围既不上传也不写回。
+- `SyncBundle` 额外字段均可选：`progress`（`{ bookId, progress }[]`）、`webProgress`（`{ url, paragraphIndex, scrollRatio, updatedAt }[]`）、`annotations`（`{ bookId, item: Annotation }[]`）、`webAnnotations`（`WebAnnotation[]`）。云端返回的额外数据逐条校验，形状不对的丢弃；合并按 `updatedAt`（旧数据回退 `createdAt`）取较新的一份。
+- 额外数据写回只作用本机已有的书与章节（不凭空造书），标注按 id 合并进各书 `annotations.json`，网页标注合并进 `web-annotations.json`，网页阅读位置合并进 `browse-state.json`。
+- 拉回的设置经与设置页相同的 `updateSettings` 落盘并触发概览、阅读跟随与代理联动；设置、任一规则或任一额外数据写盘失败时 `sync.run` 返回 `{ ok: false, message }`，不报成功。`SyncResult.pushed` / `pulled` 计数包含额外数据条目。
+- 注意：当前不做删除墓碑，一端删除的书签/标注在另一端下次同步时会重新出现，需在两端都删除。
 - `sync.signOut` 只清本机令牌，不动云端已存的数据。
 - 登录与同步状态落盘在 `%APPDATA%/spbf/sync-account.json`（与 `settings.json` 同目录）。
 

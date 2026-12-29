@@ -29,6 +29,7 @@ import type {
   Settings,
   SettingsUpdate,
   Skin,
+  SyncScopePrefs,
   TierSensePrefs,
   TtsPrefs,
   WebReadingPageMargin,
@@ -42,6 +43,7 @@ import {
   DEFAULT_TTS_PREFS,
   DEFAULT_WEB_READING_PREFS,
   DEFAULT_AI_PLACEHOLDER,
+  DEFAULT_SYNC_SCOPE_PREFS,
   DEFAULT_TIER_SENSE_PREFS,
   DEFAULT_PROXY_PREFS,
   COVER_GEN_SIZES,
@@ -442,6 +444,16 @@ export function normalizeRoleVoices(value: unknown): Record<string, string> | un
   return count ? out : undefined
 }
 
+/** 云同步额外范围：三项各自按布尔值读取，缺失或非法回退缺省（都开）。 */
+export function normalizeSyncScopePrefs(value: unknown): SyncScopePrefs {
+  const prefs = readRecord(value)
+  return {
+    progress: typeof prefs.progress === 'boolean' ? prefs.progress : DEFAULT_SYNC_SCOPE_PREFS.progress,
+    bookmarks: typeof prefs.bookmarks === 'boolean' ? prefs.bookmarks : DEFAULT_SYNC_SCOPE_PREFS.bookmarks,
+    annotations: typeof prefs.annotations === 'boolean' ? prefs.annotations : DEFAULT_SYNC_SCOPE_PREFS.annotations,
+  }
+}
+
 /** 网页阅读模式偏好：只做夹紧与默认，不因为单项非法丢弃其他设置。 */
 export function normalizeWebReadingPrefs(value: unknown): WebReadingPrefs {  const prefs = readRecord(value)
   return {
@@ -637,6 +649,7 @@ export async function getSettings(): Promise<Settings> {
     },
     webReading: normalizeWebReadingPrefs(raw.webReading),
     browseFavorites: normalizeBrowseFavorites(raw.browseFavorites),    ai: normalizeAiPrefs(raw.ai),
+    sync: normalizeSyncScopePrefs(raw.sync),
     downloadPace: readDownloadPace(raw.downloadPace),
     proxy: readProxyPrefs(raw.proxy, hasEncryptedKey(raw.proxyPasswordEnc)),
     autoBackup: {
@@ -916,6 +929,16 @@ export async function updateSettings(update: SettingsUpdate | null | undefined):
         typeof incoming.model === 'string' && incoming.model.trim()
           ? incoming.model.trim().slice(0, 100)
           : previous.model,
+    }
+  }
+  if (patch.sync) {
+    // 逐项合并：只改提交的开关，非法值保留当前有效值。
+    const previous = normalizeSyncScopePrefs(raw.sync)
+    const incoming = readRecord(patch.sync)
+    raw.sync = {
+      progress: typeof incoming.progress === 'boolean' ? incoming.progress : previous.progress,
+      bookmarks: typeof incoming.bookmarks === 'boolean' ? incoming.bookmarks : previous.bookmarks,
+      annotations: typeof incoming.annotations === 'boolean' ? incoming.annotations : previous.annotations,
     }
   }
   await saveRaw(raw)

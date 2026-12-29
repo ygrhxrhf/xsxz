@@ -251,7 +251,10 @@ function applyChapterStatus(
   extra?: { failCode?: FailCode; failMessage?: string; url?: string; unlockedBy?: UnlockMethod },
 ): void {
   meta.status = status
-  if (extra?.url) meta.url = extra.url
+  if (extra?.url) {
+    meta.url = extra.url
+    if (status === 'ready' && meta.suggestedUrl === extra.url) delete meta.suggestedUrl
+  }
   if (status === 'ready' || status === 'pending') {
     delete meta.failCode
     delete meta.failMessage
@@ -331,60 +334,108 @@ async function reconcilePendingChapters(bookId: string): Promise<void> {
   })
 }
 
-/** Merge catalog entries into an existing book. Ready chapters stay; new ones append. Does not persist. */
+/**
+ * 地址优先，先为整份目录的精确匹配保留身份。同名只在两侧唯一且旧地址已消失时
+ * 才可能是改址。已就绪的正文必须由用户核对后才能换源。
+ */
 export function mergeIncomingChapters(
   book: Book,
   incoming: CatalogChapter[],
   opts?: { requeueChangedUrls?: boolean },
 ): { added: number; changed: number } {
+  const old = [...book.chapters].sort((a, b) => a.index - b.index)
   const byUrl = new Map<string, ChapterMeta>()
-  const byTitle = new Map<string, ChapterMeta>()
-  for (const ch of book.chapters) {
+  const uniqueTitle = new Map<string, ChapterMeta | null>()
+  const used = new Set<string>()
+  for (const ch of old) {
     if (ch.url) byUrl.set(normalizeChapterUrl(ch.url), ch)
-    const titleKey = ch.title.trim()
-    if (titleKey && !byTitle.has(titleKey)) byTitle.set(titleKey, ch)
+    const title = ch.title.trim()
+    if (title) uniqueTitle.set(title, uniqueTitle.has(title) ? null : ch)
+    used.add(ch.id)
+    used.add(ch.file)
   }
-
-  let nextIndex = book.chapters.length ? Math.max(...book.chapters.map((c) => c.index)) : 0
+  const seen = new Set<string>()
+  const titles = new Map<string, number>()
+  const rows = incoming.filter(row => {
+    const key = row.url ? normalizeChapterUrl(row.url) : ''
+    if (key && seen.has(key)) return false
+    if (key) seen.add(key)
+    const title = row.title.trim()
+    titles.set(title, (titles.get(title) ?? 0) + 1)
+    return true
+  })
+  let serial = old.length
   let added = 0
   let changed = 0
-
-  for (const inc of incoming) {
-    const nurl = inc.url ? normalizeChapterUrl(inc.url) : ''
-    const titleKey = inc.title.trim()
-    const existing = (nurl && byUrl.get(nurl)) || (titleKey ? byTitle.get(titleKey) : undefined)
+  const matched = new Set<ChapterMeta>()
+  const ordered: ChapterMeta[] = []
+  for (const row of rows) {
+    const direct = row.url ? byUrl.get(normalizeChapterUrl(row.url)) : undefined
+    const title = row.title.trim()
+    const candidate = titles.get(title) === 1 ? uniqueTitle.get(title) : null
+    const fallback = candidate && (!candidate.url || !seen.has(normalizeChapterUrl(candidate.url))) ? candidate : null
+    const existing = direct ?? fallback
     if (existing) {
-      const oldUrl = existing.url ? normalizeChapterUrl(existing.url) : ''
-      const urlChanged = Boolean(inc.url) && Boolean(existing.url) && nurl !== oldUrl
-      if (inc.url && !existing.url) existing.url = inc.url
-      // 同名但章节地址变了（站点重排过目录）：老地址多半已失效。
-      // 只有「检查更新」会把这一章退回 pending 重下，普通「重试失败章」不动已读的内容。
-      if (urlChanged && opts?.requeueChangedUrls) {
-        existing.url = inc.url
-        if (existing.status === 'ready') {
-          existing.status = 'pending'
-          existing.failCode = undefined
-          changed++
-        }
+      if (direct) delete existing.suggestedUrl
+      else if (row.url && !existing.url) existing.url = row.url
+      else if (row.url && opts?.requeueChangedUrls) {
+        if (existing.status === 'ready') existing.suggestedUrl = row.url
+        else existing.url = row.url
+        changed++
       }
-      if (nurl) byUrl.set(nurl, existing)
+      if (!matched.has(existing)) ordered.push(existing)
+      matched.add(existing)
       continue
     }
-    nextIndex++
-    const meta: ChapterMeta = {
-      id: `c${pad4(nextIndex)}`,
-      index: nextIndex,
-      title: inc.title,
-      url: inc.url,
-      file: `chapters/${pad4(nextIndex)}.json`,
-      status: 'pending',
-    }
-    book.chapters.push(meta)
-    if (nurl) byUrl.set(nurl, meta)
-    if (titleKey && !byTitle.has(titleKey)) byTitle.set(titleKey, meta)
+    do { serial++ } while (used.has('c' + pad4(serial)) || used.has('chapters/' + pad4(serial) + '.json'))
+    ordered.push({
+      id: 'c' + pad4(serial), file: 'chapters/' + pad4(serial) + '.json',
+      index: 0, title: row.title, url: row.url, status: 'pending',
+    })
     added++
   }
+
+  // 用已知章节判断站点是否倒排。没有共同锚点时只追加，绝不丢弃旧目录项。
+  const anchors = ordered.filter(ch => matched.has(ch))
+  if (anchors.length > 1 && anchors[0].index > anchors[anchors.length - 1].index) ordered.reverse()
+  const before = new Map<ChapterMeta, ChapterMeta[]>()
+  let omitted: ChapterMeta[] = []
+  for (const ch of old) {
+    if (!matched.has(ch)) omitted.push(ch)
+    else if (omitted.length) {
+      before.set(ch, omitted)
+      omitted = []
+    }
+  }
+  const merged = ordered.flatMap(ch => [...(before.get(ch) ?? []), ch])
+  book.chapters = matched.size ? merged.concat(omitted) : old.concat(ordered)
+  book.chapters.forEach((ch, i) => { ch.index = i + 1 })
   return { added, changed }
+}
+
+/** 网络读取可能耗时数十秒，合并时在写锁内重读，避免回滚这期间保存的进度和修订。 */
+export function mergeDownloadedCatalog(
+  bookId: string,
+  chapters: CatalogChapter[],
+  mode: 'start' | 'update' | 'retry',
+  source?: { url: string; host: string; title: string; author: string },
+) {
+  return withBookLock(bookId, async () => {
+    const book = await loadBookUnlocked(bookId)
+    const result = mergeIncomingChapters(book, chapters, { requeueChangedUrls: mode === 'update' })
+    if (source) {
+      if (source.title && (!book.title || book.title === source.url)) book.title = source.title
+      if (source.author && !book.author) book.author = source.author
+      book.sourceUrl = source.url
+      book.sourceHost = source.host
+    }
+    if (mode === 'retry') {
+      for (const ch of book.chapters) if (ch.status !== 'ready') ch.status = 'pending'
+    }
+    book.status = 'downloading'
+    await saveBookUnlocked(book)
+    return { book, ...result }
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,6 +1082,24 @@ export async function setProgress(bookId: string, progress: ReadingProgress): Pr
     const book = await loadBookUnlocked(bookId)
     book.progress = { ...progress, updatedAt: now() }
     await saveBookUnlocked(book)
+  })
+}
+
+/**
+ * 把云端同步回来的阅读进度写回本机：只在章节仍存在、且云端比本机新时覆盖，
+ * 保留云端原始的 updatedAt（否则每次同步都会把时间戳刷成现在，覆盖掉别的设备更新记录）。
+ * 返回是否真的写了盘。
+ */
+export async function mergeProgress(bookId: string, progress: ReadingProgress): Promise<boolean> {
+  return withBookLock(bookId, async () => {
+    const book = await loadBookUnlocked(bookId)
+    if (!book.chapters.some((c) => c.id === progress.chapterId)) return false
+    const localAt = Date.parse(book.progress?.updatedAt ?? '')
+    const remoteAt = Date.parse(progress.updatedAt)
+    if (Number.isFinite(localAt) && Number.isFinite(remoteAt) && localAt >= remoteAt) return false
+    book.progress = { ...progress }
+    await saveBookUnlocked(book)
+    return true
   })
 }
 
@@ -2096,6 +2165,7 @@ export async function writeChapterFile(bookId: string, chapterId: string, data: 
       }
       if (toWrite.url && meta.url !== toWrite.url) {
         meta.url = toWrite.url
+        if (nextStatus === 'ready') delete meta.suggestedUrl
         dirty = true
       }
       if (nextStatus === 'ready' && (meta.failCode || meta.failMessage)) {

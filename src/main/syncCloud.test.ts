@@ -1,14 +1,75 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildSyncBundle,
+  countSyncExtras,
   dedupeRulesByHost,
+  filterExtrasByScope,
+  getSyncExtras,
   mergeSyncBundles,
+  mergeSyncExtras,
   parseSyncBundle,
+  parseSyncExtras,
   pickSyncSettings,
   stripCredentialFields,
   summarizeSyncResult,
   SYNC_SETTINGS_WHITELIST,
+  type SyncExtras,
 } from './syncCloud'
+
+function sampleExtras(): SyncExtras {
+  return {
+    progress: [
+      {
+        bookId: 'book1',
+        progress: { chapterId: 'c1', scrollRatio: 0.5, paragraphIndex: 2, updatedAt: '2026-03-01T00:00:00.000Z' },
+      },
+    ],
+    webProgress: [
+      { url: 'https://example.com/b/2.html', paragraphIndex: 3, scrollRatio: 0.2, updatedAt: '2026-03-01T00:00:00.000Z' },
+    ],
+    annotations: [
+      {
+        bookId: 'book1',
+        item: {
+          id: 'a1',
+          bookId: 'book1',
+          chapterId: 'c1',
+          kind: 'bookmark',
+          start: 0,
+          end: 0,
+          excerpt: '',
+          createdAt: '2026-03-01T00:00:00.000Z',
+        },
+      },
+      {
+        bookId: 'book1',
+        item: {
+          id: 'a2',
+          bookId: 'book1',
+          chapterId: 'c1',
+          kind: 'highlight',
+          start: 1,
+          end: 4,
+          excerpt: '正文摘录',
+          note: '好句子',
+          noteSource: 'user',
+          createdAt: '2026-03-01T00:00:00.000Z',
+        },
+      },
+    ],
+    webAnnotations: [
+      {
+        id: 'w1',
+        url: 'https://example.com/b/2.html',
+        kind: 'highlight',
+        start: 0,
+        end: 2,
+        excerpt: '网页',
+        createdAt: '2026-03-01T00:00:00.000Z',
+      },
+    ],
+  }
+}
 
 const SETTINGS_WITH_SECRETS = {
   libraryPath: 'D:\\books',
@@ -115,6 +176,23 @@ describe('parseSyncBundle', () => {
     expect(JSON.stringify(parsed)).not.toContain('leak')
   })
 
+  it('云端多带的设置字段不会写回本机', () => {
+    const parsed = parseSyncBundle({
+      version: 1,
+      updatedAt: '2026-02-02T00:00:00.000Z',
+      settings: {
+        reader: { fontSize: 20 },
+        baseUrl: 'https://evil.example.com/v1',
+        model: 'evil-model',
+        libraryPath: 'D:\\elsewhere',
+        apiKeyConfigured: true,
+      },
+      rules: [],
+    })
+    expect(parsed).not.toBeNull()
+    expect(parsed!.settings).toEqual({ reader: { fontSize: 20 } })
+  })
+
   it('版本不对或形状不对时返回 null', () => {
     expect(parseSyncBundle({ version: 2 })).toBeNull()
     expect(parseSyncBundle(null)).toBeNull()
@@ -164,5 +242,190 @@ describe('summarizeSyncResult', () => {
 
   it('失败但没给原因时用默认文案', () => {
     expect(summarizeSyncResult({ ok: false, pushed: 0, pulled: 0 }).message).toBe('同步失败')
+  })
+})
+
+describe('额外同步范围（进度、书签、批注）', () => {
+  it('parseSyncExtras 丢弃形状不对的条目并归一地址', () => {
+    const parsed = parseSyncExtras({
+      progress: [
+        { bookId: 'book1', progress: { chapterId: 'c1', scrollRatio: 2, updatedAt: '2026-03-01T00:00:00.000Z' } },
+        { bookId: 'bad id!', progress: { chapterId: 'c1', scrollRatio: 0.1, updatedAt: '2026-03-01T00:00:00.000Z' } },
+        { bookId: 'book2', progress: { chapterId: '', scrollRatio: 0.1, updatedAt: '2026-03-01T00:00:00.000Z' } },
+        { bookId: 'book3', progress: { chapterId: 'c1', scrollRatio: 0.1, updatedAt: 'not-a-date' } },
+      ],
+      webProgress: [
+        { url: 'https://example.com/a#frag', paragraphIndex: -1, scrollRatio: 0.5, updatedAt: '2026-03-01T00:00:00.000Z' },
+        { url: 'javascript:alert(1)', paragraphIndex: 0, scrollRatio: 0.1, updatedAt: '2026-03-01T00:00:00.000Z' },
+      ],
+      annotations: [
+        { bookId: 'book1', item: { id: 'a1', bookId: 'book1', chapterId: 'c1', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-03-01T00:00:00.000Z' } },
+        // 书签不能凭空带 note；highlights 必须有摘录和有效坐标
+        { bookId: 'book1', item: { id: 'a2', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 3, end: 3, excerpt: 'x', createdAt: '2026-03-01T00:00:00.000Z' } },
+        { bookId: 'book1', item: { id: 'a3', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '', createdAt: '2026-03-01T00:00:00.000Z' } },
+        { bookId: 'other', item: { id: 'a4', bookId: 'book1', chapterId: 'c1', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-03-01T00:00:00.000Z' } },
+      ],
+      webAnnotations: [
+        { id: 'w1', url: 'https://example.com/a', kind: 'bookmark', start: 0, end: 0, excerpt: '', note: '备注', apiKey: 'leak', createdAt: '2026-03-01T00:00:00.000Z' },
+        { id: 'w2', url: 'ftp://example.com/a', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-03-01T00:00:00.000Z' },
+      ],
+    })
+    expect(parsed.progress).toEqual([
+      { bookId: 'book1', progress: { chapterId: 'c1', scrollRatio: 1, updatedAt: '2026-03-01T00:00:00.000Z' } },
+    ])
+    expect(parsed.webProgress?.[0]).toMatchObject({ paragraphIndex: 0, url: expect.stringContaining('example.com/a') })
+    expect(parsed.webProgress).toHaveLength(1)
+    expect(parsed.annotations?.map((entry) => entry.item.id)).toEqual(['a1'])
+    expect(parsed.webAnnotations).toHaveLength(1)
+    expect(JSON.stringify(parsed)).not.toContain('leak')
+  })
+
+  it('filterExtrasByScope 按开关裁剪进度、书签与划线', () => {
+    const extras = sampleExtras()
+    expect(filterExtrasByScope(extras, { progress: false, bookmarks: false, annotations: false })).toEqual({})
+    const onlyBookmarks = filterExtrasByScope(extras, { progress: false, bookmarks: true, annotations: false })
+    expect(onlyBookmarks.progress).toBeUndefined()
+    expect(onlyBookmarks.webProgress).toBeUndefined()
+    expect(onlyBookmarks.annotations?.map((entry) => entry.item.id)).toEqual(['a1'])
+    expect(onlyBookmarks.webAnnotations).toBeUndefined()
+    const onlyAnnotations = filterExtrasByScope(extras, { progress: true, bookmarks: false, annotations: true })
+    expect(onlyAnnotations.progress).toHaveLength(1)
+    expect(onlyAnnotations.annotations?.map((entry) => entry.item.id)).toEqual(['a2'])
+    expect(onlyAnnotations.webAnnotations?.map((item) => item.id)).toEqual(['w1'])
+  })
+
+  it('mergeSyncExtras 同一本书/地址/标注取更新时间较新的一份', () => {
+    const local: SyncExtras = {
+      progress: [
+        { bookId: 'book1', progress: { chapterId: 'c1', scrollRatio: 0.2, updatedAt: '2026-03-01T00:00:00.000Z' } },
+        { bookId: 'book2', progress: { chapterId: 'c1', scrollRatio: 0.9, updatedAt: '2026-06-01T00:00:00.000Z' } },
+      ],
+      webProgress: [
+        { url: 'https://example.com/a', paragraphIndex: 1, scrollRatio: 0.2, updatedAt: '2026-03-01T00:00:00.000Z' },
+      ],
+      annotations: [
+        {
+          bookId: 'book1',
+          item: {
+            id: 'a1',
+            bookId: 'book1',
+            chapterId: 'c1',
+            kind: 'highlight',
+            start: 0,
+            end: 2,
+            excerpt: '本机',
+            note: '本机备注',
+            updatedAt: '2026-06-01T00:00:00.000Z',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        },
+      ],
+      webAnnotations: [
+        {
+          id: 'w1',
+          url: 'https://example.com/a',
+          kind: 'bookmark',
+          start: 0,
+          end: 0,
+          excerpt: '',
+          createdAt: '2026-06-01T00:00:00.000Z',
+        },
+      ],
+    }
+    const remote: SyncExtras = {
+      progress: [
+        { bookId: 'book1', progress: { chapterId: 'c2', scrollRatio: 0.8, updatedAt: '2026-05-01T00:00:00.000Z' } },
+        { bookId: 'book2', progress: { chapterId: 'c1', scrollRatio: 0.1, updatedAt: '2026-04-01T00:00:00.000Z' } },
+      ],
+      webProgress: [
+        { url: 'https://example.com/a', paragraphIndex: 9, scrollRatio: 0.9, updatedAt: '2026-05-01T00:00:00.000Z' },
+      ],
+      annotations: [
+        {
+          bookId: 'book1',
+          item: {
+            id: 'a1',
+            bookId: 'book1',
+            chapterId: 'c1',
+            kind: 'highlight',
+            start: 0,
+            end: 2,
+            excerpt: '云端',
+            note: '云端备注',
+            updatedAt: '2026-05-01T00:00:00.000Z',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        },
+        {
+          bookId: 'book1',
+          item: {
+            id: 'a2',
+            bookId: 'book1',
+            chapterId: 'c1',
+            kind: 'bookmark',
+            start: 0,
+            end: 0,
+            excerpt: '',
+            createdAt: '2026-04-01T00:00:00.000Z',
+          },
+        },
+      ],
+      webAnnotations: [
+        {
+          id: 'w1',
+          url: 'https://example.com/a',
+          kind: 'bookmark',
+          start: 0,
+          end: 0,
+          excerpt: '',
+          createdAt: '2026-04-01T00:00:00.000Z',
+        },
+        {
+          id: 'w2',
+          url: 'https://example.com/b',
+          kind: 'bookmark',
+          start: 0,
+          end: 0,
+          excerpt: '',
+          createdAt: '2026-04-01T00:00:00.000Z',
+        },
+      ],
+    }
+    const merged = mergeSyncExtras(local, remote)
+    expect(merged.progress?.find((entry) => entry.bookId === 'book1')?.progress.chapterId).toBe('c2')
+    expect(merged.progress?.find((entry) => entry.bookId === 'book2')?.progress.scrollRatio).toBe(0.9)
+    expect(merged.webProgress?.[0]).toMatchObject({ paragraphIndex: 9, scrollRatio: 0.9 })
+    expect(merged.annotations?.find((entry) => entry.item.id === 'a1')?.item.excerpt).toBe('本机')
+    expect(merged.annotations?.find((entry) => entry.item.id === 'a2')?.item.kind).toBe('bookmark')
+    expect(merged.webAnnotations?.map((item) => item.id).sort()).toEqual(['w1', 'w2'])
+    expect(countSyncExtras(merged)).toBe(2 + 1 + 2 + 2)
+  })
+
+  it('buildSyncBundle 与 parseSyncBundle 往返保留额外范围并按白名单设置过滤', () => {
+    const extras = sampleExtras()
+    const bundle = buildSyncBundle({ reader: { fontSize: 18 } }, [], '2026-03-01T00:00:00.000Z', extras)
+    expect(getSyncExtras(bundle)).toEqual(extras)
+    const parsed = parseSyncBundle(JSON.parse(JSON.stringify(bundle)))
+    expect(parsed).not.toBeNull()
+    expect(getSyncExtras(parsed!)).toEqual(extras)
+    // 未传额外范围时同步包保持原样，旧客户端照常读
+    const plain = buildSyncBundle({ reader: { fontSize: 18 } }, [], '2026-03-01T00:00:00.000Z')
+    expect('progress' in plain).toBe(false)
+    expect('annotations' in plain).toBe(false)
+  })
+
+  it('mergeSyncBundles 合并额外范围，云端多带的脏条目被丢弃', () => {
+    const local = buildSyncBundle({}, [], '2026-01-01T00:00:00.000Z', sampleExtras())
+    const remote = {
+      ...buildSyncBundle({}, [], '2026-06-01T00:00:00.000Z'),
+      progress: [
+        { bookId: 'book1', progress: { chapterId: 'c9', scrollRatio: 0.1, updatedAt: '2026-06-01T00:00:00.000Z' } },
+        { bookId: 'bad id!', progress: { chapterId: 'c1', scrollRatio: 0.1, updatedAt: '2026-06-01T00:00:00.000Z' } },
+      ],
+    }
+    const parsedRemote = parseSyncBundle(remote)!
+    const merged = mergeSyncBundles(local, parsedRemote)
+    expect(merged.progress?.map((entry) => entry.progress.chapterId)).toEqual(['c9'])
+    expect(merged.annotations).toHaveLength(2)
   })
 })

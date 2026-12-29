@@ -90,7 +90,8 @@ export function libraryMenuEntries(
   const entries: LibraryMenuEntry[] = ['edit', 'recap']
   // 没有封面才给「生成 AI 封面」：已有封面的书，需要换封面走「编辑信息」里的选图。
   if (!book.coverPath) entries.push('gen-cover')
-  if (isDownloadBook(book)) entries.push('quality', 'check-update')
+  entries.push('quality')
+  if (isDownloadBook(book)) entries.push('check-update')
   if (hasFailedChapters(book)) entries.push('retry-failed', 'view-failed')
   entries.push('divider-export', 'export-txt', 'export-epub', 'craft-push', 'divider-trash', 'trash')
   return entries
@@ -103,8 +104,7 @@ export function checkUpdateMessage(
   const changed = res.changed ?? 0
   const parts: string[] = []
   if (res.added > 0) parts.push(`新增 ${res.added} 章`)
-  // 同名但地址变了：站点重排过目录，这些章要按新地址重下
-  if (changed > 0) parts.push(`地址有变、需重下 ${changed} 章`)
+  if (changed > 0) parts.push(`${changed} 章地址有变，请在质量检查中核对`)
   if (parts.length === 0) return '没有更新'
   return parts.join('；')
 }

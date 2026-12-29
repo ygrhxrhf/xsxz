@@ -156,13 +156,15 @@ export async function addWebAnnotation(
     }
     if (!draft.excerpt) throw new Error('划线缺少原文摘录')
   }
+  const now = new Date().toISOString()
   const annotation: WebAnnotation = {
     ...draft,
     url: key,
     start: Math.max(0, draft.start),
     end: Math.max(0, draft.end),
     id: randomUUID(),
-    createdAt: new Date().toISOString(),
+    createdAt: now,
+    updatedAt: now,
   }
   const source = normalizeNoteSource(draft.noteSource)
   if (!annotation.note || !source) delete annotation.noteSource
@@ -200,6 +202,7 @@ export async function updateWebAnnotation(
     // 归位时坐标换到新位置：摘录必须同步换成新选区文本，否则漂移校正按旧摘录找不到会再判丢失。
     if (typeof patch.excerpt === 'string' && patch.excerpt.trim()) item.excerpt = patch.excerpt.trim()
   }
+  item.updatedAt = new Date().toISOString()
   await save()
   return item
 }
@@ -216,6 +219,39 @@ export async function removeWebAnnotation(url: string, annotationId: string): Pr
 }
 
 /** 把全部网页标注导出成一个 Markdown 文件：按页面分组、组内按创建时间排序。 */
+/** 全部网页标注（同步用）。 */
+export async function listAllWebAnnotations(): Promise<WebAnnotation[]> {
+  return [...(await load()).items]
+}
+
+/** 同步用时间戳：新数据带 updatedAt，旧数据回退 createdAt。 */
+function webAnnotationStamp(item: Pick<WebAnnotation, 'createdAt' | 'updatedAt'>): number {
+  const time = Date.parse(item.updatedAt || item.createdAt)
+  return Number.isFinite(time) ? time : 0
+}
+
+/**
+ * 合并云端拉回的网页标注（按 id 去重，较新的一份覆盖旧的一份）。
+ * 调用方负责校验条目形状（url 必须合法）；返回实际写入的条数。
+ */
+export async function mergeWebAnnotations(incoming: WebAnnotation[]): Promise<number> {
+  if (incoming.length === 0) return 0
+  const data = await load()
+  const byId = new Map(data.items.map((item) => [item.id, item]))
+  let changed = 0
+  for (const candidate of incoming) {
+    const current = byId.get(candidate.id)
+    if (current && webAnnotationStamp(current) >= webAnnotationStamp(candidate)) continue
+    byId.set(candidate.id, { ...candidate })
+    changed += 1
+  }
+  if (changed === 0) return 0
+  const items = [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  data.items = items.slice(-WEB_ANNOTATION_LIMIT)
+  await save()
+  return changed
+}
+
 export async function exportAllWebAnnotations(destDir: string): Promise<{ path: string; count: number }> {
   if (typeof destDir !== 'string' || !destDir.trim()) throw new Error('未选择导出目录')
   const data = await load()

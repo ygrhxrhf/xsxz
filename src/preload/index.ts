@@ -99,7 +99,7 @@ const api = {
     }>,
   },
   dialog: {
-    openFile: () => ipcRenderer.invoke('dialog.openFile') as Promise<{ filePaths: string[] }>,
+    openFile: (mode?: 'books' | 'folder') => ipcRenderer.invoke('dialog.openFile', { mode }) as Promise<{ filePaths: string[]; message?: string }>,
     openDirectory: (title?: string) => ipcRenderer.invoke('dialog.openDirectory', { title }) as Promise<{ filePaths: string[] }>,
     openZip: () => ipcRenderer.invoke('dialog.openZip') as Promise<{ filePaths: string[] }>,
     saveImage: (dataUrl: string, defaultName?: string) =>
@@ -182,7 +182,8 @@ const api = {
     closeChapterBody: (sessionId: string) =>
       ipcRenderer.invoke('library.closeChapterBody', { sessionId }) as Promise<import('../shared/types').ChapterBodyCloseResult>,
     delete: (bookId: string) => ipcRenderer.invoke('library.delete', { bookId }),
-    import: (filePath: string) => ipcRenderer.invoke('library.import', { filePath }) as Promise<{ ok: boolean; bookId?: string; message?: string }>,
+    import: (filePath: string, options?: import('../shared/types').ImportOptions) =>
+      ipcRenderer.invoke('library.import', { filePath, options }) as Promise<import('../shared/types').ImportResult>,
     setProgress: (bookId: string, progress: ReadingProgress) =>
       ipcRenderer.invoke('library.setProgress', { bookId, progress }),
     getReadFrontier: (bookId: string) => ipcRenderer.invoke('library.getReadFrontier', { bookId }) as Promise<{ ok: true; frontier: ReadFrontier } | { ok: false; message: string }>,
@@ -204,7 +205,7 @@ const api = {
       ipcRenderer.invoke('library.updateChapterBody', { bookId, chapterId, body, restoreRaw }),
     repairChapterBody: (bookId: string, chapterId: string, body: string) =>
       ipcRenderer.invoke('library.repairChapterBody', { bookId, chapterId, body }) as Promise<{ ok: boolean; message?: string }>,
-    audit: (bookId: string) => ipcRenderer.invoke('library.audit', { bookId }) as Promise<
+    audit: (bookId: string, compareCatalog = false) => ipcRenderer.invoke('library.audit', { bookId, compareCatalog }) as Promise<
       { ok: true; report: import('../shared/types').QualityReport } | { ok: false; message: string }
     >,
     migrate: (targetPath: string) => ipcRenderer.invoke('library.migrate', { targetPath }) as Promise<
@@ -248,8 +249,8 @@ const api = {
     confirm: (token: string) => ipcRenderer.invoke('download.confirm', { token }) as Promise<
       { ok: true; bookId: string } | { ok: false; message: string }
     >,
-    redownloadChapter: (bookId: string, chapterId: string, url: string) =>
-      ipcRenderer.invoke('download.redownloadChapter', { bookId, chapterId, url }) as Promise<{ ok: boolean; message?: string }>,
+    redownloadChapter: (bookId: string, chapterId: string, url: string, options?: import('../shared/types').RepairOptions) =>
+      ipcRenderer.invoke('download.redownloadChapter', { bookId, chapterId, url, options }) as Promise<import('../shared/types').RepairResult>,
     cancel: (bookId?: string) => ipcRenderer.invoke('download.cancel', { bookId }),
     retryFailed: (bookId: string) => ipcRenderer.invoke('download.retryFailed', { bookId }),
     openUnblock: (bookId: string, chapterId: string) =>
@@ -494,8 +495,8 @@ const api = {
   sync: {
     /** 当前登录状态；未登录时 signedIn 为 false。 */
     status: () => ipcRenderer.invoke('sync.status') as Promise<{ ok: true; state: SyncAccountState }>,
-    /** 用令牌登录（令牌由本人提供，保存在本机）。 */
-    signIn: (payload: { token: string; endpoint?: string; account?: string }) =>
+    /** 用令牌登录（令牌由本人提供，保存在本机）；endpoint 必须是自己服务的 http(s) 地址。 */
+    signIn: (payload: { token: string; endpoint: string; account?: string }) =>
       ipcRenderer.invoke('sync.signIn', payload) as Promise<
         { ok: true; state: SyncAccountState } | { ok: false; message: string }
       >,

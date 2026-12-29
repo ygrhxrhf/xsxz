@@ -115,7 +115,12 @@ export interface QualityIssue {
   chapterId: string
   chapterIndex: number
   chapterTitle: string
+  suggestedUrl?: string
   kind:
+    | 'missingFile'
+    | 'invalidFile'
+    | 'failedDownload'
+    | 'changedUrl'
     | 'short'
     | 'truncated'
     | 'duplicateBody'
@@ -133,7 +138,17 @@ export interface QualityReport {
   bookId: string
   checked: number
   issues: QualityIssue[]
+  catalog?: { total: number; missing: CatalogChapter[]; localOnly: string[] }
 }
+
+export interface RepairOptions {
+  previewOnly?: boolean
+  expectedVersion?: string
+  missingOnly?: boolean
+}
+export type RepairResult =
+  | { ok: true; preview?: { body: string; version: string } }
+  | { ok: false; message: string }
 
 export interface SiteRulePreview {
   pageUrl: string
@@ -154,7 +169,7 @@ export interface CheckAllProgress {
 }
 
 export type CheckOneResult =
-  | { ok: true; bookId: string; title: string; added: number; /** 同名但章节地址已变、被重新排队的章数。 */ changed?: number }
+  | { ok: true; bookId: string; title: string; added: number; /** 唯一同名且旧地址不在目录中的章数。已就绪的章节等待用户确认。 */ changed?: number }
   | { ok: false; bookId: string; title: string; message: string }
 
 /** download.checkAll 的聚合结果。checked = 已尝试的本数；total = 候选总本数。 */
