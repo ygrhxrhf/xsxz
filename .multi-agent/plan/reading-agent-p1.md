@@ -17,19 +17,19 @@
 
 ## 步骤
 
-- [ ] 1. 授权门纯逻辑 `src/main/aiSpoilerAccess.ts` + 单测：挂起请求、响应、超时、作业取消、未知 requestId 失效
+- [x] 1. 授权门纯逻辑 `src/main/aiSpoilerAccess.ts` + 单测：挂起请求、响应、超时、作业取消、未知 requestId 失效
       - 验：`npx vitest run src/main/aiSpoilerAccess.test.ts` → 全过
-- [ ] 2. 书级策略 `src/main/spoilerPolicy.ts` + 单测：默认 `progress`、脏文件/版本不符回落、写入原子落盘
+- [x] 2. 书级策略 `src/main/spoilerPolicy.ts` + 单测：默认 `progress`、脏文件/版本不符回落、写入原子落盘
       - 验：`npx vitest run src/main/spoilerPolicy.test.ts` → 全过
-- [ ] 3. 共享类型与 `aiAgent.ts`：`request_spoiler_access` 工具（仅 `progress` 且提供授权回调时注册）、系统提示与越界报错提示、`TOOL_LABELS`；补 `aiAgent.test.ts`
+- [x] 3. 共享类型与 `aiAgent.ts`：`request_spoiler_access` 工具（仅 `progress` 且提供授权回调时注册）、系统提示与越界报错提示、`TOOL_LABELS`；补 `aiAgent.test.ts`
       - 验：`npx vitest run src/main/aiAgent.test.ts src/main/ai.prompts.test.ts` → 全过
-- [ ] 4. `aiIpc.ts` 接线：新增 `ai.getSpoilerPolicy` / `ai.setSpoilerPolicy` / `ai.respondSpoilerAccess`；`ai.agentChat` 在 `progress` 模式接入授权门，允许后本轮切到全书围栏并同步目录/检索/记忆/笔记/引用范围，发 `ai.spoilerRequest` / `ai.spoilerResolved`
+- [x] 4. `aiIpc.ts` 接线：新增 `ai.getSpoilerPolicy` / `ai.setSpoilerPolicy` / `ai.respondSpoilerAccess`；`ai.agentChat` 在 `progress` 模式接入授权门，允许后本轮切到全书围栏并同步目录/检索/记忆/笔记/引用范围，发 `ai.spoilerRequest` / `ai.spoilerResolved`
       - 验：`npm run typecheck` 通过；`npx vitest run src/main/aiAgent.test.ts` 通过
-- [ ] 5. 契约同步：`src/shared/types/ai.ts` 新类型；preload 新方法与两个监听；`docs/ipc-contract.md`；`src/shared/agentCapabilities.ts`；`docs/agent-integration-design.md` §4.12；`docs/disk-schema.md`；`docs/renderer-local-state.md` 与 `storageKeys.ts` 移除 `spbf.chatRecallScope`
+- [x] 5. 契约同步：`src/shared/types/ai.ts` 新类型；preload 新方法与两个监听；`docs/ipc-contract.md`；`src/shared/agentCapabilities.ts`；`docs/agent-integration-design.md` §4.12；`docs/disk-schema.md`；`docs/renderer-local-state.md` 与 `storageKeys.ts` 移除 `spbf.chatRecallScope`
       - 验：`npx vitest run src/main/agentCapabilities.contract.test.ts src/main/ipcRequiredSets.contract.test.ts src/preload/ipcContract.test.ts src/renderer/storageKeys.contract.test.ts` → 全过
-- [ ] 6. 渲染端：`readerAssistant.ts` 按书读写策略（打开书加载、切换落盘，去掉 localStorage）；`Reader.vue` 订阅 `ai.spoilerRequest` / `ai.spoilerResolved` 并在侧栏问答与划词卡片显示一次性授权卡；补 `readerAssistant.test.ts`
-      - 验：`npx vitest run src/renderer/pages/readerAssistant.test.ts src/renderer/pages/Reader.chatUi.ui.test.ts` → 全过；`npm run typecheck` 通过
-- [ ] 7. 收尾验证与交付：`npm run typecheck`、`npm test`、`npm run lint`、`npm run format:changed`、提交、更新 HANDOFF、勾选本计划、`npm run plan:status`
+- [x] 6. 渲染端：`readerAssistant.ts` 按书读写策略（打开书加载、切换落盘，去掉 localStorage）；`Reader.vue` 订阅 `ai.spoilerRequest` / `ai.spoilerResolved` 并在侧栏问答与划词卡片显示一次性授权卡；补 `readerAssistant.test.ts`
+      - 验：`npx vitest run src/renderer/pages/readerAssistant.test.ts src/renderer/pages/Reader.chatUi.test.ts` → 全过；`npm run typecheck` 通过
+- [x] 7. 收尾验证与交付：`npm run typecheck`、`npm test`、`npm run lint`、`npm run format:changed`、提交、更新 HANDOFF、勾选本计划、`npm run plan:status`
       - 验：`npm test` 全过；`npm run lint` 无 error；HANDOFF 已记录；本计划显示「完成」
 
 ## 不做（本轮范围外）
@@ -49,6 +49,6 @@
 
 ## 断点记录（每次停下前更新）
 
-- 状态：进行中
-- 下一步第一条命令：`npx vitest run src/main/aiSpoilerAccess.test.ts`
-- 未验证项：Windows 真机；真实模型端到端授权流程（无 `DEEPSEEK_API_KEY`，`test:live-ai` 只能 SKIP）
+- 状态：已完成（7 步全勾；`npm test` 290 文件 / 2917 项全过；`npm run typecheck` 通过；`npm run lint` 无 error）
+- 下一步第一条命令：`npm run plan:status`
+- 未验证项：Windows 真机；真实模型端到端授权流程（无 `DEEPSEEK_API_KEY`，`test:live-ai` 只能 SKIP）；一次性授权卡在侧栏 / 划词卡片与真实模型交互的观感。

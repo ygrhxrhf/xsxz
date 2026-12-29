@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 阅读 agent P1：一次性越界授权卡与书级防剧透策略持久化（2026-12-29）
+
+- 做了：①授权门纯逻辑 `src/main/aiSpoilerAccess.ts`（挂起/应答/90 秒超时/作业取消/未知 requestId 失效，发 `ai.spoilerRequest` / `ai.spoilerResolved`）；②书级策略 `src/main/spoilerPolicy.ts`（`<书>/ai/spoiler-policy.json` v1，默认 `progress`，脏文件/版本不符回落，原子落盘）；③`aiAgent.ts` 仅在 `progress` 且注入授权回调时注册 `request_spoiler_access` 工具与提示；④`aiIpc.ts` 新增 `ai.getSpoilerPolicy` / `ai.setSpoilerPolicy` / `ai.respondSpoilerAccess`，`ai.agentChat` 接入一次性授权门（同意后本轮围栏/目录/检索/记忆/笔记/引用范围与落盘 `uptoChapterId` 全切全书；首次被拒/超时后同一轮不再弹卡；`spoilerAccess` 仅 `true` 且 `progress` 启用）；⑤契约同步：`shared/types/ai.ts` 新类型、preload 新方法与监听、`agentCapabilities.ts`、`docs/ipc-contract.md`、`docs/agent-integration-design.md` §4.12（47 条）、`docs/disk-schema.md`、`docs/renderer-local-state.md` 与 `storageKeys.ts` 移除 `spbf.chatRecallScope`；⑥渲染端：`readerAssistant.ts` 按书加载/落盘策略（打开书加载、切换写 IPC、读不到按 progress 且不反复重试），`Reader.vue` 订阅授权事件并在侧栏问答输入区上方与划词卡片内显示一次性授权卡；⑦测试：`readerAssistant.test.ts` 改为按书持久化/换书不继承，`Reader.chatUi.test.ts` / `Reader.pagination.contract.test.ts` 补新 API 桩与白名单。
+- 已验证证据：`npm run typecheck` 通过；`npm test` 290 文件 / 2917 项全过；`npm run lint` 无 error；`npm run format:changed` 通过；定向 `aiSpoilerAccess`(8) / `spoilerPolicy`(5) / `aiAgent`+`ai.prompts`(17) / 四份契约测试(16) / `readerAssistant`+`Reader.chatUi`(43) 均过；提交 `62e02f3`、`836aec6`、`8b3705a`、`1904533`、`aea6064`。
+- 未验证项：Windows 真机；真实模型端到端授权流程（无 `DEEPSEEK_API_KEY`，`test:live-ai` 只能 SKIP）；授权卡与真实模型多轮交互观感。
+- 已知边界：授权只对当前这一轮生效、不落盘；拒绝/超时/取消维持原围栏；`book` 模式与外部桥接（省略 `spoilerAccess`）不注册工具、不弹卡；主进程不按书级策略反向拦截显式 `recallScope='book'`。
+- 计划见 `plan/reading-agent-p1.md`（7 步全勾）。下一步候选：P2 写操作提案/确认卡；或手工 `npm run test:live-ai` 观察真实模型授权流程。
+- 下一步第一条命令：`npm run plan:status`
+
 ## 阅读 agent 默认防剧透策略切到 `progress`（2026-12-29）
 
 - 做了：用户确认「默认改为 `progress`、新默认对所有人生效（不加老用户迁移标记）」后：①preload `agentChat` 默认值、`aiIpc` handler 归一化、`buildReaderAgentSystemPrompt` 默认值、`readerAssistant.readChatRecallScope` 默认/回退全部改为 `'progress'`；②划词行内 `inlineAsk.ask` 不再硬编码 `'book'`，改传 `chatRecallScope.value`；③`Reader.vue` 运行面板与设置里的开关提示注明「默认关闭 / 可能剧透」；④`agentCapabilities.ts` 与 `docs/ipc-contract.md` 同步默认值；⑤`book` 模式 `memoryDigest` 不再按已读前沿过滤（显式打开「可聊全书」后记忆与正文/检索口径一致）；⑥测试：`readerAssistant.test.ts` 默认断言改 `progress`、覆盖切 `book` 再切回、补划词跟随开关用例（并加内存版 localStorage 桩）；`aiAgent.test.ts` 断言默认提示词为防剧透口径、显式 `book` 才允许全书。
