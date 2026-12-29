@@ -3728,6 +3728,16 @@ async function loadBook(bookId: string) {
     if (res.book.progress) {
       const ch = chapters.value.find((c) => c.id === res.book!.progress!.chapterId)
       if (ch) {
+        // 追更收件箱：这本书有新增待读章时，先跳到首章未读，再保留原进度。
+        const firstUnreadId = res.book.unreadUpdateChapterIds?.[0]
+        const unread = firstUnreadId ? chapters.value.find((c) => c.id === firstUnreadId) : undefined
+        if (unread && unread.id !== ch.id) {
+          await openChapter(unread, 0)
+          if (currentChapter.value?.id === unread.id) {
+            message.info(`《${res.book.title}》有 ${res.book.unreadUpdateChapterIds!.length} 章新内容，已跳到首章未读：${unread.title}`)
+          }
+          return
+        }
         const resumeRatio = res.book.progress.scrollRatio ?? 0
         const resumeIndex = chapters.value.findIndex((c) => c.id === ch.id)
         await openChapter(ch, resumeRatio, res.book.progress)
@@ -3740,6 +3750,16 @@ async function loadBook(bookId: string) {
         }
         return
       }
+    }
+    // 没有旧进度的书也可能有追更待读：打开首章未读，而不是从头开第一章。
+    const firstUnreadForNew = res.book.unreadUpdateChapterIds?.[0]
+    const unreadForNew = firstUnreadForNew ? chapters.value.find((c) => c.id === firstUnreadForNew) : undefined
+    if (unreadForNew) {
+      await openChapter(unreadForNew, 0)
+      if (currentChapter.value?.id === unreadForNew.id) {
+        message.info(`《${res.book.title}》有 ${res.book.unreadUpdateChapterIds!.length} 章新内容，已跳到首章未读：${unreadForNew.title}`)
+      }
+      return
     }
     if (chapters.value.length > 0) await openChapter(chapters.value[0], 0)
   }

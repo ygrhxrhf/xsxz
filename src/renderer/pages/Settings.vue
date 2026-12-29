@@ -1654,7 +1654,7 @@ onMounted(async () => {
           <n-input-number v-model:value="autoGlobalMonthlyTokenLimit" :min="10000" :max="100000000" :step="10000" style="width:160px" />
         </div>
         <div class="switch-row">
-          <div><div class="field-label">全库每月自动图片张数上限</div><div class="field-help">自动补封面按发出的图片请求计数；手动单本生成不计入，但同样服从下面的暂停开关。</div></div>
+          <div><div class="field-label">全库每月自动图片张数上限</div><div class="field-help">自动补封面按发出的图片请求计数；手动单本生成不计入，也不受下面的暂停开关影响。</div></div>
           <n-input-number v-model:value="autoMonthlyImageLimit" :min="1" :max="10000" :step="1" style="width:160px" />
         </div>
         <div class="switch-row">

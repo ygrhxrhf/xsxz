@@ -603,7 +603,8 @@ const api = {
     /** 用户确认差异后再写回；token 来自最近一次预览。 */
     apply: (token: string) =>
       ipcRenderer.invoke('sync.apply', { token }) as Promise<
-        { ok: true; result: SyncResult | null } | { ok: false; message: string }
+        | { ok: true; result: SyncResult | null }
+        | { ok: false; message: string; items?: Array<{ label: string; ok: boolean; message?: string }> }
       >,
   },
   /** Crafty 联动：把一本书的读书笔记推成 Crafty 文档；令牌只存本机。 */

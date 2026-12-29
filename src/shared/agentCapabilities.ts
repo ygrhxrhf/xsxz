@@ -1323,7 +1323,7 @@ const SPECS: readonly CapabilitySpec[] = [
     confirm: 'none',
     deps: ['disk'],
     params: obj({ token: str('来自 sync.preview 的一次性令牌') }),
-    result: '{ ok: true; result: SyncResult | null } 或 { ok: false; message }',
+    result: '{ ok: true; result: SyncResult | null } 或 { ok: false; message; items? }',
     description: '把刚预览过的云端版本写回本机；预览过期、端点变化或任一写入失败时返回失败。',
     coreToolset: false,
   },
@@ -1334,7 +1334,7 @@ const SPECS: readonly CapabilitySpec[] = [
     confirm: 'dry-run',
     deps: ['disk'],
     params: obj({ token: strOpt('可选：来自 sync.preview 的一次性令牌；省略则兼容旧调用直接同步') }),
-    result: '{ ok: true; result: SyncResult } 或 { ok: false, message }',
+    result: '{ ok: true; result: SyncResult } 或 { ok: false; message; items? }',
     description:
       '把设置快照、站点规则及用户开启的阅读进度/书签/批注同步到云端并拉回云端版本；书库正文与 API Key 不参与同步，需先 dryRun。',
     coreToolset: false,

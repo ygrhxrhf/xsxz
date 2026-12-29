@@ -83,8 +83,9 @@ const updateInbox = computed(() => {
       unread: book.unreadUpdates ?? 0,
       anomaly: Boolean(book.hasUpdateAnomaly),
       paused: Boolean(book.updatePaused),
+      ignoredTitles: book.ignoredChapterTitles ?? [],
     }))
-    .filter((row) => row.unread > 0 || row.anomaly || row.paused)
+    .filter((row) => row.unread > 0 || row.anomaly || row.paused || row.ignoredTitles.length > 0)
   return {
     rows,
     unreadBooks: rows.filter((row) => row.unread > 0).length,
@@ -166,6 +167,10 @@ const missingBusy = ref(false)
 const repairable = computed(() => (qualityReport.value?.issues || []).filter(i =>
   i.kind === 'missingFile' || i.kind === 'failedDownload'))
 const qualityDownload = computed(() => books.value.find(b => b.id === qualityReport.value?.bookId)?.importType === 'download')
+const qualityIgnored = computed(() => {
+  const book = books.value.find((b) => b.id === qualityReport.value?.bookId)
+  return book?.ignoredChapterTitles ?? []
+})
 watch(repairUrl, () => { repairPreview.value = null })
 const repairCanUndo = ref(false)
 const repairSaving = ref(false)
@@ -943,6 +948,32 @@ async function toggleUpdatePaused(bookId: string): Promise<void> {
   await refresh()
 }
 
+async function restoreIgnoredTitles(bookId: string): Promise<void> {
+  const book = books.value.find((item) => item.id === bookId)
+  if (!book) return
+  for (const title of book.ignoredChapterTitles ?? []) {
+    const res = await window.api.library.setUpdatePaused(bookId, false, title, false)
+    if (!res.ok) {
+      message.error(res.message || '恢复番外失败')
+      return
+    }
+  }
+  await refresh()
+  message.success('已恢复被忽略的番外标题')
+}
+
+async function ignoreCatalogTitle(title: string): Promise<void> {
+  const bookId = qualityReport.value?.bookId
+  if (!bookId) return
+  const res = await window.api.library.setUpdatePaused(bookId, false, title, true)
+  if (!res.ok) {
+    message.error(res.message || '忽略番外失败')
+    return
+  }
+  await refresh()
+  message.success(`已忽略《${title}》，后续追更不再提示`)
+}
+
 async function handleExport(bookId: string, format: 'txt' | 'epub') {
   if (hasTask(exportingIds.value, bookId)) return
   const { filePaths } = await window.api.dialog.openDirectory('选择导出目录')
@@ -1511,9 +1542,19 @@ onUnmounted(() => {
           <n-button size="tiny" quaternary @click="toggleUpdatePaused(row.book.id)">
             {{ row.paused ? '恢复追更' : '暂停追更' }}
           </n-button>
+          <n-button
+            v-if="row.ignoredTitles.length"
+            size="tiny"
+            quaternary
+            @click="restoreIgnoredTitles(row.book.id)"
+          >
+            恢复忽略的番外（{{ row.ignoredTitles.length }}）
+          </n-button>
         </div>
       </div>
-      <p class="update-inbox__hint">点书名继续读；暂停追更后自动与手动检查更新都会跳过该书。</p>
+      <p class="update-inbox__hint">
+        点书名继续读；暂停追更后自动与手动检查更新都会跳过该书。可在书库质检里忽略指定番外标题。
+      </p>
     </section>
     <div v-if="books.length" class="lib-toolbar">
       <div class="lib-toolbar-row">
@@ -1891,6 +1932,17 @@ onUnmounted(() => {
           <div v-for="(title,i) in qualityReport.catalog.localOnly" :key="i">{{ title }}</div>
         </details>
         <n-button v-if="qualityReport.catalog.missing.length" type="primary" :disabled="missingBusy || qualityLoading" @click="handleCheckUpdate(qualityReport.bookId)">检查更新并补章</n-button>
+      </section>
+      <section v-if="qualityDownload && qualityReport?.catalog?.localOnly?.length" class="quality-catalog">
+        <p>仅本地章节（在线目录已没有，可标记为忽略番外，后续追更不再提示）：</p>
+        <div v-for="title in qualityReport.catalog.localOnly" :key="title" class="fail-row">
+          <span>{{ title }}</span>
+          <n-button
+            size="tiny"
+            :disabled="qualityIgnored.includes(title)"
+            @click="ignoreCatalogTitle(title)"
+          >{{ qualityIgnored.includes(title) ? '已忽略' : '忽略此章' }}</n-button>
+        </div>
       </section>
       <p>本地已检查 {{ qualityReport?.checked || 0 }} 章正文。请核对以下问题后再修复。</p>
       <n-empty v-if="!qualityReport?.issues.length" description="没有发现疑似问题" />

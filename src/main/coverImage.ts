@@ -290,7 +290,7 @@ async function runGenerate(bookId: string, opts: { force?: boolean; manual?: boo
   }
   const prefs: CoverGenPrefs = settings.coverGen ?? DEFAULT_COVER_GEN_PREFS
   if (!prefs.enabled) return { ok: false, code: 'disabled', message: '封面生成已关闭' }
-  if (settings.ai) {
+  if (!opts.manual && settings.ai) {
     try { assertAutomaticTasksAllowed(settings.ai) }
     catch (error) { return { ok: false, code: 'disabled', message: error instanceof Error ? error.message : '自动 AI 任务已暂停' } }
   }
@@ -334,7 +334,7 @@ async function runGenerate(bookId: string, opts: { force?: boolean; manual?: boo
     style: prefs.style,
   })
   const endpoint = `${imageBase}/images/generations`
-  // 自动补封面走全库月张数上限；单本手动生成不计入自动张数，但仍服从一键暂停。
+  // 自动补封面走全库月张数上限；单本手动生成不计入自动张数，也不受自动任务暂停开关影响。
   if (!opts.manual && settings.ai) {
     try { await reserveGlobalAutoImage(settings.ai) }
     catch (error) {

@@ -541,7 +541,7 @@ export class AiReadingFollowService {
     } finally {
       if (!settled) {
         await reservation.settle().catch(() => {})
-        await globalReservation.release().catch(() => {})
+        await globalReservation.settle().catch(() => {})
       }
     }
     if (!completion.text.trim()) throw new Error('模型没有返回可用的章节摘要')
@@ -594,7 +594,7 @@ export class AiReadingFollowService {
           } finally {
             if (!settled) {
               await reservation.settle().catch(() => {})
-              await globalReservation.release().catch(() => {})
+              await globalReservation.settle().catch(() => {})
             }
           }
           await recordAiUsage(book.id, completion.usage)

@@ -193,37 +193,58 @@ async function applyRemoteBundle(
   scope: SyncScopePrefs,
   safeBundle: SyncBundle,
 ): Promise<
-  | { ok: true; result: { ok: true; updatedAt: string; pushed: number; pulled: number; message: string } }
-  | { ok: false; message: string }
+  | {
+      ok: true
+      result: {
+        ok: true
+        updatedAt: string
+        pushed: number
+        pulled: number
+        message: string
+        items: Array<{ label: string; ok: boolean; message?: string }>
+      }
+    }
+  | { ok: false; message: string; items?: Array<{ label: string; ok: boolean; message?: string }> }
 > {
   const failures: string[] = []
+  const items: Array<{ label: string; ok: boolean; message?: string }> = []
   try {
     await deps.applyRemoteSettings(stripCredentialFields(remote.settings))
+    items.push({ label: '设置', ok: true })
   } catch (error) {
-    failures.push(`设置：${errorMessage(error)}`)
+    const message = errorMessage(error)
+    failures.push(`设置：${message}`)
+    items.push({ label: '设置', ok: false, message })
   }
   for (const rule of remote.rules) {
     try {
       await deps.applyLocalRule(rule)
+      items.push({ label: `规则 ${rule.host}`, ok: true })
     } catch (error) {
-      failures.push(`规则 ${rule.host}：${errorMessage(error)}`)
+      const message = errorMessage(error)
+      failures.push(`规则 ${rule.host}：${message}`)
+      items.push({ label: `规则 ${rule.host}`, ok: false, message })
     }
   }
   const remoteExtras = filterExtrasByScope(getSyncExtras(remote), scope)
   if (deps.applySyncExtras && countSyncExtras(remoteExtras) > 0) {
     try {
-      failures.push(...(await deps.applySyncExtras(remoteExtras, scope)))
+      const extraFailures = await deps.applySyncExtras(remoteExtras, scope)
+      failures.push(...extraFailures)
+      items.push({ label: '阅读数据', ok: extraFailures.length === 0, message: extraFailures.join('；') || undefined })
     } catch (error) {
-      failures.push(`阅读数据：${errorMessage(error)}`)
+      const message = errorMessage(error)
+      failures.push(`阅读数据：${message}`)
+      items.push({ label: '阅读数据', ok: false, message })
     }
   }
-  if (failures.length > 0) return { ok: false, message: `云端内容没有完全写回本机：${failures.join('；')}` }
+  if (failures.length > 0) return { ok: false, message: `云端内容没有完全写回本机：${failures.join('；')}`, items }
   const pulled = remote.rules.length + Object.keys(remote.settings).length + countSyncExtras(remoteExtras)
   const pushed =
     safeBundle.rules.length + Object.keys(safeBundle.settings).length + countSyncExtras(getSyncExtras(safeBundle))
   return {
     ok: true,
-    result: { ok: true, updatedAt: remote.updatedAt, pushed, pulled, message: '' },
+    result: { ok: true, updatedAt: remote.updatedAt, pushed, pulled, message: '', items },
   }
 }
 
@@ -540,8 +561,10 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
       const context = await readSyncContext(deps)
       if (!context.ok) return context
       if (context.target !== entry.endpoint) return { ok: false, message: '同步端点已变化，请重新预览' }
-      previewCache.delete(payload.token!)
-      return await applyRemoteBundle(deps, entry.bundle, context.scope, context.safeBundle)
+      const result = await applyRemoteBundle(deps, entry.bundle, context.scope, context.safeBundle)
+      // 写回不完整时保留预览令牌，让用户修正后能直接重试同一份差异。
+      if (result.ok) previewCache.delete(payload.token!)
+      return result
     } catch (error) {
       return { ok: false, message: errorMessage(error) }
     }
@@ -553,11 +576,12 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
       if (payload?.token) {
         const entry = previewCache.get(payload.token)
         if (!entry) return { ok: false, message: '预览已过期，请重新预览后再应用' }
-        previewCache.delete(payload.token)
         const context = await readSyncContext(deps)
         if (!context.ok) return context
         if (context.target !== entry.endpoint) return { ok: false, message: '同步端点已变化，请重新预览' }
-        return await applyRemoteBundle(deps, entry.bundle, context.scope, context.safeBundle)
+        const result = await applyRemoteBundle(deps, entry.bundle, context.scope, context.safeBundle)
+        if (result.ok) previewCache.delete(payload.token)
+        return result
       }
       const context = await readSyncContext(deps)
       if (!context.ok) return context

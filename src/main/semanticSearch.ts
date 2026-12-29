@@ -130,7 +130,7 @@ async function build(bookId: string, signal: AbortSignal): Promise<void> {
     } finally {
       if (!settled) {
         await reservation.settle().catch(() => {})
-        await globalReservation.release().catch(() => {})
+        await globalReservation.settle().catch(() => {})
       }
     }
   }
