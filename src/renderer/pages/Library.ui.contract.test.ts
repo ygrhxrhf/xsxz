@@ -308,15 +308,17 @@ describe('Library comfortable card contract', () => {
     expect(source).not.toContain('v-html')
   })
 
-  it('shows book synopsis on card hover and hides it on mouseleave', async () => {
+  it('never turns a card hover into a full-book spoiler', async () => {
     const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
-    expect(source).toContain('showHoverOverview(b.id, b.title, b.overview?.text, e)')
-    expect(source).toContain('showHoverOverview(book.id, book.title, book.description, e)')
-    expect(source).toContain('@mouseleave="hideHoverOverview"')
-    expect(source).toContain('HOVER_OVERVIEW_DELAY_MS')
-    expect(source).toContain('<Transition name="book-hover-overview-fade">')
-    expect(source).toContain('class="book-hover-overview"')
-    expect(source).toContain('role="tooltip"')
+    // 悬停只是位置提示；全文概览只能由“查看全书概览”按钮明确点开。
+    expect(source).not.toContain('showHoverOverview')
+    expect(source).not.toContain('hoverOverview')
+    expect(source).not.toContain('HOVER_OVERVIEW_DELAY_MS')
+    expect(source).not.toContain('book-hover-overview')
+    expect(source).toContain('@click="openOverview(b.id)"')
+    expect(source).not.toContain('book.description, e)')
+    // 网页书卡仍然直接展示站点简介；它来自书目页，不是全书概览。
+    expect(source).toContain('v-if="book.description" class="book-intro"')
     expect(source).not.toContain('v-html')
   })
 

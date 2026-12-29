@@ -12,7 +12,6 @@ import {
   checkUpdateMessage,
   checkUpdateNeedsBrowse,
   collectLibraryTags,
-  computeHoverOverviewPosition,
   createLibraryRefreshTracker,
   filterLibraryBooks,
   findLibraryDuplicateGroups,
@@ -52,58 +51,6 @@ const books = ref<BookListItem[]>([])
 /** 当前在弹层里阅读的全书概览所属的书；null 表示弹层关闭。 */
 const overviewBookId = ref<string | null>(null)
 const overviewBook = computed(() => books.value.find((book) => book.id === overviewBookId.value) || null)
-/** 鼠标悬浮在书籍卡片上时展示的梗概浮层；移出卡片或滚动时清空。 */
-const hoverOverview = ref<{ title: string; text: string; top: number; left: number } | null>(null)
-const HOVER_OVERVIEW_DELAY_MS = 220
-let hoverOverviewTimer: ReturnType<typeof setTimeout> | null = null
-
-function clearHoverOverviewTimer(): void {
-  if (hoverOverviewTimer) {
-    clearTimeout(hoverOverviewTimer)
-    hoverOverviewTimer = null
-  }
-}
-
-/**
- * 悬浮梗概。
- *
- * 书多时鼠标划过网格会连发 mouseenter：同一个卡片重复触发就别再排一次定时器、
- * 也别再量一次 rect（布局抖动 + 多余的浮层重排）。
- */
-let hoverOverviewKey = ''
-function showHoverOverview(key: string, title: string, rawText: string | undefined, event: MouseEvent): void {
-  const text = (rawText || '').trim()
-  if (!text) {
-    hoverOverviewKey = ''
-    clearHoverOverviewTimer()
-    hoverOverview.value = null
-    return
-  }
-  if (hoverOverviewKey === key && (hoverOverviewTimer || hoverOverview.value?.title === title)) return
-  hoverOverviewKey = key
-  clearHoverOverviewTimer()
-  const el = event.currentTarget as HTMLElement | null
-  if (!el) return
-  const rect = el.getBoundingClientRect()
-  const pos = computeHoverOverviewPosition(rect, { width: window.innerWidth, height: window.innerHeight })
-  hoverOverviewTimer = setTimeout(() => {
-    hoverOverviewTimer = null
-    hoverOverview.value = { title, text, top: pos.top, left: pos.left }
-  }, HOVER_OVERVIEW_DELAY_MS)
-}
-
-function hideHoverOverview(): void {
-  hoverOverviewKey = ''
-  clearHoverOverviewTimer()
-  hoverOverview.value = null
-}
-
-watch(() => props.active, (active) => {
-  if (!active) hideHoverOverview()
-})
-watch(overviewBookId, (id) => {
-  if (id) hideHoverOverview()
-})
 const loading = ref(true)
 const retryingIds = ref<string[]>([])
 const checkingIds = ref<string[]>([])
@@ -1403,17 +1350,14 @@ onMounted(() => {
   unsubCheckAll = window.api.download.onCheckAllProgress((p) => {
     checkAllStatus.value = `正在检查 ${p.current}/${p.total}：《${p.title}》`
   })
-  window.addEventListener('scroll', hideHoverOverview, true)
 })
 
 onUnmounted(() => {
   if (queryDebounceTimer) { clearTimeout(queryDebounceTimer); queryDebounceTimer = null }
-  clearHoverOverviewTimer()
   unsubOverview?.()
   unsubShelf?.()
   window.removeEventListener('keydown', onLibraryKeydown)
   pageRef.value?.removeEventListener('scroll', onGridScroll)
-  window.removeEventListener('scroll', hideHoverOverview, true)
   unsubProgress?.()
   unsubBlocked?.()
   unsubCheckAll?.()
@@ -1674,8 +1618,6 @@ onUnmounted(() => {
         :key="b.id"
         class="book-card"
         :class="{ 'is-reading': Boolean(shelfProgress(b)) }"
-        @mouseenter="(e: MouseEvent) => showHoverOverview(b.id, b.title, b.overview?.text, e)"
-        @mouseleave="hideHoverOverview"
       >
         <button class="book-open-area" type="button" :aria-label="`打开《${b.title}》`" @click="emit('open-book', b.id)">
           <div class="book-cover" :style="coverStyle(b.id)" aria-hidden="true">
@@ -1799,8 +1741,6 @@ onUnmounted(() => {
             v-for="book in webBooks"
             :key="book.id"
             class="web-shelf-card"
-            @mouseenter="(e: MouseEvent) => showHoverOverview(book.id, book.title, book.description, e)"
-            @mouseleave="hideHoverOverview"
           >
             <button class="web-shelf-open" type="button" :title="`继续读《${book.title}》`" @click="continueWebBook(book)">
               <div class="book-cover" :style="coverStyle(book.id)" aria-hidden="true">
@@ -2094,17 +2034,6 @@ onUnmounted(() => {
         </n-space>
       </template>
     </n-modal>
-    <Transition name="book-hover-overview-fade">
-      <div
-        v-if="hoverOverview"
-        class="book-hover-overview"
-        role="tooltip"
-        :style="{ top: `${hoverOverview.top}px`, left: `${hoverOverview.left}px` }"
-      >
-        <div class="book-hover-overview-title">{{ hoverOverview.title }}</div>
-        <p class="book-hover-overview-text">{{ hoverOverview.text }}</p>
-      </div>
-    </Transition>
   </div>
 </template>
 
@@ -2142,8 +2071,8 @@ onUnmounted(() => {
     var(--app-bg);
 }
 
-/* 水印垫在最底，其余内容整体抬到它上面；悬浮概览是 fixed 弹层，不参与 */
-.library-page > :not(.library-watermark):not(.book-hover-overview) {
+/* 水印垫在最底，其余内容整体抬到它上面 */
+.library-page > :not(.library-watermark) {
   position: relative;
   z-index: 1;
 }
@@ -3457,59 +3386,6 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-}
-
-/* ---- 悬浮梗概卡 ---- */
-.book-hover-overview {
-  position: fixed;
-  z-index: 20;
-  width: 320px;
-  max-width: calc(100vw - 24px);
-  max-height: 280px;
-  overflow: hidden;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--popover-bg, var(--surface-1));
-  box-shadow: var(--shadow-overlay);
-  pointer-events: none;
-}
-
-.book-hover-overview-title {
-  margin-bottom: 6px;
-  overflow: hidden;
-  color: var(--text-primary);
-  font-family: var(--font-serif);
-  font-size: 14px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.book-hover-overview-text {
-  margin: 0;
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 9;
-}
-
-.book-hover-overview-fade-enter-active {
-  transition: opacity 0.16s ease, transform 0.16s ease;
-}
-
-.book-hover-overview-fade-leave-active {
-  transition: opacity 0.16s ease, transform 0.16s ease;
-}
-
-.book-hover-overview-fade-enter-from,
-.book-hover-overview-fade-leave-to {
-  opacity: 0;
-  transform: translateY(4px);
 }
 
 /* ---- 响应式 ---- */
