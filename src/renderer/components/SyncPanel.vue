@@ -2,12 +2,14 @@
 /**
  * 账号与云同步面板。
  *
- * 账号只用于「把设置与站点规则同步到自己的云端」：书库正文、API Key、书签与批注都不上云。
+ * 账号只用于「把设置与站点规则同步到自己的云端」；用户开启额外范围后，
+ * 阅读进度、书签、批注也会同步。书库正文与 API Key 永远不上云。
  * 令牌由本人填写，只存在本机（主进程加密），不进同步数据包。
  */
 import { onMounted, ref } from 'vue'
-import { NAlert, NButton, NInput, NSpace, NTag, useMessage } from 'naive-ui'
-import type { SyncAccountState, SyncResult } from '@shared/types'
+import { NAlert, NButton, NCheckbox, NInput, NSpace, NTag, useMessage } from 'naive-ui'
+import type { SyncAccountState, SyncResult, SyncScopePrefs } from '@shared/types'
+import { DEFAULT_SYNC_SCOPE_PREFS } from '@shared/types'
 import { userFacingError, errorDetail } from '../userFacingError'
 
 const message = useMessage()
@@ -21,6 +23,32 @@ const syncing = ref(false)
 const result = ref<SyncResult | null>(null)
 const error = ref('')
 const errorTitle = ref('')
+const scope = ref<SyncScopePrefs>({ ...DEFAULT_SYNC_SCOPE_PREFS })
+const scopeSaving = ref(false)
+
+async function loadScope() {
+  try {
+    const settings = await window.api.settings.get()
+    scope.value = { ...DEFAULT_SYNC_SCOPE_PREFS, ...(settings.sync ?? {}) }
+  } catch {
+    // 读不到设置就用缺省范围，不阻塞登录与同步面板。
+  }
+}
+
+async function toggleScope(key: keyof SyncScopePrefs, value: boolean) {
+  const previous = scope.value
+  scope.value = { ...scope.value, [key]: value }
+  scopeSaving.value = true
+  try {
+    const saved = await window.api.settings.set({ sync: { [key]: value } })
+    if (saved?.sync) scope.value = { ...DEFAULT_SYNC_SCOPE_PREFS, ...saved.sync }
+  } catch {
+    scope.value = previous
+    message.error('保存同步范围失败')
+  } finally {
+    scopeSaving.value = false
+  }
+}
 
 async function loadStatus() {
   error.value = ''
@@ -96,14 +124,42 @@ async function run() {
   }
 }
 
-onMounted(loadStatus)
+onMounted(() => {
+  void loadStatus()
+  void loadScope()
+})
 </script>
 
 <template>
   <n-space vertical :size="12">
     <n-alert type="info" :bordered="false">
-      同步内容只有设置与站点规则；书库正文、API Key、书签与批注都不上云。令牌只存在本机，不进同步数据包。
+      设置与站点规则始终同步；下方开启的范围也会同步（只在你自己的同步端点之间传输）。书库正文、API Key 与令牌永远不上云。
     </n-alert>
+
+    <div class="sync-scope" aria-label="额外同步范围">
+      <div class="sync-scope__title">额外同步范围</div>
+      <n-checkbox
+        :checked="scope.progress"
+        :disabled="scopeSaving"
+        @update:checked="(value: boolean) => toggleScope('progress', value)"
+      >
+        阅读进度（本地书位置、网页阅读位置）
+      </n-checkbox>
+      <n-checkbox
+        :checked="scope.bookmarks"
+        :disabled="scopeSaving"
+        @update:checked="(value: boolean) => toggleScope('bookmarks', value)"
+      >
+        书签
+      </n-checkbox>
+      <n-checkbox
+        :checked="scope.annotations"
+        :disabled="scopeSaving"
+        @update:checked="(value: boolean) => toggleScope('annotations', value)"
+      >
+        划线与批注
+      </n-checkbox>
+    </div>
 
     <n-alert v-if="error" type="error" :bordered="false" :title="errorTitle">{{ error }}</n-alert>
 
@@ -151,6 +207,17 @@ onMounted(loadStatus)
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.sync-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sync-scope__title {
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .sync-status__account {

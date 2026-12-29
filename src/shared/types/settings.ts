@@ -100,6 +100,28 @@ export interface AutoUpdateCheckPrefs {
   lastSummary: string
 }
 
+/**
+ * 云同步的额外范围（设置与站点规则始终同步，不由这里控制）。
+ *
+ * 书签是 `kind: 'bookmark'` 的标注，批注/划线是 `kind: 'highlight'`（含备注），
+ * 拆成两个开关让读者可以只同步划线不同步书签。读书内容本身永远不上云。
+ * 这是本机隐私选择，不进同步包。
+ */
+export interface SyncScopePrefs {
+  /** 同步本地书阅读进度与网页阅读模式的位置。 */
+  progress: boolean
+  /** 同步书签。 */
+  bookmarks: boolean
+  /** 同步划线与批注（含 AI 备注）。 */
+  annotations: boolean
+}
+
+export const DEFAULT_SYNC_SCOPE_PREFS: SyncScopePrefs = {
+  progress: true,
+  bookmarks: true,
+  annotations: true,
+}
+
 export interface Settings {
   libraryPath: string
   baseUrl: string
@@ -154,6 +176,8 @@ export interface Settings {
   imaUnreadable?: boolean
   /** 选定的 ima 知识库（非凭据，可直接下发）；空串表示只用笔记检索。 */
   imaKnowledgeBaseId?: string
+  /** 云同步额外范围；主进程始终补齐，缺省按 DEFAULT_SYNC_SCOPE_PREFS（三项都开）。 */
+  sync?: SyncScopePrefs
 }
 
 export interface SettingsUpdate {
@@ -201,6 +225,8 @@ export interface SettingsUpdate {
   imaApiKey?: string
   /** 选定的 ima 知识库 ID；空字符串表示只用笔记检索。 */
   imaKnowledgeBaseId?: string
+  /** 只合并提交的字段；非法值逐项回退当前有效值。 */
+  sync?: Partial<SyncScopePrefs>
 }
 
 export const AI_PROMPT_KINDS: readonly AiPromptKind[] = [

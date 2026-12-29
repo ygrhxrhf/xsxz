@@ -464,7 +464,7 @@
 
 ## 账号与云同步
 
-账号只用于「把设置与站点规则同步到自己的云端」。**书库正文、API Key、书签与批注不上云。**
+账号用于「把设置与站点规则同步到自己的云端」。用户可在同步面板开启额外范围，把阅读进度、书签、批注同步到自己的同步端点；**书库正文、API Key 与令牌永远不上云**。
 
 | 频道 | 方向 | 请求 | 响应 |
 |---|---|---|---|
@@ -476,8 +476,12 @@
 - 未登录也能用全部功能；`signedIn` 为 false 时 `sync.run` 返回「未登录」的中文提示，不做静默上传。
 - 项目没有自营同步服务：`endpoint` 必填，必须是 http(s) 绝对地址且不带账号密码；旧版本写入的占位地址 `https://sync.spbf.app` 视为未配置，`sync.run` 返回「同步端点未配置」并提示重新登录。
 - 令牌只存在本机（`safeStorage` 加密，与 `apiKeyEnc` 同一条路径），**不写入同步数据包，也不返回给渲染层**。
-- 同步数据包 `SyncBundle` 只含设置白名单字段与站点规则；任一字段含凭据形状（Key / token / password）时在主进程被剔除。云端返回的设置同样按白名单过滤，`baseUrl` / `model` / `libraryPath` 等白名单外字段不会写回本机。
-- 拉回的设置经与设置页相同的 `updateSettings` 落盘并触发概览、阅读跟随与代理联动；设置或任一规则写盘失败时 `sync.run` 返回 `{ ok: false, message }`，不报成功。
+- 同步数据包 `SyncBundle` 必含设置白名单字段与站点规则；任一字段含凭据形状（Key / token / password）时在主进程被剔除。云端返回的设置同样按白名单过滤，`baseUrl` / `model` / `libraryPath` 等白名单外字段不会写回本机。
+- 额外同步范围由 `Settings.sync` 控制：`progress`（本地书阅读进度 + 网页阅读位置）、`bookmarks`（书签）、`annotations`（划线与批注），三项默认开启，可在同步面板逐项关闭；该设置本身是本机隐私选择，不进同步包。关闭的范围既不上传也不写回。
+- `SyncBundle` 额外字段均可选：`progress`（`{ bookId, progress }[]`）、`webProgress`（`{ url, paragraphIndex, scrollRatio, updatedAt }[]`）、`annotations`（`{ bookId, item: Annotation }[]`）、`webAnnotations`（`WebAnnotation[]`）。云端返回的额外数据逐条校验，形状不对的丢弃；合并按 `updatedAt`（旧数据回退 `createdAt`）取较新的一份。
+- 额外数据写回只作用本机已有的书与章节（不凭空造书），标注按 id 合并进各书 `annotations.json`，网页标注合并进 `web-annotations.json`，网页阅读位置合并进 `browse-state.json`。
+- 拉回的设置经与设置页相同的 `updateSettings` 落盘并触发概览、阅读跟随与代理联动；设置、任一规则或任一额外数据写盘失败时 `sync.run` 返回 `{ ok: false, message }`，不报成功。`SyncResult.pushed` / `pulled` 计数包含额外数据条目。
+- 注意：当前不做删除墓碑，一端删除的书签/标注在另一端下次同步时会重新出现，需在两端都删除。
 - `sync.signOut` 只清本机令牌，不动云端已存的数据。
 - 登录与同步状态落盘在 `%APPDATA%/spbf/sync-account.json`（与 `settings.json` 同目录）。
 

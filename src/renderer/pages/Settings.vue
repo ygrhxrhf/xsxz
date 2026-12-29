@@ -1880,7 +1880,7 @@ onMounted(async () => {
       <n-divider style="margin:20px 0 12px" title-placement="left">规则市场</n-divider>
       <RuleMarketPanel />
 
-      <!-- 账号与云同步：只同步设置与站点规则，正文与 API Key 不上云。 -->
+      <!-- 账号与云同步：设置与站点规则始终同步，阅读进度/书签/批注按面板开关同步；正文与 API Key 不上云。 -->
       <n-divider style="margin:20px 0 12px" title-placement="left">账号与云同步</n-divider>
       <SyncPanel />
 

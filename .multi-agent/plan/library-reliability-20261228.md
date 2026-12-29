@@ -11,7 +11,7 @@
 - [x] 3. 可恢复备份。验：`npx vitest run src/main/backup.test.ts src/main/autoBackup.test.ts` → 有缺损时不报告成功、不轮换。
 - [x] 4. 书库核对与修复。验：`npx vitest run src/main/quality.test.ts src/renderer/pages/Library` 及新增定向用例 → 缺文件、异常章节可定位和修复。
 - [x] 5. 书库、导入与长书阅读体验。验：`npx vitest run src/main/import src/renderer/pages/Library src/renderer/pages/Reader --maxWorkers=2` 及新增定向用例 → 核对目录、分章与交互。
-- [ ] 6. AI 阅读与同步。验：`npx vitest run src/main/syncCloud src/main/aiMonthlyBudget src/renderer/pages/Library --maxWorkers=2` 及新增定向用例 → 确认剧透边界、使用量与同步回写。
+- [x] 6. AI 阅读与同步。验：`npx vitest run src/main/syncCloud src/main/aiMonthlyBudget src/renderer/pages/Library --maxWorkers=2` 及新增定向用例 → 确认剧透边界、使用量与同步回写。
 - [ ] 7. 集成验证与交接。验：`npm run typecheck && npm test -- --maxWorkers=2 && npm run lint && npm run build`、`xvfb-run -a npm run e2e:ci`、两页八章 Electron、`git diff --check`、`npm run plan:status` → 记录结果和基线差异。
 
 ## 边界与断点
@@ -29,3 +29,5 @@
 - 5. 批量导入 TXT / EPUB / 文件夹：新增 LibraryImport 面板（多选、文件夹递归收集、逐本预览编码 / 章数 / 前 12 章目录 / 400 字样本、TXT 指定编码与整本一章、已在书库自动排除、本次跳过 AI、可停止后续）。`importTxt` / `importEpub` 支持 previewOnly（不建书、不落图片、不调 AI）、expectedId 校验文件未变更、existing 区分重复导入；主进程 IPC 在 preview / existing / skipAi 时不再触发概览与封面。定向新增 14 项（dialog 4、import IPC 7、LibraryImport UI 3），计划指定 suites 566 项通过；typecheck、format:changed 通过，lint 仅有存量 warning。Electron 手测留到第 7 步 build 后一起做。
 
 - 6a. 云同步先修基础（第 6 步其余未动）：去掉占位默认端点，`sync.signIn` 要求用户自己的 http(s) 端点，旧 `sync.spbf.app` 视为未配置；主进程接上 `applyRemoteSettings`（与设置页同一 `updateSettings` 路径 + 概览/阅读跟随/代理联动）；云端设置按白名单过滤，写回设置或任一规则失败时 `sync.run` 返回失败而不是成功；书库恢复期间拒绝同步。同步/规则/面板/契约定向 84 项通过，第 6 步计划 suites 71 项通过，typecheck、lint、format:changed 通过。阅读进度、书签、批注仍默认不同步，是否开启等用户确认。
+
+- 6b. 用户选 C（进度+书签+批注全部开启）。新增 `Settings.sync = { progress, bookmarks, annotations }`（缺省三项都开，本机隐私开关不进同步包）；`SyncBundle` 增加可选 `progress` / `webProgress` / `annotations` / `webAnnotations`，云端回包逐条校验并按范围过滤；按 `updatedAt`（旧数据回退 `createdAt`）取新合并；`Annotation` / `WebAnnotation` 增加可选 `updatedAt`；主进程 `syncReading.ts` 收集本地数据并把云端拉回的写入 `book.json` 进度（保留原时间戳）、`annotations.json`、`web-annotations.json`、`browse-state.json`，只写本机已有的书与章，写盘失败并入 `sync.run` 失败提示；SyncPanel 增加三个范围开关（保存失败回滚）；更新 IPC 契约、磁盘 schema、需求说明、能力清单。已知边界：不做删除墓碑，一端删除的标注在另一端下次同步会再出现。定向新增：syncCloud 6、syncReading 6、ruleMarket 4、settings 2、SyncPanel 2；同步相关 191 项通过，第 6 步计划 suites 76 项通过，typecheck、lint、format:changed 通过。

@@ -918,3 +918,30 @@ describe('normalizeReaderPrefs 排版扩展字段（P4）', () => {
     expect(normalizeReaderPrefs({ customFontName: 42 }).customFontName).toBeUndefined()
   })
 })
+
+describe('云同步额外范围（Settings.sync）', () => {
+  it('缺省三项都开，合法 false 保留，非法值逐项回退', async () => {
+    const { normalizeSyncScopePrefs } = await import('./settings')
+    const { DEFAULT_SYNC_SCOPE_PREFS } = await import('../shared/types')
+    expect(normalizeSyncScopePrefs(undefined)).toEqual({ progress: true, bookmarks: true, annotations: true })
+    expect(DEFAULT_SYNC_SCOPE_PREFS).toEqual({ progress: true, bookmarks: true, annotations: true })
+    expect(normalizeSyncScopePrefs({ progress: false, bookmarks: 'no', annotations: 0 })).toEqual({
+      progress: false,
+      bookmarks: true,
+      annotations: true,
+    })
+  })
+
+  it('getSettings 补齐 sync，updateSettings 只改提交的开关并落盘', async () => {
+    expect((await getSettings()).sync).toEqual({ progress: true, bookmarks: true, annotations: true })
+    await updateSettings({ sync: { bookmarks: false } })
+    expect((await getSettings()).sync).toEqual({ progress: true, bookmarks: false, annotations: true })
+    await updateSettings({ sync: { progress: false, annotations: false } })
+    expect((await getSettings()).sync).toEqual({ progress: false, bookmarks: false, annotations: false })
+    // 非法值不覆盖已有开关
+    await updateSettings({ sync: { bookmarks: 'yes' } as never })
+    expect((await getSettings()).sync).toEqual({ progress: false, bookmarks: false, annotations: false })
+    const disk = JSON.parse(await readFile(SETTINGS_FILE, 'utf-8'))
+    expect(disk.sync).toEqual({ progress: false, bookmarks: false, annotations: false })
+  })
+})

@@ -144,6 +144,7 @@ import {
   createAccountStore,
   createSafeStorageCredentialStore,
 } from './ruleMarketIpc'
+import { applyRemoteSyncExtras, collectLocalSyncExtras } from './syncReading'
 import {
   registerCraftIpc,
   createCraftFetch,
@@ -554,6 +555,8 @@ function registerIpc(): void {
       if (remoteSettings.proxy) await applySavedProxy()
     },
     isLibraryRestoring,
+    readSyncExtras: collectLocalSyncExtras,
+    applySyncExtras: applyRemoteSyncExtras,
     credentials: createSafeStorageCredentialStore(),
     account: createAccountStore(),
   })

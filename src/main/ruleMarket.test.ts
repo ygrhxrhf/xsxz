@@ -33,7 +33,7 @@ import {
   registerRuleMarketIpc,
   type RuleMarketIpcDeps,
 } from './ruleMarketIpc'
-import { parseSyncBundle } from './syncCloud'
+import { parseSyncBundle, type SyncExtras } from './syncCloud'
 
 describe('normalizeMarketHost', () => {
   it('小写、去掉一层 www，并接受 URL 形态', () => {
@@ -603,5 +603,157 @@ describe('registerRuleMarketIpc', () => {
     expect(res.message).toContain('恢复')
     expect(state.pushed).toHaveLength(0)
     expect(state.appliedSettings).toEqual([])
+  })
+
+  it('sync.run 按设置里的同步范围上传并写回额外数据', async () => {
+    const localExtras: SyncExtras = {
+      progress: [
+        { bookId: 'book1', progress: { chapterId: 'c1', scrollRatio: 0.5, updatedAt: '2026-03-01T00:00:00.000Z' } },
+      ],
+      annotations: [
+        {
+          bookId: 'book1',
+          item: { id: 'bm', bookId: 'book1', chapterId: 'c1', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-03-01T00:00:00.000Z' },
+        },
+        {
+          bookId: 'book1',
+          item: { id: 'hl', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '摘录', createdAt: '2026-03-01T00:00:00.000Z' },
+        },
+      ],
+    }
+    const remoteExtras = {
+      progress: [
+        { bookId: 'book1', progress: { chapterId: 'c2', scrollRatio: 0.8, updatedAt: '2026-04-01T00:00:00.000Z' } },
+      ],
+      annotations: [
+        {
+          bookId: 'book1',
+          item: { id: 'hl2', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '云端', createdAt: '2026-04-01T00:00:00.000Z' },
+        },
+        {
+          bookId: 'book1',
+          item: { id: 'bm2', bookId: 'book1', chapterId: 'c1', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-04-01T00:00:00.000Z' },
+        },
+      ],
+    }
+    const readSyncExtras = vi.fn(async () => localExtras)
+    const applySyncExtras = vi.fn(async () => [] as string[])
+    const { deps, state } = makeDeps({
+      readSettings: async () => ({ sync: { progress: true, bookmarks: false, annotations: true } }),
+      readSyncExtras,
+      applySyncExtras,
+      transport: async (input) => {
+        state.pushed.push(input)
+        return {
+          bundle: parseSyncBundle({
+            version: 1,
+            updatedAt: '2026-04-01T00:00:00.000Z',
+            settings: {},
+            rules: [],
+            ...remoteExtras,
+          }),
+          message: '',
+        }
+      },
+    })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const res = (await handlers.get('sync.run')!()) as {
+      ok: boolean
+      result: { pushed: number; pulled: number }
+    }
+
+    expect(res.ok).toBe(true)
+    expect(readSyncExtras).toHaveBeenCalledWith({ progress: true, bookmarks: false, annotations: true })
+    const uploaded = (state.pushed[0] as { bundle: Record<string, unknown> }).bundle
+    // 书签关闭：书签既不上传也不在写回列表中
+    expect((uploaded.annotations as Array<{ item: { id: string } }>).map((entry) => entry.item.id)).toEqual(['hl'])
+    expect(uploaded.progress).toHaveLength(1)
+    expect(applySyncExtras).toHaveBeenCalledWith(
+      expect.objectContaining({
+        progress: remoteExtras.progress,
+        annotations: [remoteExtras.annotations[0]],
+      }),
+      { progress: true, bookmarks: false, annotations: true },
+    )
+    // 1 进度 + 1 划线上传；云端 1 进度 + 1 划线拉回
+    expect(res.result.pushed).toBe(2)
+    expect(res.result.pulled).toBe(2)
+  })
+
+  it('sync.run 全部范围关闭时不上传也不写回额外数据', async () => {
+    const readSyncExtras = vi.fn(async () => ({
+      progress: [{ bookId: 'book1', progress: { chapterId: 'c1', scrollRatio: 0.5, updatedAt: '2026-03-01T00:00:00.000Z' } }],
+    }))
+    const applySyncExtras = vi.fn(async () => [] as string[])
+    const { deps, state } = makeDeps({
+      readSettings: async () => ({ sync: { progress: false, bookmarks: false, annotations: false } }),
+      readSyncExtras,
+      applySyncExtras,
+      transport: async (input) => {
+        state.pushed.push(input)
+        return {
+          bundle: parseSyncBundle({
+            version: 1,
+            updatedAt: '2026-04-01T00:00:00.000Z',
+            settings: {},
+            rules: [],
+            progress: [{ bookId: 'book1', progress: { chapterId: 'c9', scrollRatio: 0.9, updatedAt: '2026-04-01T00:00:00.000Z' } }],
+          }),
+          message: '',
+        }
+      },
+    })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const res = (await handlers.get('sync.run')!()) as { ok: boolean; result: { pulled: number; pushed: number } }
+
+    expect(res.ok).toBe(true)
+    expect(readSyncExtras).toHaveBeenCalledWith({ progress: false, bookmarks: false, annotations: false })
+    expect((state.pushed[0] as { bundle: Record<string, unknown> }).bundle.progress).toBeUndefined()
+    expect(applySyncExtras).not.toHaveBeenCalled()
+    expect(res.result.pulled).toBe(0)
+    expect(res.result.pushed).toBe(0)
+  })
+
+  it('sync.run 额外数据写回失败或读取失败时如实报失败', async () => {
+    const { deps: depsRead, state } = makeDeps({
+      readSyncExtras: async () => {
+        throw new Error('书库目录不可读')
+      },
+    })
+    const handlers = registerHandlers(depsRead)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const readFail = (await handlers.get('sync.run')!()) as { ok: boolean; message: string }
+    expect(readFail.ok).toBe(false)
+    expect(readFail.message).toContain('书库目录不可读')
+    expect(state.pushed).toHaveLength(0)
+
+    const { deps: depsApply } = makeDeps({
+      applySyncExtras: async () => ['标注（book1）：磁盘已满'],
+      transport: async (input) => {
+        state.pushed.push(input)
+        return {
+          bundle: parseSyncBundle({
+            version: 1,
+            updatedAt: '2026-04-01T00:00:00.000Z',
+            settings: {},
+            rules: [],
+            annotations: [
+              {
+                bookId: 'book1',
+                item: { id: 'hl', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '摘录', createdAt: '2026-04-01T00:00:00.000Z' },
+              },
+            ],
+          }),
+          message: '',
+        }
+      },
+    })
+    const handlers2 = registerHandlers(depsApply)
+    await handlers2.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const applyFail = (await handlers2.get('sync.run')!()) as { ok: boolean; message: string }
+    expect(applyFail.ok).toBe(false)
+    expect(applyFail.message).toContain('磁盘已满')
   })
 })

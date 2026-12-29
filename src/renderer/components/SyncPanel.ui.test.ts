@@ -6,8 +6,8 @@ import type { SyncAccountState, SyncResult } from '@shared/types'
 import SyncPanel from './SyncPanel.vue'
 
 /**
- * 账号与云同步面板：登录状态、登录/退出、同步结果摘要。
- * 同步内容边界（只同步设置与站点规则）由主进程 `syncCloud.test.ts` 把关，
+ * 账号与云同步面板：登录状态、登录/退出、同步结果摘要与额外同步范围开关。
+ * 同步内容边界（设置/站点规则 + 可选的进度/书签/批注）由主进程 `syncCloud.test.ts` 把关，
  * 这里只钉界面行为与错误呈现。
  */
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -20,7 +20,11 @@ interface ApiOverrides {
   signIn?: ReturnType<typeof vi.fn>
   signOut?: ReturnType<typeof vi.fn>
   run?: ReturnType<typeof vi.fn>
+  settingsGet?: ReturnType<typeof vi.fn>
+  settingsSet?: ReturnType<typeof vi.fn>
 }
+
+const DEFAULT_SCOPE = { progress: true, bookmarks: true, annotations: true }
 
 function installApi(overrides: ApiOverrides = {}) {
   const api = {
@@ -32,6 +36,14 @@ function installApi(overrides: ApiOverrides = {}) {
         ok: true,
         result: { ok: true, updatedAt: '2026-11-07 10:00:00', pushed: 3, pulled: 5, message: '' } as SyncResult,
       })),
+    },
+    settings: {
+      get: overrides.settingsGet ?? vi.fn(async () => ({ sync: { ...DEFAULT_SCOPE } })),
+      set:
+        overrides.settingsSet ??
+        vi.fn(async (update: { sync?: Partial<typeof DEFAULT_SCOPE> }) => ({
+          sync: { ...DEFAULT_SCOPE, ...(update.sync ?? {}) },
+        })),
     },
   }
   Object.defineProperty(window, 'api', { configurable: true, value: api })
@@ -55,6 +67,10 @@ function buttonByText(text: string): HTMLButtonElement | undefined {
 
 function inputs(): HTMLInputElement[] {
   return [...document.querySelectorAll('input')]
+}
+
+function scopeCheckboxes(): HTMLElement[] {
+  return [...document.querySelectorAll('.sync-scope [role="checkbox"]')] as HTMLElement[]
 }
 
 afterEach(() => {
@@ -212,5 +228,45 @@ describe('SyncPanel（账号与云同步）', () => {
 
     expect(document.body.textContent).toContain('读取登录状态失败：磁盘不可读')
     app.unmount()
+  })
+
+  it('显示额外同步范围开关并回显已保存的设置', async () => {
+    installApi({
+      settingsGet: vi.fn(async () => ({ sync: { progress: true, bookmarks: false, annotations: true } })),
+    })
+    const app = await mountPanel()
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('额外同步范围')
+    expect(text).toContain('阅读进度')
+    expect(text).toContain('书签')
+    expect(text).toContain('划线与批注')
+    const checkboxes = scopeCheckboxes()
+    expect(checkboxes).toHaveLength(3)
+    expect(checkboxes.map((box) => box.getAttribute('aria-checked'))).toEqual(['true', 'false', 'true'])
+    app.unmount()
+  })
+
+  it('切换同步范围会保存到设置，保存失败则回滚', async () => {
+    const api = installApi()
+    const app = await mountPanel()
+
+    const checkboxes = scopeCheckboxes()
+    checkboxes[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick(); await flush(); await nextTick()
+    expect(api.settings.set).toHaveBeenCalledWith({ sync: { bookmarks: false } })
+    expect(scopeCheckboxes()[1]!.getAttribute('aria-checked')).toBe('false')
+    app.unmount()
+
+    document.body.innerHTML = ''
+    const failingSet = vi.fn(async () => { throw new Error('写盘失败') })
+    installApi({ settingsSet: failingSet })
+    const app2 = await mountPanel()
+    scopeCheckboxes()[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick(); await flush(); await nextTick()
+    expect(failingSet).toHaveBeenCalledWith({ sync: { progress: false } })
+    expect(scopeCheckboxes()[0]!.getAttribute('aria-checked')).toBe('true')
+    expect(document.body.textContent).toContain('保存同步范围失败')
+    app2.unmount()
   })
 })

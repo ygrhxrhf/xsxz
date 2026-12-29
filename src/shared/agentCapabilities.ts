@@ -1294,7 +1294,7 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['disk'],
     params: obj(),
     result: '{ ok: true; result: SyncResult } 或 { ok: false, message }',
-    description: '把设置快照与站点规则同步到云端并拉回云端版本；书库正文与 API Key 不参与同步，需先 dryRun。',
+    description: '把设置快照、站点规则及用户开启的阅读进度/书签/批注同步到云端并拉回云端版本；书库正文与 API Key 不参与同步，需先 dryRun。',
     coreToolset: false,
   },
 

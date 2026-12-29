@@ -364,6 +364,8 @@
 
 `tags` 与 `color` 均可选，旧文件缺字段即无标签 / 默认黄色（`yellow`），无需迁移。`tags` 是 `#tag` 去 `#` 后的小写词（最多 50 个、每个 32 字符），读盘与写入都归一化去重；`color` 只接受 `yellow` / `green` / `blue` / `red` / `purple` 白名单，脏值丢弃。
 
+`updatedAt` 可选：新增与修改标注时写入（ISO 8601），旧数据缺省时按 `createdAt` 比较；仅用于云同步按更新时间合并冲突。
+
 ---
 
 ## web-annotations.json
@@ -372,7 +374,7 @@
 
 旧版把文件放在 `userData` 根目录（与 `web-shelf.json`、`browse-state.json` 同级）。首次读盘时若书库根目录没有此文件而旧位置有，就一次性迁移：内容落到书库根目录成功后删除旧文件；写失败则旧文件保留，下次再迁。书库根目录已有文件时以新位置为准，不动旧文件。
 
-与 `annotations.json` 的唯一差别是归属键：本地标记挂书库 `bookId` + 章节 `chapterId`，网页阅读模式没有书库条目，改用**规范化章节地址** `url`（`canonicalizeUrl` 归一，与 `browse-state.json` 的阅读位置同键）。坐标空间、`excerpt` 漂移校正、`noteSource` 语义与 `annotations.json` 完全一致。
+与 `annotations.json` 的唯一差别是归属键：本地标记挂书库 `bookId` + 章节 `chapterId`，网页阅读模式没有书库条目，改用**规范化章节地址** `url`（`canonicalizeUrl` 归一，与 `browse-state.json` 的阅读位置同键）。坐标空间、`excerpt` 漂移校正、`noteSource` 语义与 `annotations.json` 完全一致；`updatedAt` 同样可选，用于云同步合并。
 
 ```json
 {
@@ -598,6 +600,7 @@
 - `browse-state.json` 另存 `readingByUrl`：按 `canonicalizeUrl` 归一后的网页地址映射到阅读模式的 `{ paragraphIndex, scrollRatio, updatedAt }`，最多 200 条（超出按 `updatedAt` 淘汰最旧）。缺这个字段或条目非法时按无位置读取，不影响 `last` 与 `zoomByHost`。
 - 同级 `mirror-state.json` 保存最近一次整站镜像任务（`MirrorProgress`：种子地址、状态、已下/跳过/失败/总数、已扫描页数、发现阶段的书目计划 `plan` 与逐本结果），不属于书库备份。`plan` 让取消或进程中断后能从同一列表页继续；书是否已入库以书库为准，文件里不存「已下过」快照。缺失或损坏时按无历史任务读取，不影响镜像功能；读到遗留的 `running` 时启动阶段降级为 `cancelled` 并标 `interrupted`（界面据 `plan` 与逐本 `results` 决定是否给「继续上次」，该字段只作展示）。写入走原子写：这个文件的唯一用途就是崩溃后续跑，截断的 JSON 等于丢掉整份 `plan`。
 - `settings.json` 的 `webReading` 保存网页阅读模式偏好：`autoSpeed` 为 1–5 的整数（默认 3，越界夹紧、非数值回退默认），`autoPage` 为布尔值（默认 `true`），`columns` 为翻页模式的栏数（`1` 单栏 / `2` 双栏，默认 1；其它值回退 1）。缺失或损坏时补默认，不丢弃其他设置。 `pageMargin` 为页边距档位（`narrow` / `normal` / `wide`，默认 `normal`；非法回退 `normal`），只作用阅读覆层的非分栏排版。
+- `settings.json` 的 `sync` 保存额外同步范围 `{ progress, bookmarks, annotations }`，三项缺省均为 `true`，逐项只认布尔值、非法回退当前有效值；该字段只留在本机，不进同步包。
 - `autoBackup.destDir` 为空表示关闭；主进程启动时距上次成功满七天则创建 `spbf-auto-*.zip`，仅保留最近五份自动备份。旧设置缺失时按关闭读取。备份包不含设置与 API Key。
 - `autoUpdateCheck` 保存自动追更偏好：`enabled` 默认 `true`，`intervalHours` 为 1–720 的整数小时（默认 24，越界夹紧、非数值回退）。`lastCheckedAt` 为空或时间戳损坏都视为到期，不会永久不再检查；`lastSummary` 是上次检查的中文摘要，供书库页展示。下载任务在跑、书库正在恢复或已有批量检查时不写时间戳，留给下次启动重试。只检查 `importType === 'download'` 且带 `sourceUrl` 的书；检查会把新章直接补下来。
 - `coverGen` 保存 AI 封面生成偏好：`enabled`（默认 `true`）与 `autoOnImport`（默认 `true`）只接受布尔值；`baseUrl` 只接受 http(s) 并去掉尾部斜杠，留空或非法即「沿用 AI 的地址」；`model` 为非空字符串（默认 `gpt-image-1`，超长截断到 100 字符）；`size` 只接受 `1024x1536` / `1024x1024` / `768x1024`（默认 `1024x1536`）；`style` 默认给一段竖版构图说明，超长截断到 200 字符。保存时逐字段合并，非法值回退**当前有效值**而不是默认值。图片 Key 可选 `coverGenApiKeyEnc`（`coverGenApiKey` 提交后加密落盘，空串清除），未配置时回退 AI 的 `apiKeyEnc`；两者都只在主进程解密，`getSettings` 只回 `coverGenKeyConfigured` 布尔。图片请求只发提示词（书名/题材/梗概），不带正文全文；本字段只影响封面，不影响其他 AI 功能。
@@ -674,7 +677,7 @@
 - `account` 与 `endpoint` 是明文的登录状态；`tokenEnc` 是 `safeStorage` 加密后的令牌，**只在主进程可解**，不返回渲染层、不写进同步数据包。
 - `endpoint` 必须是用户自己的 http(s) 服务地址，没有内置默认值；旧文件里的 `https://sync.spbf.app` 视为未配置。
 - `sync.signOut` 只清本机令牌与登录状态，不动云端已存的数据。
-- 同步数据包 `SyncBundle` 只含设置白名单字段与站点规则；任一字段名带凭据形状（Key / token / password / `*Enc`）时在主进程被剔除。书库正文、批注、书签一律不上云。
+- 同步数据包 `SyncBundle` 必含设置白名单字段与站点规则；用户开启额外范围后还会带阅读进度、书签与批注。任一字段名带凭据形状（Key / token / password / `*Enc`）时在主进程被剔除。书库正文与 API Key 永远不上云。
 
 ---
 

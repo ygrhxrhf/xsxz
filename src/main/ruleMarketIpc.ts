@@ -1,7 +1,14 @@
 import { app, safeStorage } from 'electron'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { RuleMarketEntry, RuleMarketSource, SiteRule, SyncAccountState, SyncBundle } from '../shared/types'
+import type {
+  RuleMarketEntry,
+  RuleMarketSource,
+  SiteRule,
+  SyncAccountState,
+  SyncBundle,
+  SyncScopePrefs,
+} from '../shared/types'
 import { atomicWriteText } from './atomicFile'
 import {
   localRuleToMarketEntry,
@@ -9,7 +16,16 @@ import {
   mergeMarketEntries,
   parseMarketListing,
 } from './ruleMarket'
-import { buildSyncBundle, parseSyncBundle, stripCredentialFields } from './syncCloud'
+import { normalizeSyncScopePrefs } from './settings'
+import {
+  buildSyncBundle,
+  countSyncExtras,
+  filterExtrasByScope,
+  getSyncExtras,
+  parseSyncBundle,
+  stripCredentialFields,
+  type SyncExtras,
+} from './syncCloud'
 
 /**
  * 规则市场与账号同步的 IPC 注册。
@@ -84,6 +100,16 @@ export interface RuleMarketIpcDeps {
   transport?: SyncTransport
   /** 书库恢复期间拒绝同步写回（与设置页同一条守卫）。 */
   isLibraryRestoring?(): boolean
+  /**
+   * 读取本机额外同步数据（阅读进度、书签、批注），按用户开启的范围过滤。
+   * 返回的数据会随同步包上传，调用方只需返回本地数据。
+   */
+  readSyncExtras?(scope: SyncScopePrefs): Promise<SyncExtras>
+  /**
+   * 把云端拉回的额外同步数据写回本机（已按范围过滤的形状，但仍需过滤）。
+   * 返回失败原因列表；空数组表示全部成功。
+   */
+  applySyncExtras?(remote: SyncExtras, scope: SyncScopePrefs): Promise<string[]>
 }
 
 /**
@@ -393,8 +419,17 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
       }
 
       const settings = await deps.readSettings()
+      const scope = normalizeSyncScopePrefs((settings as { sync?: unknown } | null)?.sync)
       const rules = await deps.listLocalRules().catch(() => [])
-      const bundle = buildSyncBundle(settings, rules)
+      let extras: SyncExtras = {}
+      if (deps.readSyncExtras) {
+        try {
+          extras = filterExtrasByScope(await deps.readSyncExtras(scope), scope)
+        } catch (error) {
+          return { ok: false, message: `读取本机同步数据失败：${errorMessage(error)}` }
+        }
+      }
+      const bundle = buildSyncBundle(settings, rules, undefined, extras)
 
       // 兜底再剔一次凭据形状：同步包是唯一出境的数据，不能带任何 Key 或令牌。
       const safeBundle: SyncBundle = {
@@ -422,12 +457,22 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
           failures.push(`规则 ${rule.host}：${errorMessage(error)}`)
         }
       }
+      const remoteExtras = filterExtrasByScope(getSyncExtras(remote), scope)
+      if (deps.applySyncExtras && countSyncExtras(remoteExtras) > 0) {
+        try {
+          failures.push(...(await deps.applySyncExtras(remoteExtras, scope)))
+        } catch (error) {
+          failures.push(`阅读数据：${errorMessage(error)}`)
+        }
+      }
       if (failures.length > 0) {
         return { ok: false, message: `云端内容没有完全写回本机：${failures.join('；')}` }
       }
 
-      const pulled = remote.rules.length + Object.keys(remote.settings).length
-      const pushed = safeBundle.rules.length + Object.keys(safeBundle.settings).length
+      const pulled =
+        remote.rules.length + Object.keys(remote.settings).length + countSyncExtras(remoteExtras)
+      const pushed =
+        safeBundle.rules.length + Object.keys(safeBundle.settings).length + countSyncExtras(getSyncExtras(safeBundle))
       return {
         ok: true,
         result: {

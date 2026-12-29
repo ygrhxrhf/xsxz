@@ -1085,6 +1085,24 @@ export async function setProgress(bookId: string, progress: ReadingProgress): Pr
   })
 }
 
+/**
+ * 把云端同步回来的阅读进度写回本机：只在章节仍存在、且云端比本机新时覆盖，
+ * 保留云端原始的 updatedAt（否则每次同步都会把时间戳刷成现在，覆盖掉别的设备更新记录）。
+ * 返回是否真的写了盘。
+ */
+export async function mergeProgress(bookId: string, progress: ReadingProgress): Promise<boolean> {
+  return withBookLock(bookId, async () => {
+    const book = await loadBookUnlocked(bookId)
+    if (!book.chapters.some((c) => c.id === progress.chapterId)) return false
+    const localAt = Date.parse(book.progress?.updatedAt ?? '')
+    const remoteAt = Date.parse(progress.updatedAt)
+    if (Number.isFinite(localAt) && Number.isFinite(remoteAt) && localAt >= remoteAt) return false
+    book.progress = { ...progress }
+    await saveBookUnlocked(book)
+    return true
+  })
+}
+
 export async function copyOriginFile(bookId: string, sourcePath: string): Promise<void> {
   await withLibraryWrite(async () => {
     const destDir = join(bookDir(bookId), 'origin')
