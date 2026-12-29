@@ -19,7 +19,7 @@
       - 验：`npx vitest run src/main/library.test.ts src/renderer/pages/Library.ui.contract.test.ts src/renderer/pages/Library.recentWeb.ui.test.ts` → 全过。
 - [x] 5. CI 回归：把两页八章、同名追更、备份验证三条真实流程纳入 `e2e:ci` 或独立必跑脚本，并在 `.github/workflows/ci.yml` 中执行。
       - 验：`node scripts/product-review-e2e.mjs` → 全过；CI 配置包含该命令。
-- [ ] 6. 全量收尾：`npm run typecheck`、`npm test -- --maxWorkers=2`、`npm run lint`、`npm run build`、`npm run format:changed`、`npm run plan:status` 全过；开 PR 并挂自动合并。
+- [x] 6. 全量收尾：`npm run typecheck`、`npm test -- --maxWorkers=2`、`npm run lint`、`npm run build`、`npm run format:changed`、`npm run plan:status` 全过；开 PR 并挂自动合并。
       - 验：`npm run plan:status` 退出码 0；PR CI 必需检查 `test` / `hold-labels` 通过。
 
 ## 不做（显式出范围）
@@ -36,6 +36,6 @@
 
 ## 断点记录
 
-- 状态：第 1～5 项完成，待第 6 项全量收尾。第 1 项：`Library.ui.contract.test.ts` + `Library.recentWeb.ui.test.ts` 19 项通过。第 2 项：`autoTaskBudget.test.ts` 3 项、`settings.test.ts` / `aiMonthlyBudget.test.ts` / `autoTaskBudget.test.ts` 81 项、`coverImage.test.ts` 14 项、`bookOverview.test.ts` + `aiReadingFollow.test.ts` 27 项、`semanticSearch.test.ts` 7 项通过。第 3 项：`ruleMarket.test.ts` 45 项、`SyncPanel.ui.test.ts` 12 项、三份 IPC 契约测试 12 项、`syncCloud.test.ts` + `syncReading.test.ts` 通过。第 4 项：`library.test.ts` + `download.test.ts` + `autoUpdateCheck.test.ts` + 契约与 Library UI 共 7 文件 186 项通过。第 5 项：`npm run e2e:product-review` 11 项真实 Electron 回归全过；`package.json` 的 `e2e:ci` 已串联该脚本；`npm run typecheck` 通过。
+- 状态：全部 6 项完成。第 1 项：`Library.ui.contract.test.ts` + `Library.recentWeb.ui.test.ts` 19 项通过。第 2 项：`autoTaskBudget.test.ts` 3 项、`settings.test.ts` / `aiMonthlyBudget.test.ts` / `autoTaskBudget.test.ts` 81 项、`coverImage.test.ts` 14 项、`bookOverview.test.ts` + `aiReadingFollow.test.ts` 27 项、`semanticSearch.test.ts` 7 项通过。第 3 项：`ruleMarket.test.ts` 45 项、`SyncPanel.ui.test.ts` 12 项、三份 IPC 契约测试 12 项、`syncCloud.test.ts` + `syncReading.test.ts` 通过。第 4 项：`library.test.ts` + `download.test.ts` + `autoUpdateCheck.test.ts` + 契约与 Library UI 共 7 文件 186 项通过。第 5 项：`npm run e2e:product-review` 11 项真实 Electron 回归全过；`package.json` 的 `e2e:ci` 已串联该脚本。第 6 项：`npm run typecheck` 通过；`npm test -- --maxWorkers=2` 296 文件 / 2978 项全过；`npm run lint` 无 error（仅存量 warning）；`npm run build` 通过；`npm run format:changed` 通过；`DISPLAY=:101 npm run e2e:ci` 启动烟囱 11/11 + 产品体检回归 11/11。
 - 下一步第一条命令：`npx vitest run src/renderer/pages/Library.ui.contract.test.ts src/renderer/pages/Library.recentWeb.ui.test.ts`
 - 未验证项：Windows 真机；真实模型账单；真实小说站。
