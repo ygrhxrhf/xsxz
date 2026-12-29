@@ -16,7 +16,6 @@
 | `spbf:auto-update-summary-dismissed` | `pages/Library.vue` | 追更汇总「今天别再弹」 | 一次性 UI 标记，无同步价值 |
 | `spore:reader-realbook-continuous:v1` | `pages/Reader.vue` | 真实书籍连续翻页 / 单页 | 本机版式偏好 |
 | `spbf.aiDrawerWidth` | `pages/Reader.vue` | AI 侧栏宽度 | 与窗口尺寸绑定的本机版式 |
-| `spbf.chatRecallScope` | `pages/readerAssistant.ts` | 聊书引用整本 / 读到这儿 | 本机阅读习惯，不进书库元数据 |
 | `xsxz.mindmap.theme` | `pages/readerMindmapThemes.ts` | 人物图谱主题 | 纯外观 |
 | `spbf.qaContextChips` | `pages/readerQaContext.ts` | 问答参考范围开关 | 纯外观/操作习惯 |
 | `spbf:selection-pinned` | `pages/readerSelection.ts` | 划词气泡钉住与排序 | 纯外观 |

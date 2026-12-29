@@ -767,12 +767,15 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
         const citations: AiCitation[] = []
         // 本轮的一次性越界授权：读者同意后把围栏与目录/检索/记忆/笔记/引用范围一起切到全书。
         let grantedForRun = false
+        // 同一轮首次被拒/超时后不再重复弹卡，后续越界请求直接按拒绝返回。
+        let deniedForRun = false
         let activeFence = fence
         const effectiveScope = (): 'book' | 'progress' => (grantedForRun ? 'book' : recallScope)
         const currentScopeChapterId = (): string => (grantedForRun ? lastReadyChapterId : scopeChapterId)
         const requestAccessForRun = spoilerGateEnabled
           ? async (request: { reason: string; chapterId?: string }) => {
               if (grantedForRun) return 'granted' as const
+              if (deniedForRun) return 'denied' as const
               const chapterTitle = request.chapterId
                 ? ordered.find((chapter) => chapter.id === request.chapterId)?.title
                 : undefined
@@ -792,6 +795,8 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
                   fallbackChapterId: args.chapterId,
                   loadBody,
                 })
+              } else {
+                deniedForRun = true
               }
               return decision
             }

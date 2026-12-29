@@ -33,6 +33,7 @@
       follow.json          # 自动追剧的队列与进度真源，见「ai/follow.json」
       monthly-usage.json   # 每书每月自动任务额度与预留
       semantic-settings.json # 本书语义索引启用状态；默认关闭
+      spoiler-policy.json  # 本书防剧透策略 v1（recallScope: book | progress）；缺失按 progress
       semantic-index.json  # 可重建的已读原文向量缓存
       resume-card.json     # 手动生成的断点续读卡缓存
       timeline.json        # 随记忆更新写入的人物与伏笔变化
@@ -53,7 +54,7 @@
 
 `reading-frontier.json` v1 保存 `legacyConfirmed`、按章节 ID 的 `{paragraphIndex, characterOffset, bodyHash, updatedAt}` 和最近阅读会话。旧书 `progress` 只显示为待确认范围；读者确认后才补记以前章节。正文指纹变化时对应位置不能用于 AI。文件原子写入，损坏视为未读。
 
-`ai/semantic-settings.json` v1 保存 `{enabled}`，每书默认关闭。`ai/semantic-index.json` v1 保存向量模型键与已读原文片段、向量及正文哈希；缺失、损坏或模型更换时按未生成重建。只对新增已读片段增量调用 Embeddings API，不保存 Key；Key 加密保存在应用设置存储。`ai/monthly-usage.json` v1 保存自然月、已用估算 tokens 与请求预留；自动概览、自动整理和索引共享每书默认 100000 tokens 上限。未知服务用量按预留计入；此上限不等于服务商账单金额。
+`ai/semantic-settings.json` v1 保存 `{enabled}`，每书默认关闭。`ai/spoiler-policy.json` v1 保存 `{version: 1, recallScope: 'book' | 'progress', updatedAt}`：这是读者对**这一本书**的防剧透策略，默认 `progress`（AI 只读已读边界以内的正文）；只有 `recallScope` 精确等于 `'book'` 才放开全书，其余脏值、损坏 JSON、版本不符一律按 `progress` 读。缺失即默认，不做老用户迁移。`ai/semantic-index.json` v1 保存向量模型键与已读原文片段、向量及正文哈希；缺失、损坏或模型更换时按未生成重建。只对新增已读片段增量调用 Embeddings API，不保存 Key；Key 加密保存在应用设置存储。`ai/monthly-usage.json` v1 保存自然月、已用估算 tokens 与请求预留；自动概览、自动整理和索引共享每书默认 100000 tokens 上限。未知服务用量按预留计入；此上限不等于服务商账单金额。
 
 `ai/read-stats.json` v1 保存 `bookMtimeMs` 与 `chapters: { <章节 ID>: { chars, mtimeMs } }`：每章正文字数与章节文件的 mtime。`bookMtimeMs` 是算这张表时 book.json 的 mtime——正文改动（下载、解锁、AI 清理、修补）都会写 book.json，所以它没变就整张表直接用，一个章节文件都不碰（6928 章的书实测 26ms，进程内再取 0ms）；对不上时才逐章 stat、只重读 mtime 变过的章。正文被直接改写时（`updateChapterBody` / `writeChapterFile`）会主动删表。阅读器只用它算加权阅读进度（真实书籍模式还用它推书脊厚度），界面上不作为文字展示。算一次即可：章文件的 mtime 没变就不再读正文，只 stat；文件缺失、损坏或版本不符时按全量重算，缺失的章按 0 字算。它是纯缓存，删掉只会让下一次统计慢一点。
 

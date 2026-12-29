@@ -3719,6 +3719,14 @@
 .ai-recall-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
 .ai-recall-hint { color: var(--r-muted, #646a73); font-size: 11px; line-height: 1.5; }
 
+/* 一次性越界授权卡：侧栏问答底部与划词卡片共用，提示读者模型想看未读内容。 */
+.ai-spoiler-card { margin: 0 0 8px; padding: 10px 12px; border: 1px solid rgba(242, 216, 135, 0.4); border-radius: 10px; background: rgba(242, 216, 135, 0.08); display: flex; flex-direction: column; gap: 4px; }
+.ai-spoiler-card.is-inline { margin: 8px 0 0; }
+.ai-spoiler-title { font-size: 12px; font-weight: 600; color: var(--r-ink, #f4ebd3); }
+.ai-spoiler-reason { font-size: 12px; line-height: 1.5; color: var(--r-ink, #f4ebd3); }
+.ai-spoiler-hint { font-size: 11px; line-height: 1.5; color: var(--r-muted, #646a73); }
+.ai-spoiler-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+
 .memory-timeline > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 4px; }
 .memory-timeline > summary::-webkit-details-marker { display: none; }
 .memory-timeline > summary::after { content: '⌄'; margin-left: auto; opacity: 0.6; }

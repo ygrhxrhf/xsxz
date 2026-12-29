@@ -103,6 +103,12 @@ async function mountReader(options: {
       onChunk: (fn: (event: { jobId: string; delta: string }) => void) => { handlers.chunk = fn; return () => { handlers.chunk = undefined } },
       onStage: (fn: (event: AiStageEvent) => void) => { handlers.stage = fn; return () => { handlers.stage = undefined } },
       onExternalSources: () => () => {}, onBudget: () => () => {},
+      onSpoilerRequest: () => () => {}, onSpoilerResolved: () => () => {},
+      getSpoilerPolicy: async () => ({ ok: true, policy: { version: 1, recallScope: 'progress', updatedAt: '' } }),
+      setSpoilerPolicy: async (_bookId: string, recallScope: 'book' | 'progress') => ({
+        ok: true, policy: { version: 1, recallScope, updatedAt: '' },
+      }),
+      respondSpoilerAccess: async () => ({ ok: true }),
       onDone: (fn: (event: AiDoneEvent) => void) => { handlers.done = fn; return () => { handlers.done = undefined } },
       agentChat: async (_bookId: string, _chapterId: string, messages: AiEvidenceChatMessage[], threadId?: string) => {
         starts.count += 1

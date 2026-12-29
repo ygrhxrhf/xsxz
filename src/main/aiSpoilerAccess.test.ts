@@ -83,7 +83,11 @@ describe('一次性越界授权门', () => {
   it('作业被取消：立即结算为 cancelled，不再留悬挂请求', async () => {
     const { events, send } = makeSender()
     const controller = new AbortController()
-    const pending = requestSpoilerAccess({ jobId: 'job-5', reason: '想读后文' }, { send }, { signal: controller.signal })
+    const pending = requestSpoilerAccess(
+      { jobId: 'job-5', reason: '想读后文' },
+      { send },
+      { signal: controller.signal },
+    )
     expect(events[0]?.channel).toBe('ai.spoilerRequest')
 
     controller.abort()

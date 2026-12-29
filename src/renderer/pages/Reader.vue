@@ -23,6 +23,7 @@ import type {
   AiMemoryCharacter,
   AiMemoryFile,
   AiResumeCardView,
+  AiSpoilerRequestEvent,
   AiTimelineView,
   AiUsage,
   Book,
@@ -3293,6 +3294,22 @@ let unsubAiStage: (() => void) | null = null
 let unsubAiExternalSources: (() => void) | null = null
 let unsubAiBudget: (() => void) | null = null
 let unsubAiDone: (() => void) | null = null
+let unsubAiSpoilerRequest: (() => void) | null = null
+let unsubAiSpoilerResolved: (() => void) | null = null
+
+/** 模型请求越过已读边界的一次性授权卡；同一时刻最多一张（侧栏或划词卡片）。 */
+const spoilerRequest = ref<AiSpoilerRequestEvent | null>(null)
+async function respondSpoilerAccess(allow: boolean) {
+  const request = spoilerRequest.value
+  if (!request) return
+  spoilerRequest.value = null
+  try {
+    const res = await window.api.ai.respondSpoilerAccess(request.requestId, allow)
+    if (!res.ok) message.warning(res.message)
+  } catch {
+    message.warning('授权应答失败，请重试')
+  }
+}
 
 // 纸色真源在 @shared/readerTheme：与网页阅读模式共用，避免同一主题两处渲染出不同颜色。
 // 外圈画布跟随阅读主题（不再绑 --app-bg）：夜间纸面配浅色应用外观时，亮外圈会把整块深色阅读区
@@ -5723,6 +5740,13 @@ onMounted(async () => {
   unsubAiBudget = window.api.ai.onBudget(({ task, budget }) => {
     assistantBudgets.value = { ...assistantBudgets.value, [task]: budget }
   })
+  unsubAiSpoilerRequest = window.api.ai.onSpoilerRequest?.((event) => {
+    // 只响应界面自己正在跑的那一轮：别的窗口 / 外部桥接的作业不该弹卡。
+    if (event.jobId === chatJobId.value || event.jobId === inlineAsk.jobId.value) spoilerRequest.value = event
+  }) ?? null
+  unsubAiSpoilerResolved = window.api.ai.onSpoilerResolved?.((event) => {
+    if (spoilerRequest.value?.requestId === event.requestId) spoilerRequest.value = null
+  }) ?? null
   unsubAiDone = window.api.ai.onDone((event) => {
     // 行内卡片先接手自己的终态：它和侧栏的 jobId 不同源，不该落进下面那些分支。
     if (inlineAsk.open.value && event.jobId === inlineAsk.jobId.value) {
@@ -5891,6 +5915,8 @@ onUnmounted(() => {
   unsubAiExternalSources?.()
   unsubAiBudget?.()
   unsubAiDone?.()
+  unsubAiSpoilerRequest?.()
+  unsubAiSpoilerResolved?.()
   void readerProgress.writeNow()
 })
 </script>
@@ -7188,6 +7214,23 @@ onUnmounted(() => {
                     </template>
                   </n-popconfirm>
                 </div>
+                <div
+                  v-if="spoilerRequest && spoilerRequest.jobId === chatJobId"
+                  class="ai-spoiler-card"
+                  role="alertdialog"
+                  aria-label="越界阅读授权"
+                >
+                  <div class="ai-spoiler-title">AI 想查看已读范围外的内容</div>
+                  <div class="ai-spoiler-reason">
+                    <span v-if="spoilerRequest.chapterTitle">想读《{{ spoilerRequest.chapterTitle }}》：</span>{{ spoilerRequest.reason }}
+                  </div>
+                  <div v-if="spoilerRequest.boundaryChapterTitle" class="ai-spoiler-hint">已读边界：读到《{{ spoilerRequest.boundaryChapterTitle }}》为止</div>
+                  <div class="ai-spoiler-hint">仅本次回答生效，不会修改这本书的「问答可聊全书」设置。</div>
+                  <div class="ai-spoiler-actions">
+                    <n-button size="tiny" type="primary" @click="respondSpoilerAccess(true)">允许本次</n-button>
+                    <n-button size="tiny" @click="respondSpoilerAccess(false)">拒绝</n-button>
+                  </div>
+                </div>
                 <div class="chat-input-row">
                   <div class="sider-composer">
                     <n-input v-model:value="chatInput" type="textarea" :rows="3" :autosize="{ minRows: 3, maxRows: 6 }" :placeholder="chatMode === 'general' ? '输入字词、成语或通用百科问题（不关联当前书籍，Ctrl+Enter 发送）…' : '提问任何问题，或描述一项阅读任务…（Ctrl+Enter 发送）'" :disabled="assistantBusyByKind.qa || assistantSaveRetrying" @keydown.stop @keyup.ctrl.enter="sendChat" />
@@ -7508,6 +7551,23 @@ onUnmounted(() => {
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 16-8-5.5 16-3-6.5-7.5-1.5Z" /></svg>
             </button>
+          </div>
+
+          <div
+            v-if="spoilerRequest && spoilerRequest.jobId === inlineAsk.jobId.value"
+            class="ai-spoiler-card is-inline"
+            role="alertdialog"
+            aria-label="越界阅读授权"
+          >
+            <div class="ai-spoiler-title">AI 想查看已读范围外的内容</div>
+            <div class="ai-spoiler-reason">
+              <span v-if="spoilerRequest.chapterTitle">想读《{{ spoilerRequest.chapterTitle }}》：</span>{{ spoilerRequest.reason }}
+            </div>
+            <div class="ai-spoiler-hint">仅本次回答生效。</div>
+            <div class="ai-spoiler-actions">
+              <button class="inline-ask-continue" type="button" @click="respondSpoilerAccess(true)">允许本次</button>
+              <button class="inline-ask-icon" type="button" title="拒绝" aria-label="拒绝" @click="respondSpoilerAccess(false)">拒绝</button>
+            </div>
           </div>
 
           <div v-if="inlineAsk.errorText.value" class="inline-ask-error">{{ inlineAsk.errorText.value }}</div>

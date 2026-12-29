@@ -1,9 +1,8 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { AiMindmapGenerateResponse, AiMindmapGetResponse } from '@shared/mindmap'
 import type { AiChatContextAnchor, AiReadingContext, Book, ChapterMeta, ReaderReadingMode, AiChatMessage, AiChatThreadSummary, AiResumeCardView, AiBookUsage, AiBudgetEstimate, AiBudgetEvent, AiChapterNote, AiCitation, AiEvidenceChatMessage, AiFollowCoverage, AiFollowMode, AiMaterialCoverage, AiMemoryBase, AiMemoryCharacter, AiMemoryFile, AiTimelineView, AiUsage } from '@shared/types'
 import { aiSaveRecoveryActive, runAiSaveRecovery } from '../aiSaveRecoveryLock'
-import { CHAT_RECALL_SCOPE_KEY } from '../storageKeys'
 import { clearRetriedAssistantSaveToken, describeAssistantStage, currentAssistantStage as resolveAssistantStage, type AssistantJobKind, type AssistantPanelTab, type AssistantSaveTokenState, type AssistantStageState } from './aiAssistantStatus'
 import { normalizeEvidenceChatHistory } from './aiEvidenceUi'
 import { appendChatStep, type ChatStep, type ReaderChatMessage } from './readerChatMessage'
@@ -179,25 +178,48 @@ function currentAgentReadingContext(selection: AiChatContextAnchor | null = null
   })
 }
 /**
- * 问答检索范围：默认 'progress' 防剧透优先，只读已读边界以内的正文；
- * 读者在运行面板或设置里显式打开「问答可聊全书」后变成 'book'，可读全书（含未读章节）。
- * 存 localStorage：这是读者「我怕不怕被剧透」的偏好，不该每开一次面板就重设。
+ * 问答检索范围：这本书自己的防剧透策略（主进程 `ai/spoiler-policy.json`），默认 'progress'。
+ * 打开书时从主进程读、切换时按书落盘；换书不会把上一本的「可聊全书」带过来。
  */
-function readChatRecallScope(): 'book' | 'progress' {
+const chatRecallScope = ref<'book' | 'progress'>('progress')
+/** 已经从主进程读回策略的当前书。 */
+const spoilerPolicyBookId = ref('')
+/** 读者手动切过开关的书：异步读回旧策略时不能把刚切的值盖回去。 */
+const spoilerPolicyTouchedFor = ref('')
+
+async function loadSpoilerPolicy(bookId: string): Promise<void> {
+  if (!bookId || spoilerPolicyBookId.value === bookId) return
   try {
-    return localStorage.getItem(CHAT_RECALL_SCOPE_KEY) === 'book' ? 'book' : 'progress'
+    const res = await window.api.ai.getSpoilerPolicy(bookId)
+    if (bookId !== book.value?.id) return
+    const scope = res.ok ? res.policy?.recallScope : undefined
+    if ((scope === 'book' || scope === 'progress') && spoilerPolicyTouchedFor.value !== bookId) {
+      chatRecallScope.value = scope
+    }
+    spoilerPolicyBookId.value = bookId
   } catch {
-    return 'progress'
+    /* 读不到就按默认 progress，不阻断开书；记下已尝试，避免每次发问都卡在失败调用上 */
+    if (bookId === book.value?.id) spoilerPolicyBookId.value = bookId
   }
 }
-const chatRecallScope = ref<'book' | 'progress'>(readChatRecallScope())
+watch(() => book.value?.id, (bookId) => {
+  if (!bookId) return
+  // 换书先回到安全默认，等主进程读出这本书自己的策略再覆盖。
+  if (spoilerPolicyBookId.value !== bookId) chatRecallScope.value = 'progress'
+  void loadSpoilerPolicy(bookId)
+}, { immediate: true })
 function setChatRecallScope(allowBook: boolean) {
-  chatRecallScope.value = allowBook ? 'book' : 'progress'
-  try {
-    localStorage.setItem(CHAT_RECALL_SCOPE_KEY, chatRecallScope.value)
-  } catch {
-    /* 隐私模式等写不进就只走内存 */
-  }
+  const next: 'book' | 'progress' = allowBook ? 'book' : 'progress'
+  chatRecallScope.value = next
+  const bookId = book.value?.id
+  if (!bookId) return
+  spoilerPolicyTouchedFor.value = bookId
+  spoilerPolicyBookId.value = bookId
+  void window.api.ai.setSpoilerPolicy(bookId, next)
+    .then((res) => {
+      if (!res.ok) message.warning(`防剧透策略保存失败：${res.message}`)
+    })
+    .catch(() => message.warning('防剧透策略保存失败：主进程不可用'))
 }
 /**
  * 参考范围开关（本章 / 记忆 / 批注）：读者显式告诉模型先看什么，省掉每轮靠模型猜。
@@ -1177,6 +1199,8 @@ async function startChatFrom(history: readonly AiEvidenceChatMessage[], question
     message.warning('请先停止当前生成')
     return
   }
+  // 立刻发问时策略可能还在读盘：先确保拿到这本书自己的范围，再决定发哪种 agentChat。
+  if (spoilerPolicyBookId.value !== target.id) await loadSpoilerPolicy(target.id)
   // 证据模式不拼：它只吃检索结果，附上这行会让读者误以为能改变检索范围。
   const directive = chatMode.value === 'agent' ? qaContextDirective(qaContextChips.value) : ''
   // 拼好的整句同时进 payload 和聊天记录：主进程会原样落盘，两处不一致下次重开就对不上。
@@ -1489,6 +1513,7 @@ const inlineAsk = useInlineAsk({
   ask: async (prompt) => {
     if (!book.value || !currentChapter.value) return { ok: false, message: '还没有可提问的章节' }
     chatMode.value = 'agent'
+    if (spoilerPolicyBookId.value !== book.value.id) await loadSpoilerPolicy(book.value.id)
     const target = selectedRange.value ?? selectionOffsets()
     const excerpt = selectedExcerpt.value || getSelectedText()
     const anchorParagraph = selectionParagraphIndex(target, excerpt)

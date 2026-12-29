@@ -416,7 +416,7 @@ export interface AgentCapability {
 | `proxy.refreshSubscription` | `proxy_refresh_subscription` | 网 | — | 无 | 立刻重拉一次订阅，不切换当前节点 |
 | `proxy.speedTest` | `proxy_speed_test` | 网 | — | 无 | 并发探测各节点延迟，返回最快节点序号 |
 
-### 4.12 AI 与 OCR（44 = 43 个 `ai.*` + `ocr.status`）
+### 4.12 AI 与 OCR（47 = 46 个 `ai.*` + `ocr.status`）
 
 | 频道 | MCP tool | 类 | 确认 | 依赖 | 说明 |
 |---|---|---|---|---|---|
@@ -430,7 +430,7 @@ export interface AgentCapability {
 | `ai.storySoFar` | `ai_story_so_far` | 费 | dry | key | 只读摘要与记忆材料，不读正文 |
 | `ai.getSummaries` | `ai_get_summaries` | 读 | — | disk | |
 | `ai.chatStream` | `ai_chat_stream` | 费 | dry | key | 返回 `AiJobStart`；进度走 `job_status` |
-| `ai.agentChat` | `ai_agent_chat` | 费 | dry | key | pi 内核多轮 agent；工具只读已读前沿以内的正文 |
+| `ai.agentChat` | `ai_agent_chat` | 费 | dry | key | pi 内核多轮 agent；工具只读已读前沿以内的正文；`spoilerAccess=true` 时可经一次性授权本轮越界 |
 | `ai.generalChat` | `ai_general_chat` | 费 | dry | key | 「字词 / 百科」：不挂查书工具、不校验阅读进度，只走多轮通用问答 |
 | `ai.getChat` | `ai_get_chat` | 读 | — | disk | 兼容 v1/v2；`threadId` 省略即当前会话 |
 | `ai.listThreads` | `ai_list_threads` | 读 | — | disk | 列出该书的问答会话与当前会话（`ai/chats.json`） |
@@ -454,6 +454,9 @@ export interface AgentCapability {
 | `ai.getUsage` | `ai_get_usage` | 读 | — | disk | |
 | `ai.semanticIndexStatus` | `ai_semantic_index_status` | 读 | — | disk | |
 | `ai.semanticIndexSet` | `ai_semantic_index_set` | 写 | — | key | 逐书开关语义索引 |
+| `ai.getSpoilerPolicy` | `ai_get_spoiler_policy` | 读 | — | disk | 读取书级防剧透策略；缺失按 progress |
+| `ai.setSpoilerPolicy` | `ai_set_spoiler_policy` | 写 | — | disk | 写入书级防剧透策略 `ai/spoiler-policy.json` |
+| `ai.respondSpoilerAccess` | `ai_respond_spoiler_access` | 写 | — | 无 | 应答一次性越界授权卡；仅本轮生效 |
 | `ai.findScenes` | `ai_find_scenes` | 费 | — | key | 索引缺失时退回本地字面检索 |
 | `ai.resumeCard` | `ai_resume_card` | 读 | — | disk | 只在间隔 ≥24h 且附近有读完章时给入口 |
 | `ai.timeline` | `ai_timeline` | 读 | — | disk | |

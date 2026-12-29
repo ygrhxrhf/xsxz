@@ -21,8 +21,7 @@ export const REALBOOK_CONT_KEY = 'spore:reader-realbook-continuous:v1'
 /** AI 侧栏宽度（px）。 */
 export const AI_DRAWER_WIDTH_KEY = 'spbf.aiDrawerWidth'
 
-/** 聊书引用范围：整本还是读到这儿。 */
-export const CHAT_RECALL_SCOPE_KEY = 'spbf.chatRecallScope'
+
 
 /** 人物图谱主题。 */
 export const MINDMAP_THEME_KEY = 'xsxz.mindmap.theme'
@@ -57,7 +56,6 @@ export const RENDERER_STORAGE_KEYS = [
   AUTO_UPDATE_DISMISS_KEY,
   REALBOOK_CONT_KEY,
   AI_DRAWER_WIDTH_KEY,
-  CHAT_RECALL_SCOPE_KEY,
   MINDMAP_THEME_KEY,
   QA_CONTEXT_STORAGE_KEY,
   SEL_PIN_STORAGE_KEY,

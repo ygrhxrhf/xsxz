@@ -45,6 +45,8 @@ const api = {
     storySoFar: vi.fn(),
     summarizeChapter: vi.fn(),
     semanticIndexStatus: vi.fn(),
+    getSpoilerPolicy: vi.fn(),
+    setSpoilerPolicy: vi.fn(),
   },
 }
 
@@ -110,6 +112,12 @@ beforeEach(() => {
   api.ai.getChat.mockResolvedValue({ ok: true, version: 2, messages: [] })
   // 会话栏的默认桩：一本书还没有会话，界面就停在欢迎态。
   api.ai.listThreads.mockResolvedValue({ ok: true, threads: [], activeThreadId: '' })
+  // 书级防剧透策略：默认 progress，写入回显。
+  api.ai.getSpoilerPolicy.mockResolvedValue({ ok: true, policy: { version: 1, recallScope: 'progress', updatedAt: '' } })
+  api.ai.setSpoilerPolicy.mockImplementation(async (_bookId: string, recallScope: 'book' | 'progress') => ({
+    ok: true,
+    policy: { version: 1, recallScope, updatedAt: '' },
+  }))
   vi.stubGlobal('window', { api } as unknown as Window & typeof globalThis)
 })
 
@@ -203,7 +211,9 @@ it('问答默认仅限已读进度；打开「可聊全书」后 agentChat 传 b
 
   assistant.setChatRecallScope(true)
   expect(assistant.chatRecallScope.value).toBe('book')
-  expect(localStorage.getItem('spbf.chatRecallScope')).toBe('book')
+  // 书级策略经 IPC 落盘到这本书，不再写全局 localStorage。
+  expect(api.ai.setSpoilerPolicy).toHaveBeenCalledWith('book-1', 'book')
+  expect(localStorage.getItem('spbf.chatRecallScope')).toBeNull()
   assistant.chatInput.value = '结局是什么？'
   await assistant.sendChat()
   expect(api.ai.agentChat.mock.calls.at(-1)![4]).toBe('book')
@@ -212,9 +222,47 @@ it('问答默认仅限已读进度；打开「可聊全书」后 agentChat 传 b
 
   assistant.setChatRecallScope(false)
   expect(assistant.chatRecallScope.value).toBe('progress')
+  expect(api.ai.setSpoilerPolicy).toHaveBeenLastCalledWith('book-1', 'progress')
   assistant.chatInput.value = '再问一次'
   await assistant.sendChat()
   expect(api.ai.agentChat.mock.calls.at(-1)![4]).toBe('progress')
+})
+
+it('换书时按书加载各自的防剧透策略，不继承上一本的可聊全书', async () => {
+  api.ai.getSpoilerPolicy.mockImplementation(async (bookId: string) => ({
+    ok: true,
+    policy: { version: 1, recallScope: bookId === 'book-1' ? 'book' : 'progress', updatedAt: '' },
+  }))
+  const book = ref<Book | null>(BOOK)
+  const assistant = useReaderAssistant({
+    book,
+    currentChapter: ref(CHAPTER),
+    chapterBody: ref('第一段。'),
+    paras: ref(['第一段。']),
+    chapters: ref([CHAPTER]),
+    contentRef: ref(null),
+    fontSize: ref(18),
+    readingMode: ref('scroll'),
+    message: { error: () => {}, success: () => {}, warning: () => {}, info: () => {} },
+    loadBook: async () => {},
+    openChapter: async () => {},
+    pendingScrollPara: { get: () => -1, set: () => {} },
+    resumeCardView: ref(null),
+    resumeCardLoading: ref(false),
+    resumeCardWarning: ref(''),
+    showSelPopup: ref(false),
+    selectedExcerpt: ref(''),
+    selectedRange: ref(null),
+    selectionOffsets: () => null,
+    restoringChat: ref(false),
+    aiResult: ref(''),
+    aiResultTitle: ref(''),
+    closeSelectionTools: () => {},
+  })
+  await vi.waitFor(() => expect(assistant.chatRecallScope.value).toBe('book'))
+  book.value = { ...BOOK, id: 'book-2', title: '另一本' }
+  await vi.waitFor(() => expect(api.ai.getSpoilerPolicy).toHaveBeenCalledWith('book-2'))
+  expect(assistant.chatRecallScope.value).toBe('progress')
 })
 it('划词行内提问跟随读者的问答范围开关，不再硬编码聊全书', async () => {
   const assistant = makeAssistant({

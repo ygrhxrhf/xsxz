@@ -596,7 +596,7 @@
 | `ai.storySoFar` | invoke | `{ bookId: string; uptoChapterId: string; confirmOverBudget?: boolean }` | `AiJobStart \| { ok:false; confirmationRequired:true; message:string; budget:AiBudgetEstimate }` |
 | `ai.getSummaries` | invoke | `{ bookId: string }` | `{ ok: true; summaries: AiSummaries } \| { ok: false; message: string }` |
 | `ai.chatStream` | invoke | `{ bookId: string; chapterId: string; messages: AiChatMessage[]; threadId?: string }` | `AiJobStart`（已读证据问答，最后一条 user 消息即问题；省略 `threadId` 写当前会话） |
-| `ai.agentChat` | invoke | `{ bookId: string; chapterId: string; messages: AiChatMessage[]; threadId?: string; recallScope?: 'book' \| 'progress'; readingContext?: AiReadingContext }` | `AiJobStart`（pi 内核的多轮对话 agent；`recallScope` 默认 `'progress'` 只读已读边界以内的正文，`'book'` 可读全书并允许未读章节；可选 `readingContext` 提供当前章、段内偏移、正文指纹与选区，`progress` 模式的边界取当前阅读坐标与已读前沿中较远者；省略 `threadId` 写当前会话） |
+| `ai.agentChat` | invoke | `{ bookId: string; chapterId: string; messages: AiChatMessage[]; threadId?: string; recallScope?: 'book' \| 'progress'; readingContext?: AiReadingContext; spoilerAccess?: boolean }` | `AiJobStart`（pi 内核的多轮对话 agent；`recallScope` 默认 `'progress'` 只读已读边界以内的正文，`'book'` 可读全书并允许未读章节；可选 `readingContext` 提供当前章、段内偏移、正文指纹与选区，`progress` 模式的边界取当前阅读坐标与已读前沿中较远者；`spoilerAccess` 为 true 时注册 `request_spoiler_access`，模型请求越界会发 `ai.spoilerRequest` 并挂起本轮，读者经 `ai.respondSpoilerAccess` 同意后本轮余下工具/检索/记忆/笔记与引用范围切到全书，拒绝/90 秒超时/取消维持原围栏；省略 `threadId` 写当前会话） |
 | `ai.generalChat` | invoke | `{ bookId: string; messages: AiChatMessage[]; threadId?: string }` | `AiJobStart`（「字词 / 百科」模式：不挂查书工具、不校验阅读进度，最后一条 user 消息即问题；省略 `threadId` 写当前会话） |
 | `ai.getChat` | invoke | `{ bookId: string; threadId?: string }` | `AiGetChatResult`（兼容 v1/v2；`version` 过渡期可缺省；返回的 `threadId` 是实际解析到的会话，省略入参时读当前会话） |
 | `ai.listThreads` | invoke | `{ bookId: string }` | `{ ok: true; threads: AiChatThreadSummary[]; activeThreadId: string; message?: string } \| { ok: false; message: string }`（线程按 `updatedAt` 倒序；历史文件损坏时仍返回空列表，原因写在 `message`） |
@@ -620,6 +620,9 @@
 | `ai.getUsage` | invoke | `{ bookId: string }` | `{ ok: true; usage: AiBookUsage } \| { ok: false; message: string }` |
 | `ai.semanticIndexStatus` | invoke | `{ bookId: string }` | `{ ok: true; status: { enabled: boolean; indexed: number; total: number; message: string } } \| { ok: false; message: string }` |
 | `ai.semanticIndexSet` | invoke | `{ bookId: string; enabled: boolean }` | 同上 |
+| `ai.getSpoilerPolicy` | invoke | `{ bookId: string }` | `{ ok: true; policy: AiSpoilerPolicy } \| { ok: false; message: string }`（读取 `ai/spoiler-policy.json`；缺失、损坏、版本不符按 `{ recallScope: 'progress' }`） |
+| `ai.setSpoilerPolicy` | invoke | `{ bookId: string; recallScope: 'book' \| 'progress' }` | `{ ok: true; policy: AiSpoilerPolicy } \| { ok: false; message: string }`（按书落盘，只认 `'book'`，其余写 `'progress'`） |
+| `ai.respondSpoilerAccess` | invoke | `{ requestId: string; allow: boolean }` | `{ ok: true } \| { ok: false; message: string }`（应答一次性越界授权卡；requestId 已超时/失效返回 ok:false，授权不落盘） |
 | `ai.findScenes` | invoke | `{ bookId: string; question: string }` | `{ ok: true; hits: AiCitation[]; mode: 'semantic' \| 'local'; message: string } \| { ok: false; message: string }` |
 | `ai.resumeCard` | invoke | `{ bookId: string }` | `{ ok: true; view: AiResumeCardView } \| { ok: false; message: string }` |
 | `ai.generateResumeCard` | invoke | `{ bookId: string; confirmOverBudget?: boolean }` | `{ ok: true; card: AiResumeCard; budget: AiBudgetEstimate } \| { ok: false; message: string }` |
@@ -635,6 +638,8 @@
 | `ai.budget` | 主→渲染 | — | `AiBudgetEvent`（增量兼容；仅含 jobId、任务 `recap \| chapterSummary \| chapterNote \| memory \| qa` 和估算，不含 prompt、Key 或正文。`ai.summarizeChapter` 报 `chapterSummary`，`ai.chapterNote` 报 `chapterNote`） |
 | `ai.done` | 主→渲染 | — | `AiDoneEvent` |
 | `ai.externalSources` | 主→渲染 | — | `{ jobId: string; externalSources: ExternalSource[] }`（本轮问答引用的外部材料；ima 知识库来源，问答结束后随流推送）
+| `ai.spoilerRequest` | 主→渲染 | — | `AiSpoilerRequestEvent`（`jobId` / `requestId` / `reason` / 可选章题与边界章题；`progress` 模式下模型请求越界阅读时推送，界面据此弹一次性授权卡）
+| `ai.spoilerResolved` | 主→渲染 | — | `AiSpoilerResolvedEvent`（`jobId` / `requestId` / `decision: granted \| denied \| timeout \| cancelled`；授权已结算时推送，界面收起卡片）
 
 未配置 Key 或网络失败：返回 `{ ok: false; message }`，不得影响浏览/下载/阅读。
 
@@ -720,7 +725,7 @@ window.api = {
   annotations: { list, add, update, remove, exportMarkdown },
   webAnnotations: { list, add, update, remove, exportAll },
   siteRules: { list, preview, upsert, remove },
-  ai: { ttsRoles, clean, getChat, listThreads, createThread, deleteThread, clearChat, replaceChat, test, listModels, summarizeChapter, chapterNote, chapterNotes, saveChapterNote, storySoFar, getSummaries, chatStream, agentChat, generalChat, translateStream, explainText, getMemory, updateMemory, rebuildMemory, rebuildMemoryFrom, markMemoryInaccurate, correctCharacterAliases, correctMemorySummary, getMaterialCoverage, chapterFinished, followSet, followRetry, getUsage, semanticIndexStatus, semanticIndexSet, findScenes, resumeCard, timeline, extractPlaces, getMindmap, generateMindmap, generateResumeCard, retrySave, cancel, onChunk, onStage, onBudget, onExternalSources, onDone },
+  ai: { ttsRoles, clean, getChat, listThreads, createThread, deleteThread, clearChat, replaceChat, test, listModels, summarizeChapter, chapterNote, chapterNotes, saveChapterNote, storySoFar, getSummaries, chatStream, agentChat, generalChat, translateStream, explainText, getMemory, updateMemory, rebuildMemory, rebuildMemoryFrom, markMemoryInaccurate, correctCharacterAliases, correctMemorySummary, getMaterialCoverage, chapterFinished, followSet, followRetry, getUsage, semanticIndexStatus, semanticIndexSet, getSpoilerPolicy, setSpoilerPolicy, respondSpoilerAccess, findScenes, resumeCard, timeline, extractPlaces, getMindmap, generateMindmap, generateResumeCard, retrySave, cancel, onChunk, onStage, onBudget, onExternalSources, onSpoilerRequest, onSpoilerResolved, onDone },
 }
 ```
 

@@ -34,6 +34,9 @@ import type {
   AiProvider,
   AiResumeCard,
   AiResumeCardView,
+  AiSpoilerPolicy,
+  AiSpoilerRequestEvent,
+  AiSpoilerResolvedEvent,
   AiStageEvent,
   AiSummaries,
   AiTimelineView,
@@ -621,7 +624,7 @@ const api = {
     chatStream: (bookId: string, chapterId: string, messages: AiChatMessage[], threadId?: string) =>
       ipcRenderer.invoke('ai.chatStream', { bookId, chapterId, messages, threadId }) as Promise<AiJobStart>,
     /** 「对话」tab：pi 驱动的多轮 agent，模型可自行调工具查原文/检索/看记忆。 */
-    agentChat: (bookId: string, chapterId: string, messages: AiChatMessage[], threadId?: string, recallScope: 'book' | 'progress' = 'progress', readingContext?: AiReadingContext) =>
+    agentChat: (bookId: string, chapterId: string, messages: AiChatMessage[], threadId?: string, recallScope: 'book' | 'progress' = 'progress', readingContext?: AiReadingContext, spoilerAccess = true) =>
       ipcRenderer.invoke('ai.agentChat', {
         bookId,
         chapterId,
@@ -629,7 +632,23 @@ const api = {
         threadId,
         recallScope,
         ...(readingContext ? { readingContext } : {}),
+        spoilerAccess,
       }) as Promise<AiJobStart>,
+    /** 书级防剧透策略：读 `ai/spoiler-policy.json`，缺失即 progress。 */
+    getSpoilerPolicy: (bookId: string) =>
+      ipcRenderer.invoke('ai.getSpoilerPolicy', { bookId }) as Promise<
+        { ok: true; policy: AiSpoilerPolicy } | { ok: false; message: string }
+      >,
+    /** 书级防剧透策略：写 `ai/spoiler-policy.json`。 */
+    setSpoilerPolicy: (bookId: string, recallScope: 'book' | 'progress') =>
+      ipcRenderer.invoke('ai.setSpoilerPolicy', { bookId, recallScope }) as Promise<
+        { ok: true; policy: AiSpoilerPolicy } | { ok: false; message: string }
+      >,
+    /** 应答一次性越界授权卡；requestId 已失效时返回 ok:false。 */
+    respondSpoilerAccess: (requestId: string, allow: boolean) =>
+      ipcRenderer.invoke('ai.respondSpoilerAccess', { requestId, allow }) as Promise<
+        { ok: true } | { ok: false; message: string }
+      >,
     /** 「字词 / 百科」模式：脱离书籍、不校验阅读进度的多轮通用流式问答。 */
     generalChat: (bookId: string, messages: AiChatMessage[], threadId?: string) =>
       ipcRenderer.invoke('ai.generalChat', { bookId, messages, threadId }) as Promise<AiJobStart>,
@@ -720,6 +739,10 @@ const api = {
       on('ai.externalSources', handler),
     onBudget: (handler: (payload: AiBudgetEvent) => void) => on('ai.budget', handler),
     onDone: (handler: (payload: AiDoneEvent) => void) => on('ai.done', handler),
+    /** 模型请求越过已读边界（一次性授权卡）。 */
+    onSpoilerRequest: (handler: (payload: AiSpoilerRequestEvent) => void) => on('ai.spoilerRequest', handler),
+    /** 授权请求已结算（允许 / 拒绝 / 超时 / 取消），界面收起卡片。 */
+    onSpoilerResolved: (handler: (payload: AiSpoilerResolvedEvent) => void) => on('ai.spoilerResolved', handler),
   },
 }
 
