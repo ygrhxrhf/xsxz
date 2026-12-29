@@ -318,6 +318,33 @@ export interface AiBudgetEvent {
   budget: AiBudgetEstimate
 }
 
+/** 书级防剧透策略：默认 `progress` 只读已读边界，`book` 是读者显式放开全书。 */
+export interface AiSpoilerPolicy {
+  recallScope: 'book' | 'progress'
+}
+
+/** 一次性越界授权的结算结果：允许 / 拒绝 / 超时未回应 / 作业被取消。 */
+export type AiSpoilerDecision = 'granted' | 'denied' | 'timeout' | 'cancelled'
+
+/** 模型在 `progress` 模式下请求读已读边界之外的正文，界面据此弹一次性授权卡。 */
+export interface AiSpoilerRequestEvent {
+  jobId: string
+  requestId: string
+  /** 模型说明为什么必须看未读内容（展示给读者）。 */
+  reason: string
+  /** 模型想读的章节标题（可选）。 */
+  chapterTitle?: string
+  /** 当前已读边界所在的章节标题（可选）。 */
+  boundaryChapterTitle?: string
+}
+
+/** 授权请求已结算（允许 / 拒绝 / 超时 / 取消）；界面按 requestId 收起卡片。 */
+export interface AiSpoilerResolvedEvent {
+  jobId: string
+  requestId: string
+  decision: AiSpoilerDecision
+}
+
 /**
  * 一条结论与它引用的原文。
  *
