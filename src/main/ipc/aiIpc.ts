@@ -60,6 +60,8 @@ import {
   resolveReadingFence,
   sliceChapterText,
 } from '../agentReading'
+import { readSpoilerPolicy, writeSpoilerPolicy } from '../spoilerPolicy'
+import { requestSpoilerAccess, respondSpoilerAccess } from '../aiSpoilerAccess'
 import { aiBudgetWarning, promptBudget } from '../aiBudget'
 
 import {
@@ -689,12 +691,14 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
    * 与证据问答并存而不是替换它——证据问答每条结论强制绑引用，适合「核对剧情」；
    * 这里适合「聊着读」，追问和跨章综合不会被单轮流水线卡住。
    */
-  register('ai.agentChat', async (_e, args: { bookId: string; chapterId: string; messages: import('../../shared/types').AiChatMessage[]; threadId?: string; recallScope?: 'book' | 'progress'; readingContext?: import('../../shared/types').AiReadingContext }) => {
+  register('ai.agentChat', async (_e, args: { bookId: string; chapterId: string; messages: import('../../shared/types').AiChatMessage[]; threadId?: string; recallScope?: 'book' | 'progress'; readingContext?: import('../../shared/types').AiReadingContext; spoilerAccess?: boolean }) => {
     try {
       const book = await getBook(args.bookId)
       const frontier = await getReadFrontier(args.bookId)
       const progressChapterId = book.progress?.chapterId
       const recallScope = args.recallScope === 'book' ? 'book' : 'progress'
+      // 只有界面明确说自己会弹授权卡时才启用越界请求；外部桥接省略该参数，不弹卡也不挂起。
+      const spoilerGateEnabled = recallScope === 'progress' && args.spoilerAccess === true
       if (!book.chapters.some((chapter) => chapter.id === args.chapterId)) return { ok: false, message: '章节不存在' }
       const ordered = [...book.chapters].sort((left, right) => left.index - right.index)
       const readingContext = normalizeAiReadingContext(args.readingContext)
@@ -725,6 +729,8 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
       const scopeChapterId = recallScope === 'progress'
         ? (fence.lastReadableChapterId ?? progressChapterId ?? args.chapterId)
         : (progressChapterId ?? args.chapterId)
+      // 越界授权一旦同意，本轮引用范围也要跟着抬到全书最后一章可读处。
+      const lastReadyChapterId = ordered.filter((chapter) => chapter.status === 'ready').at(-1)?.id ?? scopeChapterId
       const cursorChapterId = readingContext && ordered.some((chapter) => chapter.id === readingContext.chapterId)
         ? readingContext.chapterId
         : (progressChapterId ?? args.chapterId)
@@ -759,6 +765,39 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
       }, async (jobId, signal) => {
         let partial = ''
         const citations: AiCitation[] = []
+        // 本轮的一次性越界授权：读者同意后把围栏与目录/检索/记忆/笔记/引用范围一起切到全书。
+        let grantedForRun = false
+        let activeFence = fence
+        const effectiveScope = (): 'book' | 'progress' => (grantedForRun ? 'book' : recallScope)
+        const currentScopeChapterId = (): string => (grantedForRun ? lastReadyChapterId : scopeChapterId)
+        const requestAccessForRun = spoilerGateEnabled
+          ? async (request: { reason: string; chapterId?: string }) => {
+              if (grantedForRun) return 'granted' as const
+              const chapterTitle = request.chapterId
+                ? ordered.find((chapter) => chapter.id === request.chapterId)?.title
+                : undefined
+              const boundaryTitle = fence.boundary ? ordered[fence.boundary.chapterIndex]?.title : undefined
+              const decision = await requestSpoilerAccess({
+                jobId,
+                reason: request.reason,
+                ...(chapterTitle ? { chapterTitle } : {}),
+                ...(boundaryTitle ? { boundaryChapterTitle: boundaryTitle } : {}),
+              }, deps, { signal })
+              if (decision === 'granted') {
+                grantedForRun = true
+                activeFence = await resolveReadingFence({
+                  ordered,
+                  frontier,
+                  recallScope: 'book',
+                  fallbackChapterId: args.chapterId,
+                  loadBody,
+                })
+              }
+              return decision
+            }
+          : undefined
+        const boundaryHint = (): string =>
+          spoilerGateEnabled && !grantedForRun ? '（如读者明确想了解后文，可先调用 request_spoiler_access 请求一次性授权）' : ''
         // 外部只读工具：Crafty（MCP）与 ima（OpenAPI）。未配置时各自为空数组，不影响内置工具。
         const [craftToolsForTurn, imaToolsForTurn] = await Promise.all([
           buildAgentToolsForTurn({
@@ -798,10 +837,11 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
               deps.send('ai.chunk', { jobId, delta })
             },
             onTool: (event) => sendAiStage(jobId, event.phase === 'start' ? 'indexing' : 'requesting', event.label),
-            onCitations: (items) => sendAiEvidence(jobId, items, scopeChapterId),
+            onCitations: (items) => sendAiEvidence(jobId, items, currentScopeChapterId()),
             onExternalSources: (sources) => sendAiExternalSources(jobId, sources),
             extraTools: extraToolsForTurn.tools,
             toolkit: {
+              ...(requestAccessForRun ? { requestSpoilerAccess: requestAccessForRun } : {}),
               // 目录只读元数据与已读前沿，不再逐章读正文；已读状态由围栏给出。
               listChapters: async () => ordered.map((chapter) => {
                 const frontierPoint = frontier.chapters[chapter.id]
@@ -814,9 +854,9 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
                     readLabel: '尚不可读',
                   }
                 }
-                if (recallScope === 'progress') {
-                  const boundary = fence.boundary
-                  if (!fence.isReadable(chapter.id)) {
+                if (effectiveScope() === 'progress') {
+                  const boundary = activeFence.boundary
+                  if (!activeFence.isReadable(chapter.id)) {
                     return { id: chapter.id, index: chapter.index, title: chapter.title, readRatio: 0, readLabel: '未读（不在已读范围）' }
                   }
                   if (boundary && chapter.id === boundary.chapterId) {
@@ -844,14 +884,14 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
               readChapter: async (chapterId, options) => {
                 const chapter = ordered.find((item) => item.id === chapterId)
                 if (!chapter) throw new Error('章节不存在')
-                if (!fence.isReadable(chapterId)) {
-                  throw new Error(recallScope === 'progress'
-                    ? `《${chapter.title}》在已读边界之外，无法读取。`
+                if (!activeFence.isReadable(chapterId)) {
+                  throw new Error(effectiveScope() === 'progress'
+                    ? `《${chapter.title}》在已读边界之外，无法读取。${boundaryHint()}`
                     : `《${chapter.title}》还没有可读正文，无法引用。`)
                 }
-                const readable = await fence.readBody(chapterId)
+                const readable = await activeFence.readBody(chapterId)
                 if (!readable.body.trim()) {
-                  throw new Error(recallScope === 'progress'
+                  throw new Error(effectiveScope() === 'progress'
                     ? `《${chapter.title}》在已读边界内还没有可读正文。`
                     : `《${chapter.title}》还没有可读正文`)
                 }
@@ -869,10 +909,10 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
                 const chapterId = request.chapterId ?? cursorChapterId
                 const chapter = ordered.find((item) => item.id === chapterId)
                 if (!chapter) throw new Error('章节不存在')
-                if (!fence.isReadable(chapterId)) {
-                  throw new Error(`《${chapter.title}》在已读边界之外，无法读取。`)
+                if (!activeFence.isReadable(chapterId)) {
+                  throw new Error(`《${chapter.title}》在已读边界之外，无法读取。${boundaryHint()}`)
                 }
-                const readable = await fence.readBody(chapterId)
+                const readable = await activeFence.readBody(chapterId)
                 if (!readable.body.trim()) throw new Error(`《${chapter.title}》在已读边界内还没有可读正文`)
                 const defaultParagraph = chapterId === cursorChapterId ? (cursorPoint?.paragraphIndex ?? 0) : 0
                 const useCursorOffset = request.paragraphIndex === undefined || request.paragraphIndex === defaultParagraph
@@ -893,13 +933,13 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
                   chapters: ordered,
                   query: { originalQuestion: query },
                   options: {
-                    requestedUptoChapterId: recallScope === 'book' ? ordered.at(-1)!.id : scopeChapterId,
-                    progressChapterId: scopeChapterId,
+                    requestedUptoChapterId: effectiveScope() === 'book' ? ordered.at(-1)!.id : currentScopeChapterId(),
+                    progressChapterId: currentScopeChapterId(),
                     currentChapterId: args.chapterId,
-                    ...(recallScope === 'book' ? { allowUnread: true } : {}),
+                    ...(effectiveScope() === 'book' ? { allowUnread: true } : {}),
                   },
                   readBody: async (chapterId) => ({
-                    body: (await fence.readBody(chapterId)).body,
+                    body: (await activeFence.readBody(chapterId)).body,
                     status: ordered.find((chapter) => chapter.id === chapterId)?.status ?? 'ready',
                   }),
                   stopped: () => signal.aborted,
@@ -908,15 +948,15 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
               },
               memoryDigest: async () => {
                 const raw = await readAiMemory(args.bookId)
-                // 显式允许聊全书时不再按已读前沿裁剪记忆，否则会跟可读正文/检索口径打架。
-                const memory = recallScope === 'book' ? raw : await visibleMemory(args.bookId, raw, frontier)
+                // 显式允许聊全书（或本轮已获越界授权）时不再按已读前沿裁剪记忆，否则会跟可读正文/检索口径打架。
+                const memory = effectiveScope() === 'book' ? raw : await visibleMemory(args.bookId, raw, frontier)
                 return memory ? formatMemoryDigest(memory) : ''
               },
               chapterNotesDigest: async (chapterId) => {
                 const notes = await listChapterNotes(args.bookId)
                 const visibleNotes = notes.filter((note) =>
                   (!chapterId || note.chapterId === chapterId)
-                  && (recallScope !== 'progress' || fence.isReadable(note.chapterId)))
+                  && (effectiveScope() !== 'progress' || activeFence.isReadable(note.chapterId)))
                 return visibleNotes.slice(-8).map((note) =>
                   `《${ordered.find((chapter) => chapter.id === note.chapterId)?.title ?? note.chapterId}》\n${note.text}`).join('\n\n')
               },
@@ -928,14 +968,16 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
           const scope: import('../../shared/types').AiChatScope =
             result.toolCalls === 0 && result.citations.length === 0 ? 'general' : 'book'
           const externalSources = result.externalSources
+          // 本轮中途获准越界时，回答与落盘的已读截止同步抬到全书（引用范围与检索口径一致）。
+          const finalScopeChapterId = currentScopeChapterId()
           const answerMessages: import('../../shared/types').AiEvidenceChatMessage[] = [
             { role: 'user', content: question },
-            { role: 'assistant', content: result.text, citations: result.citations, scope, uptoChapterId: scopeChapterId, ...(externalSources.length ? { externalSources } : {}), ...(stopped ? { stopped: true } : {}) },
+            { role: 'assistant', content: result.text, citations: result.citations, scope, uptoChapterId: finalScopeChapterId, ...(externalSources.length ? { externalSources } : {}), ...(stopped ? { stopped: true } : {}) },
           ]
           // 只读回这条会话自己的历史：别的会话的消息不该被并进来。
           const existing = await readChat(args.bookId, threadId)
           await saveAiDone(jobId, {
-            jobId, ok: true, text: result.text, citations: result.citations, scope, uptoChapterId: scopeChapterId,
+            jobId, ok: true, text: result.text, citations: result.citations, scope, uptoChapterId: finalScopeChapterId,
             ...(externalSources.length ? { externalSources } : {}),
             ...(stopped ? { stopped: true } : {}),
           }, () => writeChat(args.bookId, [...existing.messages, ...answerMessages], { threadId }), {
@@ -955,6 +997,38 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
   })
+  /**
+   * 书级防剧透策略：读 / 写 `ai/spoiler-policy.json`。
+   * 「问答可聊全书」按书保存，换书各用各的；缺失即默认 progress。
+   */
+  register('ai.getSpoilerPolicy', async (_e, payload: { bookId: string }) => {
+    try {
+      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
+      if (!bookId) return { ok: false, message: '缺少书籍标识' }
+      await getBook(bookId)
+      return { ok: true, policy: await readSpoilerPolicy(bookId) }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  })
+  register('ai.setSpoilerPolicy', async (_e, payload: { bookId: string; recallScope: 'book' | 'progress' }) => {
+    try {
+      const bookId = typeof payload?.bookId === 'string' ? payload.bookId.trim() : ''
+      if (!bookId) return { ok: false, message: '缺少书籍标识' }
+      return { ok: true, policy: await writeSpoilerPolicy(bookId, payload.recallScope) }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  })
+  /** 渲染端应答一次性越界授权：requestId 已超时 / 失效时返回可读原因。 */
+  register('ai.respondSpoilerAccess', async (_e, payload: { requestId: string; allow: boolean }) => {
+    const requestId = typeof payload?.requestId === 'string' ? payload.requestId.trim() : ''
+    if (!requestId) return { ok: false, message: '缺少授权请求标识' }
+    return respondSpoilerAccess(requestId, payload.allow === true)
+      ? { ok: true }
+      : { ok: false, message: '授权请求已失效，请重新提问' }
+  })
+
   /**
    * 侧边栏「字词 / 百科」（general 模式）：脱离具体书籍、不挂载查书工具、不校验阅读进度，
    * 直接走多轮流式请求，回答字词释义、成语典故或通用百科问题，并按当前会话落盘。
