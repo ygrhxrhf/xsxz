@@ -28,11 +28,7 @@ import {
   parseMarketListing,
   sanitizeSiteRule,
 } from './ruleMarket'
-import {
-  assertMarketUrl,
-  registerRuleMarketIpc,
-  type RuleMarketIpcDeps,
-} from './ruleMarketIpc'
+import { assertMarketUrl, registerRuleMarketIpc, type RuleMarketIpcDeps } from './ruleMarketIpc'
 import { parseSyncBundle, type SyncExtras } from './syncCloud'
 
 describe('normalizeMarketHost', () => {
@@ -94,7 +90,12 @@ describe('sanitizeSiteRule', () => {
     })
     expect(rule!.readingVars).toBe('--web-col-pad: 12px\n--web-indent: 0')
     // 仍然只放行 --web- 前缀之外的安全检查由 siteRules 的 asReadingVars 兜底，这里剔除凭据形状字段不变
-    const dirty = sanitizeSiteRule({ host: 'example.com', body: '.content', apiKey: 'sk-x', readingVars: '--web-col-pad: 1px' })
+    const dirty = sanitizeSiteRule({
+      host: 'example.com',
+      body: '.content',
+      apiKey: 'sk-x',
+      readingVars: '--web-col-pad: 1px',
+    })
     expect(JSON.stringify(dirty)).not.toContain('sk-x')
     expect(dirty!.readingVars).toBe('--web-col-pad: 1px')
   })
@@ -155,13 +156,7 @@ describe('parseMarketListing', () => {
 
   it('丢掉非法条目，保留合法条目', () => {
     const entries = parseMarketListing({
-      entries: [
-        { host: 'a.com', body: '.c' },
-        { body: '.no-host' },
-        'not an object',
-        null,
-        { host: 'b.com' },
-      ],
+      entries: [{ host: 'a.com', body: '.c' }, { body: '.no-host' }, 'not an object', null, { host: 'b.com' }],
     })
     expect(entries.map((entry) => entry.host)).toEqual(['a.com'])
   })
@@ -258,7 +253,11 @@ function makeDeps(overrides: Partial<RuleMarketIpcDeps> = {}) {
     listSubscriptions: async () => state.subscriptions as never,
     saveSubscription: async (subscription) => {
       state.subscriptions = state.subscriptions.filter((item) => item.url !== subscription.url)
-      state.subscriptions.push({ url: subscription.url, entries: subscription.entries, updatedAt: subscription.updatedAt })
+      state.subscriptions.push({
+        url: subscription.url,
+        entries: subscription.entries,
+        updatedAt: subscription.updatedAt,
+      })
     },
     removeSubscription: async (url) => {
       state.subscriptions = state.subscriptions.filter((item) => item.url !== url)
@@ -270,13 +269,21 @@ function makeDeps(overrides: Partial<RuleMarketIpcDeps> = {}) {
     },
     credentials: {
       get: async () => state.token,
-      set: async (token) => { state.token = token },
-      clear: async () => { state.token = '' },
+      set: async (token) => {
+        state.token = token
+      },
+      clear: async () => {
+        state.token = ''
+      },
     },
     account: {
       read: async () => state.account,
-      write: async (value) => { state.account = value },
-      clear: async () => { state.account = { account: '', endpoint: '' } },
+      write: async (value) => {
+        state.account = value
+      },
+      clear: async () => {
+        state.account = { account: '', endpoint: '' }
+      },
     },
     transport: async (input) => {
       state.pushed.push(input)
@@ -297,7 +304,7 @@ function registerHandlers(deps: RuleMarketIpcDeps) {
 }
 
 describe('registerRuleMarketIpc', () => {
-  it('注册 8 个频道，名字与 preload 逐字一致', () => {
+  it('注册同步预览与应用频道，名字与 preload 逐字一致', () => {
     const { deps } = makeDeps()
     const handlers = registerHandlers(deps)
     expect([...handlers.keys()].sort()).toEqual([
@@ -305,6 +312,8 @@ describe('registerRuleMarketIpc', () => {
       'ruleMarket.list',
       'ruleMarket.subscribe',
       'ruleMarket.unsubscribe',
+      'sync.apply',
+      'sync.preview',
       'sync.run',
       'sync.signIn',
       'sync.signOut',
@@ -314,11 +323,13 @@ describe('registerRuleMarketIpc', () => {
 
   it('ruleMarket.list 汇总远端订阅与本机自建，并标出来源', async () => {
     const { deps } = makeDeps({
-      listSubscriptions: async () => [{
-        url: 'https://a.com/list.json',
-        entries: [parseMarketEntry({ host: 'r.com', body: '.c' })!],
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      }],
+      listSubscriptions: async () => [
+        {
+          url: 'https://a.com/list.json',
+          entries: [parseMarketEntry({ host: 'r.com', body: '.c' })!],
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
       listLocalRules: async () => [{ host: 'l.com', body: '.c' }],
     })
     const handlers = registerHandlers(deps)
@@ -332,11 +343,13 @@ describe('registerRuleMarketIpc', () => {
 
   it('ruleMarket.apply 把条目写进本机规则', async () => {
     const { deps, state } = makeDeps({
-      listSubscriptions: async () => [{
-        url: 'https://a.com/list.json',
-        entries: [parseMarketEntry({ host: 'r.com', body: '.remote' })!],
-        updatedAt: '',
-      }],
+      listSubscriptions: async () => [
+        {
+          url: 'https://a.com/list.json',
+          entries: [parseMarketEntry({ host: 'r.com', body: '.remote' })!],
+          updatedAt: '',
+        },
+      ],
     })
     const handlers = registerHandlers(deps)
     const res = (await handlers.get('ruleMarket.apply')!(null, { id: 'r.com' })) as {
@@ -377,7 +390,9 @@ describe('registerRuleMarketIpc', () => {
   it('ruleMarket.unsubscribe 只删订阅关系', async () => {
     const { deps, state } = makeDeps()
     const handlers = registerHandlers(deps)
-    const res = (await handlers.get('ruleMarket.unsubscribe')!(null, { url: 'https://a.com/list.json' })) as { ok: boolean }
+    const res = (await handlers.get('ruleMarket.unsubscribe')!(null, { url: 'https://a.com/list.json' })) as {
+      ok: boolean
+    }
     expect(res.ok).toBe(true)
     expect(state.subscriptions).toHaveLength(0)
   })
@@ -543,6 +558,33 @@ describe('registerRuleMarketIpc', () => {
     expect(res.result.updatedAt).toBe('2026-03-01T00:00:00.000Z')
   })
 
+  it('sync.preview 只返回差异与一次性令牌，不写回任何设置或规则', async () => {
+    const remote = parseSyncBundle({
+      version: 1,
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      settings: { reader: { fontSize: 22 } },
+      rules: [{ host: 'r.com', body: '.c' }],
+    })!
+    const { deps, state } = makeDeps({
+      transport: async () => ({ bundle: remote, message: '' }),
+    })
+    const handlers = registerHandlers(deps)
+    await handlers.get('sync.signIn')!(null, { token: 't', endpoint: 'https://sync.example.com' })
+    const res = (await handlers.get('sync.preview')!()) as {
+      ok: boolean
+      preview: { token: string; diff: { settings: string[]; rules: string[] } }
+    }
+    expect(res.ok).toBe(true)
+    expect(res.preview.diff.settings).toContain('reader')
+    expect(res.preview.diff.rules).toContain('r.com')
+    expect(state.appliedSettings).toHaveLength(0)
+    expect(state.rules).toHaveLength(0)
+    const applied = (await handlers.get('sync.apply')!(null, { token: res.preview.token })) as { ok: boolean }
+    expect(applied.ok).toBe(true)
+    expect(state.appliedSettings).toEqual([{ reader: { fontSize: 22 } }])
+    expect(state.rules.map((rule) => rule.host)).toEqual(['r.com'])
+  })
+
   it('sync.run 设置写回失败时报失败，不报成功', async () => {
     const remote = parseSyncBundle({
       version: 1,
@@ -613,11 +655,29 @@ describe('registerRuleMarketIpc', () => {
       annotations: [
         {
           bookId: 'book1',
-          item: { id: 'bm', bookId: 'book1', chapterId: 'c1', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-03-01T00:00:00.000Z' },
+          item: {
+            id: 'bm',
+            bookId: 'book1',
+            chapterId: 'c1',
+            kind: 'bookmark',
+            start: 0,
+            end: 0,
+            excerpt: '',
+            createdAt: '2026-03-01T00:00:00.000Z',
+          },
         },
         {
           bookId: 'book1',
-          item: { id: 'hl', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '摘录', createdAt: '2026-03-01T00:00:00.000Z' },
+          item: {
+            id: 'hl',
+            bookId: 'book1',
+            chapterId: 'c1',
+            kind: 'highlight',
+            start: 0,
+            end: 2,
+            excerpt: '摘录',
+            createdAt: '2026-03-01T00:00:00.000Z',
+          },
         },
       ],
     }
@@ -628,11 +688,29 @@ describe('registerRuleMarketIpc', () => {
       annotations: [
         {
           bookId: 'book1',
-          item: { id: 'hl2', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '云端', createdAt: '2026-04-01T00:00:00.000Z' },
+          item: {
+            id: 'hl2',
+            bookId: 'book1',
+            chapterId: 'c1',
+            kind: 'highlight',
+            start: 0,
+            end: 2,
+            excerpt: '云端',
+            createdAt: '2026-04-01T00:00:00.000Z',
+          },
         },
         {
           bookId: 'book1',
-          item: { id: 'bm2', bookId: 'book1', chapterId: 'c1', kind: 'bookmark', start: 0, end: 0, excerpt: '', createdAt: '2026-04-01T00:00:00.000Z' },
+          item: {
+            id: 'bm2',
+            bookId: 'book1',
+            chapterId: 'c1',
+            kind: 'bookmark',
+            start: 0,
+            end: 0,
+            excerpt: '',
+            createdAt: '2026-04-01T00:00:00.000Z',
+          },
         },
       ],
     }
@@ -683,7 +761,9 @@ describe('registerRuleMarketIpc', () => {
 
   it('sync.run 全部范围关闭时不上传也不写回额外数据', async () => {
     const readSyncExtras = vi.fn(async () => ({
-      progress: [{ bookId: 'book1', progress: { chapterId: 'c1', scrollRatio: 0.5, updatedAt: '2026-03-01T00:00:00.000Z' } }],
+      progress: [
+        { bookId: 'book1', progress: { chapterId: 'c1', scrollRatio: 0.5, updatedAt: '2026-03-01T00:00:00.000Z' } },
+      ],
     }))
     const applySyncExtras = vi.fn(async () => [] as string[])
     const { deps, state } = makeDeps({
@@ -698,7 +778,12 @@ describe('registerRuleMarketIpc', () => {
             updatedAt: '2026-04-01T00:00:00.000Z',
             settings: {},
             rules: [],
-            progress: [{ bookId: 'book1', progress: { chapterId: 'c9', scrollRatio: 0.9, updatedAt: '2026-04-01T00:00:00.000Z' } }],
+            progress: [
+              {
+                bookId: 'book1',
+                progress: { chapterId: 'c9', scrollRatio: 0.9, updatedAt: '2026-04-01T00:00:00.000Z' },
+              },
+            ],
           }),
           message: '',
         }
@@ -742,7 +827,16 @@ describe('registerRuleMarketIpc', () => {
             annotations: [
               {
                 bookId: 'book1',
-                item: { id: 'hl', bookId: 'book1', chapterId: 'c1', kind: 'highlight', start: 0, end: 2, excerpt: '摘录', createdAt: '2026-04-01T00:00:00.000Z' },
+                item: {
+                  id: 'hl',
+                  bookId: 'book1',
+                  chapterId: 'c1',
+                  kind: 'highlight',
+                  start: 0,
+                  end: 2,
+                  excerpt: '摘录',
+                  createdAt: '2026-04-01T00:00:00.000Z',
+                },
               },
             ],
           }),

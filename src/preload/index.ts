@@ -70,6 +70,7 @@ import type {
   SiteRule,
   SyncAccountState,
   SyncResult,
+  SyncPreview,
   WebShelfBook,
   WebShelfChapter,
   WebShelfProgress,
@@ -85,26 +86,29 @@ function on<T>(channel: string, handler: (payload: T) => void): Unsub {
 
 const api = {
   agentAudit: {
-    list: (limit = 100) => ipcRenderer.invoke('agentAudit.list', { limit }) as Promise<{
-      ok: true
-      entries: Array<{
-        ts: string
-        client: string
-        tool: string
-        channel: string
-        tier: string
-        dryRun: boolean
-        confirmed: boolean
-        ok: boolean
-        code?: string
-        ms: number
-        argsHash: string
-      }>
-    }>,
+    list: (limit = 100) =>
+      ipcRenderer.invoke('agentAudit.list', { limit }) as Promise<{
+        ok: true
+        entries: Array<{
+          ts: string
+          client: string
+          tool: string
+          channel: string
+          tier: string
+          dryRun: boolean
+          confirmed: boolean
+          ok: boolean
+          code?: string
+          ms: number
+          argsHash: string
+        }>
+      }>,
   },
   dialog: {
-    openFile: (mode?: 'books' | 'folder') => ipcRenderer.invoke('dialog.openFile', { mode }) as Promise<{ filePaths: string[]; message?: string }>,
-    openDirectory: (title?: string) => ipcRenderer.invoke('dialog.openDirectory', { title }) as Promise<{ filePaths: string[] }>,
+    openFile: (mode?: 'books' | 'folder') =>
+      ipcRenderer.invoke('dialog.openFile', { mode }) as Promise<{ filePaths: string[]; message?: string }>,
+    openDirectory: (title?: string) =>
+      ipcRenderer.invoke('dialog.openDirectory', { title }) as Promise<{ filePaths: string[] }>,
     openZip: () => ipcRenderer.invoke('dialog.openZip') as Promise<{ filePaths: string[] }>,
     saveImage: (dataUrl: string, defaultName?: string) =>
       ipcRenderer.invoke('dialog.saveImage', { dataUrl, defaultName }) as Promise<
@@ -113,7 +117,8 @@ const api = {
   },
   tts: {
     getPosition: (bookId: string) => ipcRenderer.invoke('tts.getPosition', { bookId }) as Promise<TtsPosition | null>,
-    setPosition: (bookId: string, position: TtsPosition) => ipcRenderer.invoke('tts.setPosition', { bookId, position }) as Promise<{ ok: true }>,
+    setPosition: (bookId: string, position: TtsPosition) =>
+      ipcRenderer.invoke('tts.setPosition', { bookId, position }) as Promise<{ ok: true }>,
     synthesize: (requestId: string, text: string, voice?: string) =>
       ipcRenderer.invoke('tts.synthesize', { requestId, text, voice }) as Promise<Uint8Array>,
     cancel: (requestId: string) => ipcRenderer.invoke('tts.cancel', { requestId }) as Promise<{ ok: true }>,
@@ -133,14 +138,23 @@ const api = {
       ipcRenderer.invoke('browse.setBounds', bounds),
     setVisible: (visible: boolean) => ipcRenderer.invoke('browse.setVisible', { visible }),
     resume: () => ipcRenderer.invoke('browse.resume') as Promise<{ ok: boolean; restored?: boolean; message?: string }>,
-    zoom: (factor: number) => ipcRenderer.invoke('browse.zoom', { factor }) as Promise<{ ok: boolean; factor?: number; message?: string }>,
+    zoom: (factor: number) =>
+      ipcRenderer.invoke('browse.zoom', { factor }) as Promise<{ ok: boolean; factor?: number; message?: string }>,
     // isCatalog：当前页其实是书页（目录页），没有章节可读；调用方应改成「从第一章开始」。
-    readingPage: (url?: string) => ipcRenderer.invoke('browse.readingPage', { url }) as Promise<{ ok: true; page: BrowseReadingPage } | { ok: false; message: string; isCatalog?: boolean }>,
+    readingPage: (url?: string) =>
+      ipcRenderer.invoke('browse.readingPage', { url }) as Promise<
+        { ok: true; page: BrowseReadingPage } | { ok: false; message: string; isCatalog?: boolean }
+      >,
     setReadingMode: (enabled: boolean) => ipcRenderer.invoke('browse.setReadingMode', { enabled }),
-    chapter: (direction: 'previous' | 'next') => ipcRenderer.invoke('browse.chapter', { direction }) as Promise<{ ok: boolean; message?: string }>,
-    prefetchChapter: (url: string) => ipcRenderer.invoke('browse.prefetchChapter', { url }) as Promise<{ ok: boolean; cached: boolean }>,
+    chapter: (direction: 'previous' | 'next') =>
+      ipcRenderer.invoke('browse.chapter', { direction }) as Promise<{ ok: boolean; message?: string }>,
+    prefetchChapter: (url: string) =>
+      ipcRenderer.invoke('browse.prefetchChapter', { url }) as Promise<{ ok: boolean; cached: boolean }>,
     chapterCatalog: (params: { catalogUrl?: string; url?: string } = {}) =>
-      ipcRenderer.invoke('browse.chapterCatalog', { catalogUrl: params.catalogUrl, url: params.url }) as Promise<{ ok: true; catalogUrl: string; chapters: WebShelfChapter[]; currentIndex: number } | { ok: false; message: string }>,
+      ipcRenderer.invoke('browse.chapterCatalog', { catalogUrl: params.catalogUrl, url: params.url }) as Promise<
+        | { ok: true; catalogUrl: string; chapters: WebShelfChapter[]; currentIndex: number }
+        | { ok: false; message: string }
+      >,
     saveReadingPos: (params: { url: string; title?: string; paragraphIndex: number; scrollRatio: number }) =>
       ipcRenderer.invoke('browse.saveReadingPos', {
         url: params.url,
@@ -148,52 +162,104 @@ const api = {
         paragraphIndex: params.paragraphIndex,
         scrollRatio: params.scrollRatio,
       }) as Promise<{ ok: boolean }>,
-    getReadingPos: (url: string) => ipcRenderer.invoke('browse.getReadingPos', { url }) as Promise<{ ok: true; position: WebShelfProgress | null }>,
-    find: (query: string, forward = true, findNext = false) => ipcRenderer.invoke('browse.find', { query, forward, findNext }),
+    getReadingPos: (url: string) =>
+      ipcRenderer.invoke('browse.getReadingPos', { url }) as Promise<{ ok: true; position: WebShelfProgress | null }>,
+    find: (query: string, forward = true, findNext = false) =>
+      ipcRenderer.invoke('browse.find', { query, forward, findNext }),
     stopFind: () => ipcRenderer.invoke('browse.stopFind'),
-    hide: (action: 'start' | 'stop' | 'undo' | 'count') => ipcRenderer.invoke('browse.hide', { action }) as Promise<{ ok: boolean; remaining?: number; message?: string }>,
+    hide: (action: 'start' | 'stop' | 'undo' | 'count') =>
+      ipcRenderer.invoke('browse.hide', { action }) as Promise<{ ok: boolean; remaining?: number; message?: string }>,
     onFindResult: (handler: (payload: BrowseFindResult) => void) => on('browse.findResult', handler),
-    onShortcut: (handler: (payload: { direction?: 'previous' | 'next'; find?: boolean }) => void) => on('browse.shortcut', handler),
+    onShortcut: (handler: (payload: { direction?: 'previous' | 'next'; find?: boolean }) => void) =>
+      on('browse.shortcut', handler),
     onUrl: (handler: (payload: { url: string }) => void) => on('browse.url', handler),
     onState: (handler: (payload: BrowseState) => void) => on('browse.state', handler),
     onReadingChapter: (handler: (payload: BrowseReadingChapter) => void) => on('browse.readingChapter', handler),
   },
   shelf: {
     list: () => ipcRenderer.invoke('shelf.list') as Promise<{ ok: true; books: WebShelfBook[] }>,
-    add: (url?: string) => ipcRenderer.invoke('shelf.add', { url }) as Promise<{ ok: true; book: WebShelfBook } | { ok: false; message: string }>,
+    add: (url?: string) =>
+      ipcRenderer.invoke('shelf.add', { url }) as Promise<
+        { ok: true; book: WebShelfBook } | { ok: false; message: string }
+      >,
     remove: (id: string) => ipcRenderer.invoke('shelf.remove', { id }) as Promise<{ ok: boolean }>,
-    refresh: (id: string) => ipcRenderer.invoke('shelf.refresh', { id }) as Promise<{ ok: true; added: number; book: WebShelfBook } | { ok: false; message: string }>,
+    refresh: (id: string) =>
+      ipcRenderer.invoke('shelf.refresh', { id }) as Promise<
+        { ok: true; added: number; book: WebShelfBook } | { ok: false; message: string }
+      >,
     refreshAll: () => ipcRenderer.invoke('shelf.refreshAll') as Promise<{ ok: true; checked: number; updated: number }>,
     setProgress: (id: string, chapter: WebShelfChapter, paragraphIndex: number, scrollRatio: number) =>
       ipcRenderer.invoke('shelf.setProgress', { id, chapter, paragraphIndex, scrollRatio }) as Promise<{ ok: boolean }>,
-    chapters: (id: string) => ipcRenderer.invoke('shelf.chapters', { id }) as Promise<{ ok: true; chapters: WebShelfChapter[]; currentIndex: number } | { ok: false; message: string }>,
-    onChanged: (handler: (payload: { reason: 'add' | 'remove' | 'refresh' | 'progress' }) => void) => on('shelf.changed', handler),
+    chapters: (id: string) =>
+      ipcRenderer.invoke('shelf.chapters', { id }) as Promise<
+        { ok: true; chapters: WebShelfChapter[]; currentIndex: number } | { ok: false; message: string }
+      >,
+    onChanged: (handler: (payload: { reason: 'add' | 'remove' | 'refresh' | 'progress' }) => void) =>
+      on('shelf.changed', handler),
   },
   library: {
     list: () =>
-      ipcRenderer.invoke('library.list') as Promise<{ books: BookListItem[]; libraryPath?: string; readable?: boolean }>,
-    get: (bookId: string) => ipcRenderer.invoke('library.get', { bookId }) as Promise<{ book?: import('../shared/types').Book; ok?: false; message?: string }>,
+      ipcRenderer.invoke('library.list') as Promise<{
+        books: BookListItem[]
+        libraryPath?: string
+        readable?: boolean
+      }>,
+    get: (bookId: string) =>
+      ipcRenderer.invoke('library.get', { bookId }) as Promise<{
+        book?: import('../shared/types').Book
+        ok?: false
+        message?: string
+      }>,
     readBookStats: (bookId: string) =>
-      ipcRenderer.invoke('library.readBookStats', { bookId }) as Promise<{ stats?: Array<{ chapterId: string; chars: number }>; ok?: false; message?: string }>,
+      ipcRenderer.invoke('library.readBookStats', { bookId }) as Promise<{
+        stats?: Array<{ chapterId: string; chars: number }>
+        ok?: false
+        message?: string
+      }>,
     readChapter: (bookId: string, chapterId: string) =>
-      ipcRenderer.invoke('library.readChapter', { bookId, chapterId }) as Promise<{ chapter?: ChapterFile; ok?: false; message?: string }>,
+      ipcRenderer.invoke('library.readChapter', { bookId, chapterId }) as Promise<{
+        chapter?: ChapterFile
+        ok?: false
+        message?: string
+      }>,
     openChapterBody: (bookId: string, chapterId: string, requestId?: string) =>
-      ipcRenderer.invoke('library.openChapterBody', { bookId, chapterId, requestId }) as Promise<import('../shared/types').ChapterBodyOpenResult>,
+      ipcRenderer.invoke('library.openChapterBody', { bookId, chapterId, requestId }) as Promise<
+        import('../shared/types').ChapterBodyOpenResult
+      >,
     cancelChapterBodyOpen: (requestId: string) =>
-      ipcRenderer.invoke('library.cancelChapterBodyOpen', { requestId }) as Promise<import('../shared/types').ChapterBodyCloseResult>,
-    readChapterBodyChunk: (sessionId: string, field: import('../shared/types').ChapterBodyField, offset: number, length: number) =>
-      ipcRenderer.invoke('library.readChapterBodyChunk', { sessionId, field, offset, length }) as Promise<import('../shared/types').ChapterBodyChunkResult>,
+      ipcRenderer.invoke('library.cancelChapterBodyOpen', { requestId }) as Promise<
+        import('../shared/types').ChapterBodyCloseResult
+      >,
+    readChapterBodyChunk: (
+      sessionId: string,
+      field: import('../shared/types').ChapterBodyField,
+      offset: number,
+      length: number,
+    ) =>
+      ipcRenderer.invoke('library.readChapterBodyChunk', { sessionId, field, offset, length }) as Promise<
+        import('../shared/types').ChapterBodyChunkResult
+      >,
     closeChapterBody: (sessionId: string) =>
-      ipcRenderer.invoke('library.closeChapterBody', { sessionId }) as Promise<import('../shared/types').ChapterBodyCloseResult>,
+      ipcRenderer.invoke('library.closeChapterBody', { sessionId }) as Promise<
+        import('../shared/types').ChapterBodyCloseResult
+      >,
     delete: (bookId: string) => ipcRenderer.invoke('library.delete', { bookId }),
     import: (filePath: string, options?: import('../shared/types').ImportOptions) =>
       ipcRenderer.invoke('library.import', { filePath, options }) as Promise<import('../shared/types').ImportResult>,
     setProgress: (bookId: string, progress: ReadingProgress) =>
       ipcRenderer.invoke('library.setProgress', { bookId, progress }),
-    getReadFrontier: (bookId: string) => ipcRenderer.invoke('library.getReadFrontier', { bookId }) as Promise<{ ok: true; frontier: ReadFrontier } | { ok: false; message: string }>,
+    getReadFrontier: (bookId: string) =>
+      ipcRenderer.invoke('library.getReadFrontier', { bookId }) as Promise<
+        { ok: true; frontier: ReadFrontier } | { ok: false; message: string }
+      >,
     markReadFrontier: (bookId: string, chapterId: string, paragraphIndex: number, characterOffset: number) =>
-      ipcRenderer.invoke('library.markReadFrontier', { bookId, chapterId, paragraphIndex, characterOffset }) as Promise<{ ok: true; position: ReadFrontierPosition } | { ok: false; message: string }>,
-    confirmLegacyReadRange: (bookId: string) => ipcRenderer.invoke('library.confirmLegacyReadRange', { bookId }) as Promise<{ ok: true; frontier: ReadFrontier } | { ok: false; message: string }>,
+      ipcRenderer.invoke('library.markReadFrontier', { bookId, chapterId, paragraphIndex, characterOffset }) as Promise<
+        { ok: true; position: ReadFrontierPosition } | { ok: false; message: string }
+      >,
+    confirmLegacyReadRange: (bookId: string) =>
+      ipcRenderer.invoke('library.confirmLegacyReadRange', { bookId }) as Promise<
+        { ok: true; frontier: ReadFrontier } | { ok: false; message: string }
+      >,
     updateMeta: (payload: { bookId: string; title: string; author: string; tags: string[] }) =>
       ipcRenderer.invoke('library.updateMeta', payload) as Promise<{ ok: true } | { ok: false; message: string }>,
     setCover: (payload: { bookId: string; sourcePath: string }) =>
@@ -208,13 +274,18 @@ const api = {
     updateChapterBody: (bookId: string, chapterId: string, body: string, restoreRaw?: boolean) =>
       ipcRenderer.invoke('library.updateChapterBody', { bookId, chapterId, body, restoreRaw }),
     repairChapterBody: (bookId: string, chapterId: string, body: string) =>
-      ipcRenderer.invoke('library.repairChapterBody', { bookId, chapterId, body }) as Promise<{ ok: boolean; message?: string }>,
-    audit: (bookId: string, compareCatalog = false) => ipcRenderer.invoke('library.audit', { bookId, compareCatalog }) as Promise<
-      { ok: true; report: import('../shared/types').QualityReport } | { ok: false; message: string }
-    >,
-    migrate: (targetPath: string) => ipcRenderer.invoke('library.migrate', { targetPath }) as Promise<
-      { ok: true; oldPath: string; newPath: string; files: number } | { ok: false; message: string }
-    >,
+      ipcRenderer.invoke('library.repairChapterBody', { bookId, chapterId, body }) as Promise<{
+        ok: boolean
+        message?: string
+      }>,
+    audit: (bookId: string, compareCatalog = false) =>
+      ipcRenderer.invoke('library.audit', { bookId, compareCatalog }) as Promise<
+        { ok: true; report: import('../shared/types').QualityReport } | { ok: false; message: string }
+      >,
+    migrate: (targetPath: string) =>
+      ipcRenderer.invoke('library.migrate', { targetPath }) as Promise<
+        { ok: true; oldPath: string; newPath: string; files: number } | { ok: false; message: string }
+      >,
     export: (bookId: string, format: 'txt' | 'epub', destDir: string) =>
       ipcRenderer.invoke('library.export', { bookId, format, destDir }) as Promise<
         { ok: true; path: string } | { ok: false; message: string }
@@ -243,18 +314,29 @@ const api = {
       >,
   },
   bookOverview: {
-    retry: (bookId: string) => ipcRenderer.invoke('bookOverview.retry', { bookId }) as Promise<{ ok: true } | { ok: false; message: string }>,
+    retry: (bookId: string) =>
+      ipcRenderer.invoke('bookOverview.retry', { bookId }) as Promise<{ ok: true } | { ok: false; message: string }>,
     onChanged: (handler: () => void) => on('bookOverview.changed', handler),
   },
   download: {
-    preview: () => ipcRenderer.invoke('download.preview') as Promise<
-      { ok: true; preview: import('../shared/types').DownloadPreview } | { ok: false; message: string; pageKind?: import('../shared/types').PreviewPageKind }
-    >,
-    confirm: (token: string) => ipcRenderer.invoke('download.confirm', { token }) as Promise<
-      { ok: true; bookId: string } | { ok: false; message: string }
-    >,
-    redownloadChapter: (bookId: string, chapterId: string, url: string, options?: import('../shared/types').RepairOptions) =>
-      ipcRenderer.invoke('download.redownloadChapter', { bookId, chapterId, url, options }) as Promise<import('../shared/types').RepairResult>,
+    preview: () =>
+      ipcRenderer.invoke('download.preview') as Promise<
+        | { ok: true; preview: import('../shared/types').DownloadPreview }
+        | { ok: false; message: string; pageKind?: import('../shared/types').PreviewPageKind }
+      >,
+    confirm: (token: string) =>
+      ipcRenderer.invoke('download.confirm', { token }) as Promise<
+        { ok: true; bookId: string } | { ok: false; message: string }
+      >,
+    redownloadChapter: (
+      bookId: string,
+      chapterId: string,
+      url: string,
+      options?: import('../shared/types').RepairOptions,
+    ) =>
+      ipcRenderer.invoke('download.redownloadChapter', { bookId, chapterId, url, options }) as Promise<
+        import('../shared/types').RepairResult
+      >,
     cancel: (bookId?: string) => ipcRenderer.invoke('download.cancel', { bookId }),
     retryFailed: (bookId: string) => ipcRenderer.invoke('download.retryFailed', { bookId }),
     openUnblock: (bookId: string, chapterId: string) =>
@@ -264,8 +346,7 @@ const api = {
     resumeUnblock: (bookId: string) =>
       ipcRenderer.invoke('download.resumeUnblock', { bookId }) as Promise<{ ok: boolean; message?: string }>,
     checkUpdate: (bookId: string) => ipcRenderer.invoke('download.checkUpdate', { bookId }),
-    checkAll: () =>
-      ipcRenderer.invoke('download.checkAll') as Promise<import('../shared/types').CheckAllResult>,
+    checkAll: () => ipcRenderer.invoke('download.checkAll') as Promise<import('../shared/types').CheckAllResult>,
     cancelCheckAll: () => ipcRenderer.invoke('download.cancelCheckAll') as Promise<{ ok: true }>,
     onProgress: (handler: (payload: DownloadProgress) => void) => on('download.progress', handler),
     onBlocked: (handler: (payload: DownloadBlocked) => void) => on('download.blocked', handler),
@@ -288,37 +369,40 @@ const api = {
     set: (update: SettingsUpdate) => ipcRenderer.invoke('settings.set', update) as Promise<Settings>,
   },
   mcp: {
-    testConnection: () => ipcRenderer.invoke('mcp.testConnection') as Promise<
-      { ok: true; tools: number } | { ok: false; message: string }
-    >,
-    listTools: () => ipcRenderer.invoke('mcp.listTools') as Promise<
-      | { ok: true; tools: Array<{ toolName: string; title: string; description: string; readOnly: boolean }> }
-      | { ok: false; message: string }
-    >,
+    testConnection: () =>
+      ipcRenderer.invoke('mcp.testConnection') as Promise<{ ok: true; tools: number } | { ok: false; message: string }>,
+    listTools: () =>
+      ipcRenderer.invoke('mcp.listTools') as Promise<
+        | { ok: true; tools: Array<{ toolName: string; title: string; description: string; readOnly: boolean }> }
+        | { ok: false; message: string }
+      >,
     disconnect: () => ipcRenderer.invoke('mcp.disconnect') as Promise<{ ok: true }>,
   },
   ima: {
-    testConnection: () => ipcRenderer.invoke('ima.testConnection') as Promise<
-      | { ok: true; knowledgeBases: Array<{ id: string; name: string }> }
-      | { ok: false; message: string }
-    >,
-    listKnowledgeBases: () => ipcRenderer.invoke('ima.listKnowledgeBases') as Promise<
-      | { ok: true; knowledgeBases: Array<{ id: string; name: string }> }
-      | { ok: false; message: string }
-    >,
+    testConnection: () =>
+      ipcRenderer.invoke('ima.testConnection') as Promise<
+        { ok: true; knowledgeBases: Array<{ id: string; name: string }> } | { ok: false; message: string }
+      >,
+    listKnowledgeBases: () =>
+      ipcRenderer.invoke('ima.listKnowledgeBases') as Promise<
+        { ok: true; knowledgeBases: Array<{ id: string; name: string }> } | { ok: false; message: string }
+      >,
   },
   map: {
     /** 打开地图页时按需取解密后的 Key；未配置或本机解不开时返回空串。 */
     getKey: () => ipcRenderer.invoke('map.getKey') as Promise<string>,
-    getImage: (bookId: string) => ipcRenderer.invoke('map.getImage', { bookId }) as Promise<
-      { ok: true; url: string | null } | { ok: false; message: string }
-    >,
-    setImage: (payload: { bookId: string; sourcePath: string }) => ipcRenderer.invoke('map.setImage', payload) as Promise<
-      { ok: true; url: string } | { ok: false; message: string }
-    >,
-    getPlaces: (bookId: string) => ipcRenderer.invoke('map.getPlaces', { bookId }) as Promise<
-      { ok: true; places: AiPlaceGeo[] } | { ok: false; message: string }
-    >,
+    getImage: (bookId: string) =>
+      ipcRenderer.invoke('map.getImage', { bookId }) as Promise<
+        { ok: true; url: string | null } | { ok: false; message: string }
+      >,
+    setImage: (payload: { bookId: string; sourcePath: string }) =>
+      ipcRenderer.invoke('map.setImage', payload) as Promise<
+        { ok: true; url: string } | { ok: false; message: string }
+      >,
+    getPlaces: (bookId: string) =>
+      ipcRenderer.invoke('map.getPlaces', { bookId }) as Promise<
+        { ok: true; places: AiPlaceGeo[] } | { ok: false; message: string }
+      >,
     confirmPlace: (bookId: string, placeId: string, accepted: boolean) =>
       ipcRenderer.invoke('map.confirmPlace', { bookId, placeId, accepted }) as Promise<
         { ok: true; places: AiPlaceGeo[] } | { ok: false; message: string }
@@ -389,8 +473,7 @@ const api = {
         installed: boolean
       }>,
     /** 下载并安装内置内核；已安装时直接返回成功。 */
-    installKernel: () =>
-      ipcRenderer.invoke('proxy.installKernel') as Promise<ProxyKernelInstallResult>,
+    installKernel: () => ipcRenderer.invoke('proxy.installKernel') as Promise<ProxyKernelInstallResult>,
     stopKernel: () => ipcRenderer.invoke('proxy.stopKernel') as Promise<{ ok: true }>,
     /** 订阅自动更新的开关与上次结果。 */
     autoUpdateState: () =>
@@ -420,9 +503,11 @@ const api = {
       ipcRenderer.invoke('backup.restore', { zipPath }) as Promise<
         { ok: true; books: number; files: number } | { ok: false; message: string }
       >,
-    runAuto: () => ipcRenderer.invoke('backup.runAuto') as Promise<
-      { status: 'disabled' | 'notDue' | 'created' | 'failed'; message?: string }
-    >,
+    runAuto: () =>
+      ipcRenderer.invoke('backup.runAuto') as Promise<{
+        status: 'disabled' | 'notDue' | 'created' | 'failed'
+        message?: string
+      }>,
   },
   /** OCR 兜底引擎的可用性：设置页要显示「本机是否装了 tesseract.js」。 */
   ocr: {
@@ -437,16 +522,14 @@ const api = {
       ipcRenderer.invoke('annotations.add', draft) as Promise<
         { ok: true; item: import('../shared/types').Annotation } | { ok: false; message: string }
       >,
-    update: (
-      bookId: string,
-      annotationId: string,
-      patch: import('../shared/types').AnnotationUpdate,
-    ) =>
+    update: (bookId: string, annotationId: string, patch: import('../shared/types').AnnotationUpdate) =>
       ipcRenderer.invoke('annotations.update', { bookId, annotationId, patch }) as Promise<
         { ok: true; item: import('../shared/types').Annotation } | { ok: false; message: string }
       >,
     remove: (bookId: string, annotationId: string) =>
-      ipcRenderer.invoke('annotations.remove', { bookId, annotationId }) as Promise<{ ok: true } | { ok: false; message: string }>,
+      ipcRenderer.invoke('annotations.remove', { bookId, annotationId }) as Promise<
+        { ok: true } | { ok: false; message: string }
+      >,
     exportMarkdown: (bookId: string, destDir: string) =>
       ipcRenderer.invoke('annotations.exportMarkdown', { bookId, destDir }) as Promise<
         { ok: true; path: string; count: number } | { ok: false; message: string }
@@ -491,9 +574,7 @@ const api = {
       >,
     /** 取消订阅某个来源。 */
     unsubscribe: (payload: { url: string }) =>
-      ipcRenderer.invoke('ruleMarket.unsubscribe', payload) as Promise<
-        { ok: true } | { ok: false; message: string }
-      >,
+      ipcRenderer.invoke('ruleMarket.unsubscribe', payload) as Promise<{ ok: true } | { ok: false; message: string }>,
   },
   /** 账号与云同步：只同步设置与站点规则，书库正文不上云。 */
   sync: {
@@ -506,13 +587,24 @@ const api = {
       >,
     signOut: () => ipcRenderer.invoke('sync.signOut') as Promise<{ ok: true; state: SyncAccountState }>,
     /** 与云端同步设置与站点规则。 */
-    run: () =>
-      ipcRenderer.invoke('sync.run') as Promise<{ ok: true; result: SyncResult } | { ok: false; message: string }>,
+    run: (token?: string) =>
+      ipcRenderer.invoke('sync.run', token ? { token } : undefined) as Promise<
+        { ok: true; result: SyncResult | null } | { ok: false; message: string }
+      >,
+    /** 先预览云端与本机差异，不写回本机。 */
+    preview: () =>
+      ipcRenderer.invoke('sync.preview') as Promise<
+        { ok: true; preview: SyncPreview } | { ok: false; message: string }
+      >,
+    /** 用户确认差异后再写回；token 来自最近一次预览。 */
+    apply: (token: string) =>
+      ipcRenderer.invoke('sync.apply', { token }) as Promise<
+        { ok: true; result: SyncResult | null } | { ok: false; message: string }
+      >,
   },
   /** Crafty 联动：把一本书的读书笔记推成 Crafty 文档；令牌只存本机。 */
   craft: {
-    status: () =>
-      ipcRenderer.invoke('craft.status') as Promise<{ ok: true; state: CraftState }>,
+    status: () => ipcRenderer.invoke('craft.status') as Promise<{ ok: true; state: CraftState }>,
     /** 保存地址与写入令牌；`token` 传空串即清除。 */
     configure: (payload: { endpoint?: string; token?: string }) =>
       ipcRenderer.invoke('craft.configure', payload) as Promise<
@@ -536,9 +628,10 @@ const api = {
   },
   siteRules: {
     list: () => ipcRenderer.invoke('siteRules.list') as Promise<{ rules: SiteRule[] }>,
-    preview: (rule: SiteRule) => ipcRenderer.invoke('siteRules.preview', rule) as Promise<
-      { ok: true; preview: import('../shared/types').SiteRulePreview } | { ok: false; message: string }
-    >,
+    preview: (rule: SiteRule) =>
+      ipcRenderer.invoke('siteRules.preview', rule) as Promise<
+        { ok: true; preview: import('../shared/types').SiteRulePreview } | { ok: false; message: string }
+      >,
     upsert: (rule: SiteRule) =>
       ipcRenderer.invoke('siteRules.upsert', rule) as Promise<
         { ok: true; rule: SiteRule } | { ok: false; message: string }
@@ -556,30 +649,34 @@ const api = {
     getChat: (bookId: string, threadId?: string) =>
       ipcRenderer.invoke('ai.getChat', { bookId, threadId }) as Promise<AiGetChatResult>,
     clearChat: (bookId: string, threadId?: string) =>
-      ipcRenderer.invoke('ai.clearChat', { bookId, threadId }) as Promise<{ ok: true } | { ok: false; message: string }>,
+      ipcRenderer.invoke('ai.clearChat', { bookId, threadId }) as Promise<
+        { ok: true } | { ok: false; message: string }
+      >,
     /** 整段覆盖问答历史：重问 / 编辑重发 / 删除某一轮都用它，避免重复轮次堆积。 */
     replaceChat: (bookId: string, messages: AiEvidenceChatMessage[], threadId?: string) =>
-      ipcRenderer.invoke('ai.replaceChat', { bookId, messages, threadId }) as Promise<{ ok: true } | { ok: false; message: string }>,
+      ipcRenderer.invoke('ai.replaceChat', { bookId, messages, threadId }) as Promise<
+        { ok: true } | { ok: false; message: string }
+      >,
     /** 会话栏：一本书的多条问答会话（问人物线 / 问这卷剧情 / 问伏笔各一条）。 */
-    listThreads: (bookId: string) =>
-      ipcRenderer.invoke('ai.listThreads', { bookId }) as Promise<AiListThreadsResult>,
+    listThreads: (bookId: string) => ipcRenderer.invoke('ai.listThreads', { bookId }) as Promise<AiListThreadsResult>,
     createThread: (bookId: string, title?: string) =>
       ipcRenderer.invoke('ai.createThread', { bookId, title }) as Promise<AiCreateThreadResult>,
     deleteThread: (bookId: string, threadId: string) =>
-      ipcRenderer.invoke('ai.deleteThread', { bookId, threadId }) as Promise<{ ok: true } | { ok: false; message: string }>,
+      ipcRenderer.invoke('ai.deleteThread', { bookId, threadId }) as Promise<
+        { ok: true } | { ok: false; message: string }
+      >,
     test: (opts?: {
       baseUrl?: string
       model?: string
       apiKey?: string
       provider?: AiProvider
       thinkingEnabled?: boolean
-    }) =>
-      ipcRenderer.invoke('ai.test', opts) as Promise<{ ok: boolean; text?: string; message?: string }>,
-    listModels: (baseUrl?: string) =>
-      ipcRenderer.invoke('ai.listModels', { baseUrl }) as Promise<AiModelsResult>,
+    }) => ipcRenderer.invoke('ai.test', opts) as Promise<{ ok: boolean; text?: string; message?: string }>,
+    listModels: (baseUrl?: string) => ipcRenderer.invoke('ai.listModels', { baseUrl }) as Promise<AiModelsResult>,
     ttsRoles: (bookId: string, chapterId: string) =>
       ipcRenderer.invoke('ai.ttsRoles', { bookId, chapterId }) as Promise<
-        { ok: true; roles: Array<{ paragraphIndex: number; speaker: string }>; speakerCount: number } | { ok: false; message: string }
+        | { ok: true; roles: Array<{ paragraphIndex: number; speaker: string }>; speakerCount: number }
+        | { ok: false; message: string }
       >,
     summarizeChapter: (bookId: string, chapterId: string, confirmOverBudget = false) =>
       ipcRenderer.invoke('ai.summarizeChapter', { bookId, chapterId, confirmOverBudget }) as Promise<
@@ -593,12 +690,7 @@ const api = {
       ipcRenderer.invoke('ai.generateMindmap', { bookId, chapterId, force }) as Promise<
         import('../shared/mindmap').AiMindmapGenerateResponse
       >,
-    chapterNote: (
-      bookId: string,
-      chapterId: string,
-      confirmOverBudget = false,
-      overwriteUserNote = false,
-    ) =>
+    chapterNote: (bookId: string, chapterId: string, confirmOverBudget = false, overwriteUserNote = false) =>
       ipcRenderer.invoke('ai.chapterNote', { bookId, chapterId, confirmOverBudget, overwriteUserNote }) as Promise<
         | AiJobStart
         | { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate }
@@ -609,8 +701,7 @@ const api = {
       ipcRenderer.invoke('ai.chapterNotes', { bookId, chapterId }) as Promise<AiChapterNotesResult>,
     saveChapterNote: (bookId: string, chapterId: string, text: string) =>
       ipcRenderer.invoke('ai.saveChapterNote', { bookId, chapterId, text }) as Promise<
-        | { ok: true; note: AiChapterNote }
-        | { ok: false; message: string }
+        { ok: true; note: AiChapterNote } | { ok: false; message: string }
       >,
     storySoFar: (bookId: string, uptoChapterId: string, confirmOverBudget = false) =>
       ipcRenderer.invoke('ai.storySoFar', { bookId, uptoChapterId, confirmOverBudget }) as Promise<
@@ -618,13 +709,20 @@ const api = {
       >,
     getSummaries: (bookId: string) =>
       ipcRenderer.invoke('ai.getSummaries', { bookId }) as Promise<
-        | { ok: true; summaries: AiSummaries }
-        | { ok: false; message: string }
+        { ok: true; summaries: AiSummaries } | { ok: false; message: string }
       >,
     chatStream: (bookId: string, chapterId: string, messages: AiChatMessage[], threadId?: string) =>
       ipcRenderer.invoke('ai.chatStream', { bookId, chapterId, messages, threadId }) as Promise<AiJobStart>,
     /** 「对话」tab：pi 驱动的多轮 agent，模型可自行调工具查原文/检索/看记忆。 */
-    agentChat: (bookId: string, chapterId: string, messages: AiChatMessage[], threadId?: string, recallScope: 'book' | 'progress' = 'progress', readingContext?: AiReadingContext, spoilerAccess = true) =>
+    agentChat: (
+      bookId: string,
+      chapterId: string,
+      messages: AiChatMessage[],
+      threadId?: string,
+      recallScope: 'book' | 'progress' = 'progress',
+      readingContext?: AiReadingContext,
+      spoilerAccess = true,
+    ) =>
       ipcRenderer.invoke('ai.agentChat', {
         bookId,
         chapterId,
@@ -657,86 +755,115 @@ const api = {
     /** 「解释这段」：网页阅读模式用；与 translateStream 同形，不依赖书库条目。 */
     explainText: (text: string, bookId?: string) =>
       ipcRenderer.invoke('ai.explainSelection', { text, bookId }) as Promise<AiJobStart>,
-    getMemory: (bookId: string) => ipcRenderer.invoke('ai.getMemory', { bookId }) as Promise<
-      | { ok: true; memory: AiMemoryFile | import('../shared/types').CharacterCard | null }
-      | { ok: false; message: string }
-    >,
+    getMemory: (bookId: string) =>
+      ipcRenderer.invoke('ai.getMemory', { bookId }) as Promise<
+        | { ok: true; memory: AiMemoryFile | import('../shared/types').CharacterCard | null }
+        | { ok: false; message: string }
+      >,
     updateMemory: (bookId: string, uptoChapterId: string, confirmOverBudget = false) =>
-      ipcRenderer.invoke('ai.updateMemory', { bookId, uptoChapterId, confirmOverBudget }) as Promise<AiJobStart | { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate }>,
+      ipcRenderer.invoke('ai.updateMemory', { bookId, uptoChapterId, confirmOverBudget }) as Promise<
+        AiJobStart | { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate }
+      >,
     rebuildMemory: (bookId: string, uptoChapterId: string, confirmOverBudget = false) =>
-      ipcRenderer.invoke('ai.rebuildMemory', { bookId, uptoChapterId, confirmOverBudget }) as Promise<AiJobStart | { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate }>,
+      ipcRenderer.invoke('ai.rebuildMemory', { bookId, uptoChapterId, confirmOverBudget }) as Promise<
+        AiJobStart | { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate }
+      >,
     rebuildMemoryFrom: (bookId: string, fromChapterId: string, uptoChapterId: string, confirmOverBudget = false) =>
-      ipcRenderer.invoke('ai.rebuildMemoryFrom', { bookId, fromChapterId, uptoChapterId, confirmOverBudget }) as Promise<AiJobStart | { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate }>,
-    markMemoryInaccurate: (
-      bookId: string,
-      kind: 'character' | 'relation' | 'foreshadow' | 'event',
-      itemId: string,
-    ) => ipcRenderer.invoke('ai.markMemoryInaccurate', { bookId, kind, itemId }) as Promise<
-      { ok: true; item: AiMemoryBase } | { ok: false; message: string }
-    >,
+      ipcRenderer.invoke('ai.rebuildMemoryFrom', {
+        bookId,
+        fromChapterId,
+        uptoChapterId,
+        confirmOverBudget,
+      }) as Promise<AiJobStart | { ok: false; confirmationRequired: true; message: string; budget: AiBudgetEstimate }>,
+    markMemoryInaccurate: (bookId: string, kind: 'character' | 'relation' | 'foreshadow' | 'event', itemId: string) =>
+      ipcRenderer.invoke('ai.markMemoryInaccurate', { bookId, kind, itemId }) as Promise<
+        { ok: true; item: AiMemoryBase } | { ok: false; message: string }
+      >,
     correctCharacterAliases: (bookId: string, itemId: string, aliases: string[]) =>
       ipcRenderer.invoke('ai.correctCharacterAliases', { bookId, itemId, aliases }) as Promise<
-        | { ok: true; character: AiMemoryCharacter; affectedChapterIds: string[] }
-        | { ok: false; message: string }
+        { ok: true; character: AiMemoryCharacter; affectedChapterIds: string[] } | { ok: false; message: string }
       >,
     correctMemorySummary: (
       bookId: string,
       kind: 'character' | 'relation' | 'foreshadow' | 'event',
       itemId: string,
       summary: string,
-    ) => ipcRenderer.invoke('ai.correctMemorySummary', { bookId, kind, itemId, summary }) as Promise<
-      | { ok: true; item: AiMemoryBase; affectedChapterIds: string[] }
-      | { ok: false; message: string }
-    >,
+    ) =>
+      ipcRenderer.invoke('ai.correctMemorySummary', { bookId, kind, itemId, summary }) as Promise<
+        { ok: true; item: AiMemoryBase; affectedChapterIds: string[] } | { ok: false; message: string }
+      >,
     getMaterialCoverage: (bookId: string) =>
       ipcRenderer.invoke('ai.getMaterialCoverage', { bookId }) as Promise<
-        | { ok: true; coverage: AiMaterialCoverage | null }
-        | { ok: false; message: string }
+        { ok: true; coverage: AiMaterialCoverage | null } | { ok: false; message: string }
       >,
     chapterFinished: (bookId: string, chapterId: string, ratio: number) =>
       ipcRenderer.invoke('ai.chapterFinished', { bookId, chapterId, ratio }) as Promise<
-        | { ok: true; coverage: AiFollowCoverage }
-        | { ok: false; message: string }
+        { ok: true; coverage: AiFollowCoverage } | { ok: false; message: string }
       >,
     followSet: (bookId: string, mode: AiFollowMode, confirmOverBudget = false) =>
-      ipcRenderer.invoke('ai.followSet', { bookId, mode, confirmOverBudget }) as Promise<AiFollowStart | { ok: false; message: string }>,
+      ipcRenderer.invoke('ai.followSet', { bookId, mode, confirmOverBudget }) as Promise<
+        AiFollowStart | { ok: false; message: string }
+      >,
     followRetry: (bookId: string) =>
       ipcRenderer.invoke('ai.followRetry', { bookId }) as Promise<
-        | { ok: true; coverage: AiFollowCoverage }
-        | { ok: false; message: string }
+        { ok: true; coverage: AiFollowCoverage } | { ok: false; message: string }
       >,
     getUsage: (bookId: string) =>
       ipcRenderer.invoke('ai.getUsage', { bookId }) as Promise<
-        | { ok: true; usage: AiBookUsage; autoBudget: { month: string; usedTokens: number; reservedTokens: number; limitTokens: number; remainingTokens: number } }
+        | {
+            ok: true
+            usage: AiBookUsage
+            autoBudget: {
+              month: string
+              usedTokens: number
+              reservedTokens: number
+              limitTokens: number
+              remainingTokens: number
+            }
+          }
         | { ok: false; message: string }
       >,
-    semanticIndexStatus: (bookId: string) => ipcRenderer.invoke('ai.semanticIndexStatus', { bookId }) as Promise<
-      { ok: true; status: { enabled: boolean; indexed: number; total: number; message: string } } | { ok: false; message: string }>,
-    semanticIndexSet: (bookId: string, enabled: boolean) => ipcRenderer.invoke('ai.semanticIndexSet', { bookId, enabled }) as Promise<
-      { ok: true; status: { enabled: boolean; indexed: number; total: number; message: string } } | { ok: false; message: string }>,
-    findScenes: (bookId: string, question: string) => ipcRenderer.invoke('ai.findScenes', { bookId, question }) as Promise<
-      { ok: true; hits: AiCitation[]; mode: 'semantic' | 'local'; message: string } | { ok: false; message: string }>,
-    resumeCard: (bookId: string) => ipcRenderer.invoke('ai.resumeCard', { bookId }) as Promise<
-      { ok: true; view: AiResumeCardView } | { ok: false; message: string }>,
-    timeline: (bookId: string) => ipcRenderer.invoke('ai.timeline', { bookId }) as Promise<
-      { ok: true; timeline: AiTimelineView } | { ok: false; message: string }>,
+    semanticIndexStatus: (bookId: string) =>
+      ipcRenderer.invoke('ai.semanticIndexStatus', { bookId }) as Promise<
+        | { ok: true; status: { enabled: boolean; indexed: number; total: number; message: string } }
+        | { ok: false; message: string }
+      >,
+    semanticIndexSet: (bookId: string, enabled: boolean) =>
+      ipcRenderer.invoke('ai.semanticIndexSet', { bookId, enabled }) as Promise<
+        | { ok: true; status: { enabled: boolean; indexed: number; total: number; message: string } }
+        | { ok: false; message: string }
+      >,
+    findScenes: (bookId: string, question: string) =>
+      ipcRenderer.invoke('ai.findScenes', { bookId, question }) as Promise<
+        { ok: true; hits: AiCitation[]; mode: 'semantic' | 'local'; message: string } | { ok: false; message: string }
+      >,
+    resumeCard: (bookId: string) =>
+      ipcRenderer.invoke('ai.resumeCard', { bookId }) as Promise<
+        { ok: true; view: AiResumeCardView } | { ok: false; message: string }
+      >,
+    timeline: (bookId: string) =>
+      ipcRenderer.invoke('ai.timeline', { bookId }) as Promise<
+        { ok: true; timeline: AiTimelineView } | { ok: false; message: string }
+      >,
     extractPlaces: (bookId: string, confirmOverBudget = false) =>
       ipcRenderer.invoke('ai.extractPlaces', { bookId, confirmOverBudget }) as Promise<
         | { ok: true; view: AiPlaceExtractionView; usage?: AiUsage; budget: AiBudgetEstimate }
         | { ok: false; message: string; confirmationRequired?: boolean; budget?: AiBudgetEstimate }
       >,
-    generateResumeCard: (bookId: string, confirmOverBudget = false) => ipcRenderer.invoke('ai.generateResumeCard', { bookId, confirmOverBudget }) as Promise<
-      { ok: true; card: AiResumeCard; budget: AiBudgetEstimate } |
-      { ok: false; message: string; confirmationRequired?: boolean; budget?: AiBudgetEstimate }>,
-    retrySave: (saveToken: string) => ipcRenderer.invoke('ai.retrySave', { saveToken }) as Promise<
-      { ok: true } | { ok: false; message: string }
-    >,
+    generateResumeCard: (bookId: string, confirmOverBudget = false) =>
+      ipcRenderer.invoke('ai.generateResumeCard', { bookId, confirmOverBudget }) as Promise<
+        | { ok: true; card: AiResumeCard; budget: AiBudgetEstimate }
+        | { ok: false; message: string; confirmationRequired?: boolean; budget?: AiBudgetEstimate }
+      >,
+    retrySave: (saveToken: string) =>
+      ipcRenderer.invoke('ai.retrySave', { saveToken }) as Promise<{ ok: true } | { ok: false; message: string }>,
     cancel: (jobId?: string) => ipcRenderer.invoke('ai.cancel', { jobId }) as Promise<{ ok: true }>,
     onChunk: (handler: (payload: AiChunkEvent) => void) => on('ai.chunk', handler),
     onStage: (handler: (payload: AiStageEvent) => void) => on('ai.stage', handler),
     /** 外部 MCP 来源（Craft 等）：与 citations 并列，独立事件避免干扰阶段状态机。 */
-    onExternalSources: (handler: (payload: { jobId: string; externalSources: import('../shared/types').ExternalSource[] }) => void) =>
-      on('ai.externalSources', handler),
+    onExternalSources: (
+      handler: (payload: { jobId: string; externalSources: import('../shared/types').ExternalSource[] }) => void,
+    ) => on('ai.externalSources', handler),
     onBudget: (handler: (payload: AiBudgetEvent) => void) => on('ai.budget', handler),
     onDone: (handler: (payload: AiDoneEvent) => void) => on('ai.done', handler),
     /** 模型请求越过已读边界（一次性授权卡）。 */

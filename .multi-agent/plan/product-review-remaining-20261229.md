@@ -13,7 +13,7 @@
       - 验：`npx vitest run src/renderer/pages/Library.ui.contract.test.ts src/renderer/pages/Library.recentWeb.ui.test.ts` → 全过，且源码不再有 `showHoverOverview(...overview?.text...)`。
 - [x] 2. AI 自动任务硬上限与一键暂停：新增设置项（全库每月自动任务 token 上限、每月图片张数上限、自动任务暂停开关），主进程在自动概览 / 自动整理 / 自动语义索引 / 自动封面生成前统一门禁，设置页提供开关与输入，超限或暂停时给出明确提示。补 `src/main/aiMonthlyBudget.test.ts`、`src/main/coverImage.test.ts`、`src/main/settings.test.ts`。
       - 验：`npx vitest run src/main/aiMonthlyBudget.test.ts src/main/coverImage.test.ts src/main/settings.test.ts src/main/ipc/aiIpc.test.ts src/main/bookOverview.test.ts src/main/aiReadingFollow.test.ts` → 全过。
-- [ ] 3. 同步拉取先预览差异再应用：`sync.run` 不再直接写回，分出预览（差异项、冲突/失败原因）与确认应用两步；SyncPanel 展示差异并逐项报告结果，失败保留重试入口。补 `src/main/syncCloud.test.ts`、`src/main/syncReading.test.ts`、`src/renderer/components/SyncPanel.ui.test.ts`。
+- [x] 3. 同步拉取先预览差异再应用：`sync.run` 不再直接写回，分出预览（差异项、冲突/失败原因）与确认应用两步；SyncPanel 展示差异并逐项报告结果，失败保留重试入口。补 `src/main/syncCloud.test.ts`、`src/main/syncReading.test.ts`、`src/renderer/components/SyncPanel.ui.test.ts`。
       - 验：`npx vitest run src/main/syncCloud.test.ts src/main/syncReading.test.ts src/main/ruleMarket.test.ts src/renderer/components/SyncPanel.ui.test.ts` → 全过。
 - [ ] 4. 追更收件箱：书库展示按书的新增/待读/异常汇总，点击跳到首章未读新章；支持单书暂停追更与忽略指定番外。补 `src/main/library.test.ts` 与 `src/renderer/pages/Library*.test.ts`。
       - 验：`npx vitest run src/main/library.test.ts src/renderer/pages/Library.ui.contract.test.ts src/renderer/pages/Library.recentWeb.ui.test.ts` → 全过。
@@ -36,6 +36,6 @@
 
 ## 断点记录
 
-- 状态：第 1、2 项完成。第 1 项：`Library.ui.contract.test.ts` + `Library.recentWeb.ui.test.ts` 19 项通过。第 2 项：`autoTaskBudget.test.ts` 3 项、`settings.test.ts` / `aiMonthlyBudget.test.ts` / `autoTaskBudget.test.ts` 81 项、`coverImage.test.ts` 14 项、`bookOverview.test.ts` + `aiReadingFollow.test.ts` 27 项、`semanticSearch.test.ts` 7 项通过；`npm run typecheck` 通过。
+- 状态：第 1、2、3 项完成。第 1 项：`Library.ui.contract.test.ts` + `Library.recentWeb.ui.test.ts` 19 项通过。第 2 项：`autoTaskBudget.test.ts` 3 项、`settings.test.ts` / `aiMonthlyBudget.test.ts` / `autoTaskBudget.test.ts` 81 项、`coverImage.test.ts` 14 项、`bookOverview.test.ts` + `aiReadingFollow.test.ts` 27 项、`semanticSearch.test.ts` 7 项通过。第 3 项：`ruleMarket.test.ts` 45 项、`SyncPanel.ui.test.ts` 12 项、三份 IPC 契约测试 12 项、`syncCloud.test.ts` + `syncReading.test.ts` 通过；`npm run typecheck` 通过。
 - 下一步第一条命令：`npx vitest run src/renderer/pages/Library.ui.contract.test.ts src/renderer/pages/Library.recentWeb.ui.test.ts`
 - 未验证项：Windows 真机；真实模型账单；真实小说站。

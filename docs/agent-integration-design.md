@@ -373,7 +373,7 @@ export interface AgentCapability {
 | `siteRules.upsert` | `site_rules_upsert` | 写 | dry | disk | 整条替换；保存后重载当前页 |
 | `siteRules.remove` | `site_rules_remove` | 写 | dry | disk | |
 
-### 4.9.1 规则市场与账号同步（8）
+### 4.9.1 规则市场与账号同步（10）
 
 | 频道 | MCP tool | 类 | 确认 | 依赖 | 说明 |
 |---|---|---|---|---|---|
@@ -385,6 +385,8 @@ export interface AgentCapability {
 | `sync.signIn` | `sync_sign_in` | 写 | — | key | 令牌存本机 safeStorage，不进同步包 |
 | `sync.signOut` | `sync_sign_out` | 写 | — | disk | 只清本机令牌，不动云端数据 |
 | `sync.run` | `sync_run` | 网 | dry | disk | 只同步设置白名单与站点规则；正文与 Key 不参与 |
+| `sync.preview` | `sync_preview` | 网 | — | disk | 先预览云端差异，不写回本机 |
+| `sync.apply` | `sync_apply` | 网 | — | disk | 按预览令牌应用云端差异 |
 
 ### 4.10 设置与 TTS（7）
 
@@ -511,7 +513,7 @@ export interface AgentCapability {
 
 ```
 sec4Rows=172 unique=172 missing=0 extra=0
-per-section: 4.1=19 4.2=7 4.3=3 4.4=24 4.5=4 4.6=8 4.7=10 4.8=3 4.9=4 4.9.1=8 4.10=7 4.11=12 4.12=44 4.12.1=11 4.12.2=3 4.12.3=5 => 172
+per-section: 4.1=19 4.2=7 4.3=3 4.4=24 4.5=4 4.6=8 4.7=10 4.8=3 4.9=4 4.9.1=10 4.10=7 4.11=12 4.12=44 4.12.1=11 4.12.2=3 4.12.3=5 => 174
 4.12 内部: 43 个 ai.* + ocr.status = 44；4.12.1: 11 个 map.* = 11；4.12.2: 3 个 craft.* = 3；4.12.3: 5 个 mcp.* / ima.* = 5
 ```
 

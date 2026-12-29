@@ -272,7 +272,8 @@ const SPECS: readonly CapabilitySpec[] = [
     confirm: 'none',
     deps: ['browse'],
     params: obj({ catalogUrl: strOpt('目录页地址'), url: strOpt('章节地址') }),
-    result: '{ ok: true; catalogUrl: string; chapters: WebShelfChapter[]; currentIndex: number } 或 { ok: false, message }',
+    result:
+      '{ ok: true; catalogUrl: string; chapters: WebShelfChapter[]; currentIndex: number } 或 { ok: false, message }',
     description: '读取当前书的目录与当前章序号。优先用网页书架的目录快照，没有快照时抓目录页解析。',
     coreToolset: true,
   },
@@ -560,7 +561,8 @@ const SPECS: readonly CapabilitySpec[] = [
       chapterId: str('章节 ID'),
       requestId: strOpt('可取消标识；随后可用 cancelChapterBodyOpen 中止'),
     }),
-    result: '{ ok: true; sessionId: string; bodyLength: number | null; bodyRawLength: number | null } 或 { ok: false, message }',
+    result:
+      '{ ok: true; sessionId: string; bodyLength: number | null; bodyRawLength: number | null } 或 { ok: false, message }',
     description: '为超长章节建立增量读取会话，之后用 readChapterBodyChunk 分块读取，用完必须 closeChapterBody。',
     coreToolset: false,
   },
@@ -587,7 +589,8 @@ const SPECS: readonly CapabilitySpec[] = [
       offset: num('UTF-16 起始偏移'),
       length: num('本次读取长度，1～65536'),
     }),
-    result: '{ ok: true; text: string; offset: number; nextOffset: number; totalLength: number } 或 { ok: false, message }',
+    result:
+      '{ ok: true; text: string; offset: number; nextOffset: number; totalLength: number } 或 { ok: false, message }',
     description: '按 UTF-16 坐标从已打开的章节正文会话读取一段文本。',
     coreToolset: false,
   },
@@ -1292,14 +1295,37 @@ const SPECS: readonly CapabilitySpec[] = [
     coreToolset: false,
   },
   {
+    channel: 'sync.preview',
+    title: '预览云同步差异',
+    tier: 'read',
+    confirm: 'none',
+    deps: ['disk'],
+    params: obj(),
+    result: '{ ok: true; preview: SyncPreview } 或 { ok: false; message }',
+    description: '先把设置、站点规则和已开启的阅读范围与云端比对，只返回差异摘要和一次性预览令牌，不写回本机。',
+    coreToolset: false,
+  },
+  {
+    channel: 'sync.apply',
+    title: '应用云同步差异',
+    tier: 'write',
+    confirm: 'none',
+    deps: ['disk'],
+    params: obj({ token: str('来自 sync.preview 的一次性令牌') }),
+    result: '{ ok: true; result: SyncResult | null } 或 { ok: false; message }',
+    description: '把刚预览过的云端版本写回本机；预览过期、端点变化或任一写入失败时返回失败。',
+    coreToolset: false,
+  },
+  {
     channel: 'sync.run',
     title: '执行云同步',
     tier: 'write',
     confirm: 'dry-run',
     deps: ['disk'],
-    params: obj(),
+    params: obj({ token: strOpt('可选：来自 sync.preview 的一次性令牌；省略则兼容旧调用直接同步') }),
     result: '{ ok: true; result: SyncResult } 或 { ok: false, message }',
-    description: '把设置快照、站点规则及用户开启的阅读进度/书签/批注同步到云端并拉回云端版本；书库正文与 API Key 不参与同步，需先 dryRun。',
+    description:
+      '把设置快照、站点规则及用户开启的阅读进度/书签/批注同步到云端并拉回云端版本；书库正文与 API Key 不参与同步，需先 dryRun。',
     coreToolset: false,
   },
 
@@ -1312,7 +1338,8 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key'],
     params: obj(),
     result: '{ ok: true, state: CraftState }（只有布尔位，永不返回令牌）',
-    description: '读取 Crafty 联动的地址与令牌是否已配置。只返回 configured/endpoint/tokenConfigured，令牌本身不出主进程。',
+    description:
+      '读取 Crafty 联动的地址与令牌是否已配置。只返回 configured/endpoint/tokenConfigured，令牌本身不出主进程。',
     coreToolset: false,
   },
   {
@@ -1323,7 +1350,8 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key'],
     params: obj({ endpoint: strOpt('Crafty 站点根地址，http(s) 开头'), token: strOpt('写入令牌；传空串清除') }),
     result: '{ ok: true, state: CraftState } 或 { ok: false, message }',
-    description: '保存推送目标与写入令牌（safeStorage 加密）。改地址等于改变读书笔记的出境去向，故按破坏性分级要令牌确认。',
+    description:
+      '保存推送目标与写入令牌（safeStorage 加密）。改地址等于改变读书笔记的出境去向，故按破坏性分级要令牌确认。',
     coreToolset: false,
   },
   {
@@ -1334,7 +1362,8 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key', 'disk'],
     params: obj({ bookId: str('书籍编号') }),
     result: '{ ok: true, result: CraftPushResult } 或 { ok: false, message }',
-    description: '把一本书的全书概览、人物与伏笔、章节笔记、划线批注推成 Crafty 里的一篇文档；不含书库正文。第二次推同一本更新上次那篇（记在书的 ai/craft-link.json）。',
+    description:
+      '把一本书的全书概览、人物与伏笔、章节笔记、划线批注推成 Crafty 里的一篇文档；不含书库正文。第二次推同一本更新上次那篇（记在书的 ai/craft-link.json）。',
     coreToolset: false,
   },
   {
@@ -1345,7 +1374,8 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key'],
     params: obj({}),
     result: '{ ok: true, docs: CraftDocSummary[] } 或 { ok: false, message }',
-    description: '列出 Crafty 里最近改过的文档（id / 标题 / 更新时间），给「拉到书库」挑一篇。走只读 MCP 的 documents_list，不额外开 HTTP 出口。',
+    description:
+      '列出 Crafty 里最近改过的文档（id / 标题 / 更新时间），给「拉到书库」挑一篇。走只读 MCP 的 documents_list，不额外开 HTTP 出口。',
     coreToolset: false,
   },
   {
@@ -1356,7 +1386,8 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key', 'disk'],
     params: obj({ docId: str('Crafty 文档 id') }),
     result: '{ ok: true, result: CraftPullResult } 或 { ok: false, message }',
-    description: '把 Crafty 的一篇文档按 Markdown 标题切成章节，在书库里建成一本书；同一篇反复拉取更新同一本（书 id 由站点 + 文档 id 派生），稿子改了就替换章节。',
+    description:
+      '把 Crafty 的一篇文档按 Markdown 标题切成章节，在书库里建成一本书；同一篇反复拉取更新同一本（书 id 由站点 + 文档 id 派生），稿子改了就替换章节。',
     coreToolset: false,
   },
 
@@ -1402,7 +1433,8 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key'],
     params: obj(),
     result: '{ ok: true, knowledgeBases: { id, name }[] } 或 { ok: false, message }',
-    description: '用设置里保存的 ima 凭据做一次不会命中的笔记搜索，证明凭据可用并顺带列出可添加的知识库；不写任何数据，凭据不回传渲染层。',
+    description:
+      '用设置里保存的 ima 凭据做一次不会命中的笔记搜索，证明凭据可用并顺带列出可添加的知识库；不写任何数据，凭据不回传渲染层。',
     coreToolset: false,
   },
   {
@@ -1459,7 +1491,8 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key'],
     params: obj({ bookId: str('书籍 ID'), placeId: str('地点 ID') }),
     result: '{ ok: true; view: AiPlaceCandidateView } 或 { ok: false, message }',
-    description: '用腾讯地点搜索为同名地点找候选坐标（消耗地图服务配额），只返回候选不改数据；候选经 map.choosePlaceCandidate 落地。',
+    description:
+      '用腾讯地点搜索为同名地点找候选坐标（消耗地图服务配额），只返回候选不改数据；候选经 map.choosePlaceCandidate 落地。',
     coreToolset: false,
   },
   {
@@ -1583,8 +1616,7 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key', 'disk'],
     params: obj(),
     result: 'Settings（不含 apiKey 明文，只给 apiKeyConfigured 等布尔标记）',
-    description:
-      '读取应用设置。返回值已由桥接层白名单化：没有明文 Key，也没有任何 *Enc 密文字段。',
+    description: '读取应用设置。返回值已由桥接层白名单化：没有明文 Key，也没有任何 *Enc 密文字段。',
     coreToolset: true,
   },
   {
@@ -1595,8 +1627,7 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key', 'disk'],
     params: openObj('SettingsUpdate 对象；字段同 settings.get（appearance / reader / ai / proxy / downloadPace 等）'),
     result: 'Settings',
-    description:
-      '修改应用设置。可改变 AI 端点、代理与备份配置，影响后续全部行为，必须持 dryRun 令牌；不接受明文 Key。',
+    description: '修改应用设置。可改变 AI 端点、代理与备份配置，影响后续全部行为，必须持 dryRun 令牌；不接受明文 Key。',
     coreToolset: true,
   },
   {
@@ -1627,7 +1658,11 @@ const SPECS: readonly CapabilitySpec[] = [
     tier: 'write',
     confirm: 'none',
     deps: ['key'],
-    params: obj({ requestId: str('请求 ID，用于取消'), text: str('待合成文本，最多 500 字'), voice: strOpt('音色；省略用设置里的旁白音色') }),
+    params: obj({
+      requestId: str('请求 ID，用于取消'),
+      text: str('待合成文本，最多 500 字'),
+      voice: strOpt('音色；省略用设置里的旁白音色'),
+    }),
     result: 'MP3 字节（桥接层改为返回本地缓存路径与字节数）',
     description: '用已保存的在线语音配置合成一段语音。不返回密钥；长文本请分段。',
     coreToolset: false,
@@ -1837,8 +1872,7 @@ const SPECS: readonly CapabilitySpec[] = [
       overwriteUserNote: boolOpt('允许覆盖读者手写笔记'),
     }),
     result: 'AiJobStart 或 confirmationRequired / userNoteConfirmedRequired',
-    description:
-      '只发送本章正文与本章划线批注，生成读书笔记。读者手写过的笔记只有 overwriteUserNote 为 true 才覆盖。',
+    description: '只发送本章正文与本章划线批注，生成读书笔记。读者手写过的笔记只有 overwriteUserNote 为 true 才覆盖。',
     coreToolset: false,
   },
   {
@@ -1928,8 +1962,12 @@ const SPECS: readonly CapabilitySpec[] = [
       },
       // recallScope：'progress'（默认）只读已读前沿以内的正文，'book' 可读全书并允许未读章节。
       recallScope: pickOpt(['book', 'progress'], "检索范围：'progress'（默认）只读已读进度以内的章节，'book' 可读全书"),
-      readingContext: openPropOpt('AiReadingContext：读者当前章、段内偏移、正文指纹与选区；用于系统提示阅读游标及 progress 模式的阅读边界'),
-      spoilerAccess: boolOpt('调用方是否会弹一次性越界授权卡；省略/false 时不注册 request_spoiler_access，也不挂起等待'),
+      readingContext: openPropOpt(
+        'AiReadingContext：读者当前章、段内偏移、正文指纹与选区；用于系统提示阅读游标及 progress 模式的阅读边界',
+      ),
+      spoilerAccess: boolOpt(
+        '调用方是否会弹一次性越界授权卡；省略/false 时不注册 request_spoiler_access，也不挂起等待',
+      ),
       threadId: strOpt('会话 ID；省略即当前 active 会话'),
     }),
     result: 'AiJobStart',
@@ -2257,7 +2295,10 @@ const SPECS: readonly CapabilitySpec[] = [
     tier: 'write',
     confirm: 'none',
     deps: ['disk'],
-    params: obj({ bookId: str('书籍 ID'), recallScope: pick(['book', 'progress'], '策略：book 可聊全书 / progress 仅已读进度') }),
+    params: obj({
+      bookId: str('书籍 ID'),
+      recallScope: pick(['book', 'progress'], '策略：book 可聊全书 / progress 仅已读进度'),
+    }),
     result: '{ ok: true; policy: AiSpoilerPolicy } 或 { ok: false; message }',
     description: '写入此书 `ai/spoiler-policy.json`；默认 progress，显式设置为 book 才会放开全书。',
     coreToolset: false,
@@ -2345,10 +2386,14 @@ const SPECS: readonly CapabilitySpec[] = [
     tier: 'write',
     confirm: 'none',
     deps: ['key'],
-    params: obj({ baseUrl: strOpt('覆盖端点'), model: strOpt('覆盖模型'), provider: pickOpt(['deepseek', 'custom'], '覆盖服务商'), thinkingEnabled: boolOpt('是否深度思考') }),
+    params: obj({
+      baseUrl: strOpt('覆盖端点'),
+      model: strOpt('覆盖模型'),
+      provider: pickOpt(['deepseek', 'custom'], '覆盖服务商'),
+      thinkingEnabled: boolOpt('是否深度思考'),
+    }),
     result: '{ ok: true; text: string } 或 { ok: false, message }',
-    description:
-      '发一条最小探活请求验证端点与 Key。设计上由桥接层拒绝调用方传入 apiKey，agent 始终使用已保存的凭据。',
+    description: '发一条最小探活请求验证端点与 Key。设计上由桥接层拒绝调用方传入 apiKey，agent 始终使用已保存的凭据。',
     coreToolset: false,
   },
   {
@@ -2359,7 +2404,8 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key'],
     params: obj({ baseUrl: strOpt('临时覆盖模型服务地址；缺省用设置里的') }),
     result: 'AiModelsResult',
-    description: '向当前（或临时指定的）OpenAI 兼容端点查询模型列表，供设置页选模型；可用 baseUrl 在保存前先探一个候选地址。',
+    description:
+      '向当前（或临时指定的）OpenAI 兼容端点查询模型列表，供设置页选模型；可用 baseUrl 在保存前先探一个候选地址。',
     coreToolset: false,
   },
   {
@@ -2420,7 +2466,8 @@ const SPECS: readonly CapabilitySpec[] = [
       bookId: str('书籍 ID'),
       confirmOverBudget: boolOpt('确认超预算后继续'),
     }),
-    result: '{ ok: true; view: AiPlaceExtractionView; usage; budget } 或 { ok: false; confirmationRequired: true; budget }',
+    result:
+      '{ ok: true; view: AiPlaceExtractionView; usage; budget } 或 { ok: false; confirmationRequired: true; budget }',
     description:
       '扫描已读正文并用模型抽取真实地理名称，按书落盘供地理编码与地图标记复用；超预算时先要求确认。坐标不由模型产出，由 map.geocodePlaces 补齐。',
     coreToolset: false,

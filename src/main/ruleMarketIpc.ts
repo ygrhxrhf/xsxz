@@ -7,15 +7,12 @@ import type {
   SiteRule,
   SyncAccountState,
   SyncBundle,
+  SyncDiff,
+  SyncPreview,
   SyncScopePrefs,
 } from '../shared/types'
 import { atomicWriteText } from './atomicFile'
-import {
-  localRuleToMarketEntry,
-  marketEntryToSiteRule,
-  mergeMarketEntries,
-  parseMarketListing,
-} from './ruleMarket'
+import { localRuleToMarketEntry, marketEntryToSiteRule, mergeMarketEntries, parseMarketListing } from './ruleMarket'
 import { normalizeSyncScopePrefs } from './settings'
 import {
   buildSyncBundle,
@@ -119,6 +116,116 @@ export interface RuleMarketIpcDeps {
  * 现在端点必须由用户显式填写；读到旧占位值时按未配置处理，提示重新登录。
  */
 const LEGACY_PLACEHOLDER_ENDPOINT = 'https://sync.spbf.app'
+
+/** 预览过的云端包按 token 暂存，应用时必须原样命中；避免预览与应用之间云端被换掉。 */
+const previewCache = new Map<string, { bundle: SyncBundle; diff: SyncDiff; endpoint: string }>()
+let previewSequence = 0
+
+function summarizeDiff(remote: SyncBundle, local: SyncBundle): SyncDiff {
+  const settings: string[] = []
+  for (const key of Object.keys(remote.settings)) {
+    if (JSON.stringify(remote.settings[key]) !== JSON.stringify(local.settings[key])) settings.push(key)
+  }
+  for (const key of Object.keys(local.settings)) {
+    if (!(key in remote.settings)) settings.push(`${key}（本地独有）`)
+  }
+  const localRules = new Map(local.rules.map((rule) => [rule.host, rule]))
+  const rules = remote.rules
+    .filter((rule) => JSON.stringify(localRules.get(rule.host)) !== JSON.stringify(rule))
+    .map((rule) => rule.host)
+  for (const host of localRules.keys()) {
+    if (!remote.rules.some((rule) => rule.host === host)) rules.push(`${host}（本地独有）`)
+  }
+  return {
+    settings,
+    rules,
+    progress: remote.progress?.length ?? 0,
+    webProgress: remote.webProgress?.length ?? 0,
+    annotations: remote.annotations?.length ?? 0,
+    webAnnotations: remote.webAnnotations?.length ?? 0,
+  }
+}
+
+async function readSyncContext(deps: RuleMarketIpcDeps): Promise<
+  | {
+      ok: true
+      target: string
+      token: string
+      settings: unknown
+      scope: SyncScopePrefs
+      safeBundle: SyncBundle
+      extras: SyncExtras
+    }
+  | { ok: false; message: string }
+> {
+  if (deps.isLibraryRestoring?.()) return { ok: false, message: '书库正在恢复，请稍后再试' }
+  const token = await deps.credentials.get().catch(() => '')
+  if (!token) return { ok: false, message: '未登录，请先登录同步账号' }
+  const { endpoint } = await deps.account.read().catch(() => ({ account: '', endpoint: '' }))
+  let target: string
+  try {
+    if (!endpoint || endpoint === LEGACY_PLACEHOLDER_ENDPOINT) {
+      throw new Error('同步端点未配置，请退出后重新登录并填写自己的同步服务地址')
+    }
+    target = normalizeSyncEndpoint(endpoint)
+  } catch (error) {
+    return { ok: false, message: errorMessage(error) }
+  }
+  const settings = await deps.readSettings()
+  const scope = normalizeSyncScopePrefs((settings as { sync?: unknown } | null)?.sync)
+  const rules = await deps.listLocalRules().catch(() => [])
+  let extras: SyncExtras = {}
+  if (deps.readSyncExtras) {
+    try {
+      extras = filterExtrasByScope(await deps.readSyncExtras(scope), scope)
+    } catch (error) {
+      return { ok: false, message: `读取本机同步数据失败：${errorMessage(error)}` }
+    }
+  }
+  const bundle = buildSyncBundle(settings, rules, undefined, extras)
+  const safeBundle: SyncBundle = { ...bundle, settings: stripCredentialFields(bundle.settings) }
+  return { ok: true, target, token, settings, scope, safeBundle, extras }
+}
+
+async function applyRemoteBundle(
+  deps: RuleMarketIpcDeps,
+  remote: SyncBundle,
+  scope: SyncScopePrefs,
+  safeBundle: SyncBundle,
+): Promise<
+  | { ok: true; result: { ok: true; updatedAt: string; pushed: number; pulled: number; message: string } }
+  | { ok: false; message: string }
+> {
+  const failures: string[] = []
+  try {
+    await deps.applyRemoteSettings(stripCredentialFields(remote.settings))
+  } catch (error) {
+    failures.push(`设置：${errorMessage(error)}`)
+  }
+  for (const rule of remote.rules) {
+    try {
+      await deps.applyLocalRule(rule)
+    } catch (error) {
+      failures.push(`规则 ${rule.host}：${errorMessage(error)}`)
+    }
+  }
+  const remoteExtras = filterExtrasByScope(getSyncExtras(remote), scope)
+  if (deps.applySyncExtras && countSyncExtras(remoteExtras) > 0) {
+    try {
+      failures.push(...(await deps.applySyncExtras(remoteExtras, scope)))
+    } catch (error) {
+      failures.push(`阅读数据：${errorMessage(error)}`)
+    }
+  }
+  if (failures.length > 0) return { ok: false, message: `云端内容没有完全写回本机：${failures.join('；')}` }
+  const pulled = remote.rules.length + Object.keys(remote.settings).length + countSyncExtras(remoteExtras)
+  const pushed =
+    safeBundle.rules.length + Object.keys(safeBundle.settings).length + countSyncExtras(getSyncExtras(safeBundle))
+  return {
+    ok: true,
+    result: { ok: true, updatedAt: remote.updatedAt, pushed, pulled, message: '' },
+  }
+}
 
 /** 校验并规范化用户自己的同步端点：必须是 http(s) 绝对地址，不带账号密码。 */
 function normalizeSyncEndpoint(value: unknown): string {
@@ -258,7 +365,10 @@ const defaultSyncTransport: SyncTransport = async ({ endpoint, token, bundle }) 
         : raw
     return { bundle: parseSyncBundle(candidate), message: '' }
   } catch (error) {
-    return { bundle: null, message: `同步端点返回的不是合法数据包：${error instanceof Error ? error.message : String(error)}` }
+    return {
+      bundle: null,
+      message: `同步端点返回的不是合法数据包：${error instanceof Error ? error.message : String(error)}`,
+    }
   }
 }
 
@@ -402,87 +512,58 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
     return { ok: true, state: await readAccountState(deps) }
   })
 
-  register('sync.run', async () => {
+  register('sync.preview', async () => {
+    try {
+      const context = await readSyncContext(deps)
+      if (!context.ok) return context
+      const response = await transport({ endpoint: context.target, token: context.token, bundle: context.safeBundle })
+      if (!response.bundle) return { ok: false, message: response.message || '同步失败' }
+      const diff = summarizeDiff(response.bundle, context.safeBundle)
+      const token = `${Date.now()}-${++previewSequence}`
+      previewCache.set(token, { bundle: response.bundle, diff, endpoint: context.target })
+      if (previewCache.size > 8) {
+        const oldest = previewCache.keys().next().value
+        if (oldest) previewCache.delete(oldest)
+      }
+      return { ok: true, preview: { updatedAt: response.bundle.updatedAt, diff, token } }
+    } catch (error) {
+      return { ok: false, message: errorMessage(error) }
+    }
+  })
+
+  register('sync.apply', async (_e, payload: { token?: string; apply?: boolean }) => {
     try {
       if (deps.isLibraryRestoring?.()) return { ok: false, message: '书库正在恢复，请稍后再试' }
-      const token = await deps.credentials.get().catch(() => '')
-      if (!token) return { ok: false, message: '未登录，请先登录同步账号' }
-      const { endpoint } = await deps.account.read().catch(() => ({ account: '', endpoint: '' }))
-      let target: string
-      try {
-        if (!endpoint || endpoint === LEGACY_PLACEHOLDER_ENDPOINT) {
-          throw new Error('同步端点未配置，请退出后重新登录并填写自己的同步服务地址')
-        }
-        target = normalizeSyncEndpoint(endpoint)
-      } catch (error) {
-        return { ok: false, message: errorMessage(error) }
-      }
+      if (payload?.apply === false) return { ok: true, result: null }
+      const entry = typeof payload?.token === 'string' ? previewCache.get(payload.token) : undefined
+      if (!entry) return { ok: false, message: '预览已过期，请重新预览后再应用' }
+      const context = await readSyncContext(deps)
+      if (!context.ok) return context
+      if (context.target !== entry.endpoint) return { ok: false, message: '同步端点已变化，请重新预览' }
+      previewCache.delete(payload.token!)
+      return await applyRemoteBundle(deps, entry.bundle, context.scope, context.safeBundle)
+    } catch (error) {
+      return { ok: false, message: errorMessage(error) }
+    }
+  })
 
-      const settings = await deps.readSettings()
-      const scope = normalizeSyncScopePrefs((settings as { sync?: unknown } | null)?.sync)
-      const rules = await deps.listLocalRules().catch(() => [])
-      let extras: SyncExtras = {}
-      if (deps.readSyncExtras) {
-        try {
-          extras = filterExtrasByScope(await deps.readSyncExtras(scope), scope)
-        } catch (error) {
-          return { ok: false, message: `读取本机同步数据失败：${errorMessage(error)}` }
-        }
+  // 兼容旧调用方：未显式预览时直接走一次传输并应用，但不假装有差异预览。
+  register('sync.run', async (_e, payload?: { token?: string }) => {
+    try {
+      if (payload?.token) {
+        const entry = previewCache.get(payload.token)
+        if (!entry) return { ok: false, message: '预览已过期，请重新预览后再应用' }
+        previewCache.delete(payload.token)
+        const context = await readSyncContext(deps)
+        if (!context.ok) return context
+        if (context.target !== entry.endpoint) return { ok: false, message: '同步端点已变化，请重新预览' }
+        return await applyRemoteBundle(deps, entry.bundle, context.scope, context.safeBundle)
       }
-      const bundle = buildSyncBundle(settings, rules, undefined, extras)
-
-      // 兜底再剔一次凭据形状：同步包是唯一出境的数据，不能带任何 Key 或令牌。
-      const safeBundle: SyncBundle = {
-        ...bundle,
-        settings: stripCredentialFields(bundle.settings),
-      }
-
-      const response = await transport({ endpoint: target, token, bundle: safeBundle })
-      if (!response.bundle) {
-        return { ok: false, message: response.message || '同步失败' }
-      }
-
-      const remote = response.bundle
-      // 写回失败不能报成功：设置或任一规则没落盘，都要如实返回失败原因。
-      const failures: string[] = []
-      try {
-        await deps.applyRemoteSettings(stripCredentialFields(remote.settings))
-      } catch (error) {
-        failures.push(`设置：${errorMessage(error)}`)
-      }
-      for (const rule of remote.rules) {
-        try {
-          await deps.applyLocalRule(rule)
-        } catch (error) {
-          failures.push(`规则 ${rule.host}：${errorMessage(error)}`)
-        }
-      }
-      const remoteExtras = filterExtrasByScope(getSyncExtras(remote), scope)
-      if (deps.applySyncExtras && countSyncExtras(remoteExtras) > 0) {
-        try {
-          failures.push(...(await deps.applySyncExtras(remoteExtras, scope)))
-        } catch (error) {
-          failures.push(`阅读数据：${errorMessage(error)}`)
-        }
-      }
-      if (failures.length > 0) {
-        return { ok: false, message: `云端内容没有完全写回本机：${failures.join('；')}` }
-      }
-
-      const pulled =
-        remote.rules.length + Object.keys(remote.settings).length + countSyncExtras(remoteExtras)
-      const pushed =
-        safeBundle.rules.length + Object.keys(safeBundle.settings).length + countSyncExtras(getSyncExtras(safeBundle))
-      return {
-        ok: true,
-        result: {
-          ok: true,
-          updatedAt: remote.updatedAt,
-          pushed,
-          pulled,
-          message: '',
-        },
-      }
+      const context = await readSyncContext(deps)
+      if (!context.ok) return context
+      const response = await transport({ endpoint: context.target, token: context.token, bundle: context.safeBundle })
+      if (!response.bundle) return { ok: false, message: response.message || '同步失败' }
+      return await applyRemoteBundle(deps, response.bundle, context.scope, context.safeBundle)
     } catch (error) {
       return { ok: false, message: errorMessage(error) }
     }

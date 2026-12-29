@@ -474,6 +474,8 @@
 | `sync.signIn` | invoke | `{ token: string; endpoint: string; account?: string }` | `{ ok: true; state: SyncAccountState } \| { ok: false; message: string }` |
 | `sync.signOut` | invoke | 无 | `{ ok: true; state: SyncAccountState }` |
 | `sync.run` | invoke | 无 | `{ ok: true; result: SyncResult } \| { ok: false; message: string }` |
+| `sync.preview` | invoke | 无 | `{ ok: true; preview: SyncPreview } \| { ok: false; message: string }` |
+| `sync.apply` | invoke | `{ token: string }` | `{ ok: true; result: SyncResult \| null } \| { ok: false; message: string }` |
 
 - 未登录也能用全部功能；`signedIn` 为 false 时 `sync.run` 返回「未登录」的中文提示，不做静默上传。
 - 项目没有自营同步服务：`endpoint` 必填，必须是 http(s) 绝对地址且不带账号密码；旧版本写入的占位地址 `https://sync.spbf.app` 视为未配置，`sync.run` 返回「同步端点未配置」并提示重新登录。
@@ -483,6 +485,7 @@
 - `SyncBundle` 额外字段均可选：`progress`（`{ bookId, progress }[]`）、`webProgress`（`{ url, paragraphIndex, scrollRatio, updatedAt }[]`）、`annotations`（`{ bookId, item: Annotation }[]`）、`webAnnotations`（`WebAnnotation[]`）。云端返回的额外数据逐条校验，形状不对的丢弃；合并按 `updatedAt`（旧数据回退 `createdAt`）取较新的一份。
 - 额外数据写回只作用本机已有的书与章节（不凭空造书），标注按 id 合并进各书 `annotations.json`，网页标注合并进 `web-annotations.json`，网页阅读位置合并进 `browse-state.json`。
 - 拉回的设置经与设置页相同的 `updateSettings` 落盘并触发概览、阅读跟随与代理联动；设置、任一规则或任一额外数据写盘失败时 `sync.run` 返回 `{ ok: false, message }`，不报成功。`SyncResult.pushed` / `pulled` 计数包含额外数据条目。
+- 推荐流程是 `sync.preview` 先拉取云端并计算 `SyncDiff`（设置字段名、规则 host、各额外范围条数），只返回一次性预览令牌，不写本机；用户确认后 `sync.apply` 带回令牌再写回。预览过期、端点变化或任一写入失败都返回失败并保留重试入口。`sync.run` 保留为兼容入口，省略参数时直接同步，带 `token` 时等价于 `sync.apply`。
 - 注意：当前不做删除墓碑，一端删除的书签/标注在另一端下次同步时会重新出现，需在两端都删除。
 - `sync.signOut` 只清本机令牌，不动云端已存的数据。
 - 登录与同步状态落盘在 `%APPDATA%/spbf/sync-account.json`（与 `settings.json` 同目录）。
@@ -718,7 +721,7 @@ window.api = {
   map: { getKey, getImage, setImage, getPlaces, geocodePlaces, confirmPlace, searchPlaceCandidates, choosePlaceCandidate, addManualPlace, recognize, getRecognition },
   proxy: { test, scan, subscribe, parseSubscription, selectNode, kernelState, installKernel, stopKernel, autoUpdateState, setAutoUpdate, refreshSubscription, speedTest },
   ruleMarket: { list, apply, subscribe, unsubscribe },
-  sync: { status, signIn, signOut, run },
+  sync: { status, signIn, signOut, run, preview, apply },
   craft: { status, configure, push, listDocs, pullDoc },
   mcp: { testConnection, listTools, disconnect },
   ima: { testConnection, listKnowledgeBases },

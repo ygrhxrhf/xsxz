@@ -6,9 +6,9 @@
  * 阅读进度、书签、批注也会同步。书库正文与 API Key 永远不上云。
  * 令牌由本人填写，只存在本机（主进程加密），不进同步数据包。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { NAlert, NButton, NCheckbox, NInput, NSpace, NTag, useMessage } from 'naive-ui'
-import type { SyncAccountState, SyncResult, SyncScopePrefs } from '@shared/types'
+import type { SyncAccountState, SyncPreview, SyncResult, SyncScopePrefs } from '@shared/types'
 import { DEFAULT_SYNC_SCOPE_PREFS } from '@shared/types'
 import { userFacingError, errorDetail } from '../userFacingError'
 
@@ -21,10 +21,23 @@ const account = ref('')
 const signingIn = ref(false)
 const syncing = ref(false)
 const result = ref<SyncResult | null>(null)
+const preview = ref<SyncPreview | null>(null)
 const error = ref('')
 const errorTitle = ref('')
 const scope = ref<SyncScopePrefs>({ ...DEFAULT_SYNC_SCOPE_PREFS })
 const scopeSaving = ref(false)
+const hasPreviewDiff = computed(() => {
+  if (!preview.value) return false
+  const diff = preview.value.diff
+  return Boolean(
+    diff.settings.length ||
+    diff.rules.length ||
+    diff.progress ||
+    diff.webProgress ||
+    diff.annotations ||
+    diff.webAnnotations,
+  )
+})
 
 async function loadScope() {
   try {
@@ -105,23 +118,49 @@ async function signOut() {
   }
   state.value = res.state
   result.value = null
+  preview.value = null
   message.success('已退出，云端已存的数据不动')
 }
 
 async function run() {
+  if (preview.value) {
+    await applyPreview()
+    return
+  }
   syncing.value = true
   try {
-    const res = await window.api.sync.run()
+    const res = await window.api.sync.preview()
     if (!res.ok) {
-      result.value = null
+      preview.value = null
       message.error(res.message || '同步失败')
       return
     }
+    preview.value = res.preview
+    message.info('已拉取云端差异，确认后再写回本机')
+  } finally {
+    syncing.value = false
+  }
+}
+
+async function applyPreview() {
+  if (!preview.value) return
+  syncing.value = true
+  try {
+    const res = await window.api.sync.apply(preview.value.token)
+    if (!res.ok) {
+      message.error(res.message || '应用同步失败')
+      return
+    }
     result.value = res.result
+    preview.value = null
     message.success('同步完成')
   } finally {
     syncing.value = false
   }
+}
+
+function cancelPreview(): void {
+  preview.value = null
 }
 
 onMounted(() => {
@@ -133,7 +172,8 @@ onMounted(() => {
 <template>
   <n-space vertical :size="12">
     <n-alert type="info" :bordered="false">
-      设置与站点规则始终同步；下方开启的范围也会同步（只在你自己的同步端点之间传输）。书库正文、API Key 与令牌永远不上云。
+      设置与站点规则始终同步；下方开启的范围也会同步（只在你自己的同步端点之间传输）。书库正文、API Key
+      与令牌永远不上云。
     </n-alert>
 
     <div class="sync-scope" aria-label="额外同步范围">
@@ -172,12 +212,7 @@ onMounted(() => {
     </div>
 
     <template v-if="!state.signedIn">
-      <n-input
-        v-model:value="token"
-        type="password"
-        show-password-on="click"
-        placeholder="访问令牌（只存在本机）"
-      />
+      <n-input v-model:value="token" type="password" show-password-on="click" placeholder="访问令牌（只存在本机）" />
       <n-input v-model:value="account" placeholder="账号标识（邮箱或用户名，可留空）" />
       <n-input v-model:value="endpoint" placeholder="同步端点（你自己的 HTTP 服务地址，必填）" />
       <n-button type="primary" :loading="signingIn" @click="signIn">登录</n-button>
@@ -188,10 +223,26 @@ onMounted(() => {
         还没有配置同步端点。请退出登录后重新填写自己的同步服务地址。
       </n-alert>
       <n-space>
-        <n-button type="primary" :loading="syncing" @click="run">立即同步</n-button>
+        <n-button type="primary" :loading="syncing" @click="run">
+          {{ preview ? '确认写回本机' : '预览同步' }}
+        </n-button>
+        <n-button v-if="preview" :disabled="syncing" @click="cancelPreview">取消</n-button>
         <n-button :loading="signingIn" @click="signOut">退出登录</n-button>
       </n-space>
     </template>
+
+    <div v-if="preview" class="sync-preview">
+      <div class="sync-preview__title">云端差异（{{ preview.updatedAt }}）</div>
+      <div v-if="!hasPreviewDiff" class="sync-preview__empty">云端与本机没有差异。</div>
+      <template v-else>
+        <div v-if="preview.diff.settings.length">设置：{{ preview.diff.settings.join('、') }}</div>
+        <div v-if="preview.diff.rules.length">站点规则：{{ preview.diff.rules.join('、') }}</div>
+        <div v-if="preview.diff.progress">本地书进度 {{ preview.diff.progress }} 条</div>
+        <div v-if="preview.diff.webProgress">网页进度 {{ preview.diff.webProgress }} 条</div>
+        <div v-if="preview.diff.annotations">书签与批注 {{ preview.diff.annotations }} 条</div>
+        <div v-if="preview.diff.webAnnotations">网页批注 {{ preview.diff.webAnnotations }} 条</div>
+      </template>
+    </div>
 
     <div v-if="result" class="sync-result">
       <div>上次同步：{{ result.updatedAt }}</div>
@@ -202,6 +253,24 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.sync-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.sync-preview__title {
+  font-weight: 600;
+}
+
+.sync-preview__empty {
+  color: var(--text-muted);
+}
+
 .sync-status {
   display: flex;
   align-items: center;

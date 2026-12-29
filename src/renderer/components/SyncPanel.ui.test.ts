@@ -20,6 +20,8 @@ interface ApiOverrides {
   signIn?: ReturnType<typeof vi.fn>
   signOut?: ReturnType<typeof vi.fn>
   run?: ReturnType<typeof vi.fn>
+  preview?: ReturnType<typeof vi.fn>
+  apply?: ReturnType<typeof vi.fn>
   settingsGet?: ReturnType<typeof vi.fn>
   settingsSet?: ReturnType<typeof vi.fn>
 }
@@ -32,10 +34,35 @@ function installApi(overrides: ApiOverrides = {}) {
       status: overrides.status ?? vi.fn(async () => ({ ok: true, state: SIGNED_OUT })),
       signIn: overrides.signIn ?? vi.fn(async () => ({ ok: true, state: SIGNED_IN })),
       signOut: overrides.signOut ?? vi.fn(async () => ({ ok: true, state: SIGNED_OUT })),
-      run: overrides.run ?? vi.fn(async () => ({
-        ok: true,
-        result: { ok: true, updatedAt: '2026-11-07 10:00:00', pushed: 3, pulled: 5, message: '' } as SyncResult,
-      })),
+      run:
+        overrides.run ??
+        vi.fn(async () => ({
+          ok: true,
+          result: { ok: true, updatedAt: '2026-11-07 10:00:00', pushed: 3, pulled: 5, message: '' } as SyncResult,
+        })),
+      preview:
+        overrides.preview ??
+        vi.fn(async () => ({
+          ok: true,
+          preview: {
+            updatedAt: '2026-11-07 10:00:00',
+            token: 'preview-token',
+            diff: {
+              settings: ['reader'],
+              rules: ['example.com'],
+              progress: 1,
+              webProgress: 0,
+              annotations: 0,
+              webAnnotations: 0,
+            },
+          },
+        })),
+      apply:
+        overrides.apply ??
+        vi.fn(async () => ({
+          ok: true,
+          result: { ok: true, updatedAt: '2026-11-07 10:00:00', pushed: 3, pulled: 5, message: '' } as SyncResult,
+        })),
     },
     settings: {
       get: overrides.settingsGet ?? vi.fn(async () => ({ sync: { ...DEFAULT_SCOPE } })),
@@ -57,7 +84,9 @@ async function mountPanel() {
     render: () => h(NMessageProvider, null, { default: () => h(SyncPanel) }),
   })
   app.mount(host)
-  await nextTick(); await flush(); await nextTick()
+  await nextTick()
+  await flush()
+  await nextTick()
   return app
 }
 
@@ -84,7 +113,7 @@ describe('SyncPanel（账号与云同步）', () => {
 
     expect(document.querySelector('.sync-status')?.textContent).toContain('未登录')
     expect(buttonByText('登录')).toBeTruthy()
-    expect(buttonByText('立即同步')).toBeFalsy()
+    expect(buttonByText('预览同步')).toBeFalsy()
     app.unmount()
   })
 
@@ -95,7 +124,7 @@ describe('SyncPanel（账号与云同步）', () => {
     const status = document.querySelector('.sync-status')?.textContent ?? ''
     expect(status).toContain('已登录')
     expect(status).toContain('me@example.com')
-    expect(buttonByText('立即同步')).toBeTruthy()
+    expect(buttonByText('预览同步')).toBeTruthy()
     expect(buttonByText('退出登录')).toBeTruthy()
     app.unmount()
   })
@@ -105,7 +134,9 @@ describe('SyncPanel（账号与云同步）', () => {
     const app = await mountPanel()
 
     buttonByText('登录')!.click()
-    await nextTick(); await flush(); await nextTick()
+    await nextTick()
+    await flush()
+    await nextTick()
 
     expect(api.sync.signIn).not.toHaveBeenCalled()
     expect(document.body.textContent).toContain('请填写访问令牌')
@@ -121,7 +152,9 @@ describe('SyncPanel（账号与云同步）', () => {
     token!.dispatchEvent(new Event('input', { bubbles: true }))
 
     buttonByText('登录')!.click()
-    await nextTick(); await flush(); await nextTick()
+    await nextTick()
+    await flush()
+    await nextTick()
 
     expect(api.sync.signIn).not.toHaveBeenCalled()
     expect(document.body.textContent).toContain('请填写同步端点')
@@ -151,7 +184,9 @@ describe('SyncPanel（账号与云同步）', () => {
     endpoint!.dispatchEvent(new Event('input', { bubbles: true }))
 
     buttonByText('登录')!.click()
-    await nextTick(); await flush(); await nextTick()
+    await nextTick()
+    await flush()
+    await nextTick()
 
     expect(api.sync.signIn).toHaveBeenCalledWith({
       token: 'tok-1',
@@ -161,7 +196,7 @@ describe('SyncPanel（账号与云同步）', () => {
     expect(document.querySelector('.sync-status')?.textContent).toContain('已登录')
     // 登录成功后登录表单整体收起，令牌输入框不再留在页面上。
     expect(inputs()).toHaveLength(0)
-    expect(buttonByText('立即同步')).toBeTruthy()
+    expect(buttonByText('预览同步')).toBeTruthy()
     app.unmount()
   })
 
@@ -175,7 +210,9 @@ describe('SyncPanel（账号与云同步）', () => {
     endpoint!.value = 'https://sync.example.com'
     endpoint!.dispatchEvent(new Event('input', { bubbles: true }))
     buttonByText('登录')!.click()
-    await nextTick(); await flush(); await nextTick()
+    await nextTick()
+    await flush()
+    await nextTick()
 
     expect(document.body.textContent).toContain('令牌无效')
     expect(document.querySelector('.sync-status')?.textContent).toContain('未登录')
@@ -186,8 +223,15 @@ describe('SyncPanel（账号与云同步）', () => {
     installApi({ status: vi.fn(async () => ({ ok: true, state: SIGNED_IN })) })
     const app = await mountPanel()
 
-    buttonByText('立即同步')!.click()
-    await nextTick(); await flush(); await nextTick()
+    buttonByText('预览同步')!.click()
+    await nextTick()
+    await flush()
+    await nextTick()
+    expect(document.querySelector('.sync-preview')?.textContent).toContain('reader')
+    buttonByText('确认写回本机')!.click()
+    await nextTick()
+    await flush()
+    await nextTick()
 
     const result = document.querySelector('.sync-result')?.textContent ?? ''
     expect(result).toContain('上传 3 条')
@@ -198,12 +242,14 @@ describe('SyncPanel（账号与云同步）', () => {
   it('同步失败时提示原因且不显示结果摘要', async () => {
     installApi({
       status: vi.fn(async () => ({ ok: true, state: SIGNED_IN })),
-      run: vi.fn(async () => ({ ok: false, message: '云端不可达' })),
+      preview: vi.fn(async () => ({ ok: false, message: '云端不可达' })),
     })
     const app = await mountPanel()
 
-    buttonByText('立即同步')!.click()
-    await nextTick(); await flush(); await nextTick()
+    buttonByText('预览同步')!.click()
+    await nextTick()
+    await flush()
+    await nextTick()
 
     expect(document.body.textContent).toContain('云端不可达')
     expect(document.querySelector('.sync-result')).toBeNull()
@@ -215,7 +261,9 @@ describe('SyncPanel（账号与云同步）', () => {
     const app = await mountPanel()
 
     buttonByText('退出登录')!.click()
-    await nextTick(); await flush(); await nextTick()
+    await nextTick()
+    await flush()
+    await nextTick()
 
     expect(api.sync.signOut).toHaveBeenCalled()
     expect(document.querySelector('.sync-status')?.textContent).toContain('未登录')
@@ -223,7 +271,11 @@ describe('SyncPanel（账号与云同步）', () => {
   })
 
   it('读取登录状态失败时显示错误', async () => {
-    installApi({ status: vi.fn(async () => { throw new Error('读取登录状态失败：磁盘不可读') }) })
+    installApi({
+      status: vi.fn(async () => {
+        throw new Error('读取登录状态失败：磁盘不可读')
+      }),
+    })
     const app = await mountPanel()
 
     expect(document.body.textContent).toContain('读取登录状态失败：磁盘不可读')
@@ -253,17 +305,23 @@ describe('SyncPanel（账号与云同步）', () => {
 
     const checkboxes = scopeCheckboxes()
     checkboxes[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await nextTick(); await flush(); await nextTick()
+    await nextTick()
+    await flush()
+    await nextTick()
     expect(api.settings.set).toHaveBeenCalledWith({ sync: { bookmarks: false } })
     expect(scopeCheckboxes()[1]!.getAttribute('aria-checked')).toBe('false')
     app.unmount()
 
     document.body.innerHTML = ''
-    const failingSet = vi.fn(async () => { throw new Error('写盘失败') })
+    const failingSet = vi.fn(async () => {
+      throw new Error('写盘失败')
+    })
     installApi({ settingsSet: failingSet })
     const app2 = await mountPanel()
     scopeCheckboxes()[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await nextTick(); await flush(); await nextTick()
+    await nextTick()
+    await flush()
+    await nextTick()
     expect(failingSet).toHaveBeenCalledWith({ sync: { progress: false } })
     expect(scopeCheckboxes()[0]!.getAttribute('aria-checked')).toBe('true')
     expect(document.body.textContent).toContain('保存同步范围失败')

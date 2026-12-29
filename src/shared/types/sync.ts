@@ -31,6 +31,24 @@ export interface SyncResult {
   message: string
 }
 
+/** 同步前给读者看的差异摘要：只列条数和简短预览，不把完整正文带进界面。 */
+export interface SyncDiff {
+  settings: string[]
+  rules: string[]
+  progress: number
+  webProgress: number
+  annotations: number
+  webAnnotations: number
+}
+
+/** `sync.preview` 的结果；应用阶段由用户确认后调用 `sync.apply`。 */
+export interface SyncPreview {
+  updatedAt: string
+  diff: SyncDiff
+  /** 本次预览对应的服务端版本；应用时原样回传，防止云端在预览后被改动。 */
+  token: string
+}
+
 /** 一本本地书的阅读进度（按 bookId 归属，bookId 由文件内容派生，两端一致）。 */
 export interface SyncProgressEntry {
   bookId: string
