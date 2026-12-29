@@ -44,6 +44,12 @@ export interface AiPrefs {
   followMaxChaptersPerRun: number
   /** 每书每自然月的自动任务估算 token 门禁；不代表服务商账单金额。 */
   autoMonthlyTokenLimit: number
+  /** 全库每自然月的自动任务估算 token 总额上限；所有书共享。 */
+  autoGlobalMonthlyTokenLimit: number
+  /** 全库每自然月自动生成封面的图片张数上限；手动单本生成不计入。 */
+  autoMonthlyImageLimit: number
+  /** 一键暂停所有自动 AI 任务（自动概览、自动整理、语义索引、自动封面）。手动操作不受影响。 */
+  autoTasksPaused: boolean
   /** 全书概览专用模型；留空沿用 Settings.model。只影响概览，不影响聊天、证据问答等其他功能。 */
   overviewModel: string
   promptMode: Record<AiPromptKind, AiPromptMode>
@@ -261,6 +267,9 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   autoReadingFollow: false,
   followMaxChaptersPerRun: 12,
   autoMonthlyTokenLimit: 100_000,
+  autoGlobalMonthlyTokenLimit: 1_000_000,
+  autoMonthlyImageLimit: 50,
+  autoTasksPaused: false,
   overviewModel: '',
   promptMode: {
     clean: 'builtin',

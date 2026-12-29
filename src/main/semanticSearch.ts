@@ -5,6 +5,7 @@ import { renderedParagraphs, retrievalTerms } from '../shared/aiText'
 import type { AiCitation, AiUsage, Book } from '../shared/types'
 import { estimateAiTokens } from './aiBudget'
 import { reserveAutomaticTokens } from './aiMonthlyBudget'
+import { assertAutomaticTasksAllowed, reserveGlobalAutoTokens } from './autoTaskBudget'
 import type { AiQueue } from './aiScheduler'
 import { aiFetch } from './aiFetch'
 import { selectLocalEvidence } from './aiEvidenceSearch'
@@ -50,6 +51,8 @@ function unit(vector: number[]): number[] {
 }
 async function embeddings(texts: string[], signal?: AbortSignal): Promise<{ vectors: number[][]; usage?: AiUsage }> {
   const settings = await getSettings()
+  const globalAi = settings.ai
+  if (globalAi) assertAutomaticTasksAllowed(globalAi)
   const embedding = settings.embedding
   const apiKey = await getEmbeddingApiKey()
   if (!embedding?.baseUrl || !embedding.model || !apiKey) throw new Error('请先在设置中配置向量服务地址、模型和 Key')
@@ -113,15 +116,23 @@ async function build(bookId: string, signal: AbortSignal): Promise<void> {
     const batch = file.chunks.slice(index, index + 8).filter((chunk) => !chunk.vector.length)
     if (!batch.length) continue
     const estimate = batch.reduce((sum, chunk) => sum + estimateAiTokens(chunk.text), 0)
+    const ai = settings.ai ?? { autoGlobalMonthlyTokenLimit: 1_000_000, autoTasksPaused: false }
     const reservation = await reserveAutomaticTokens(bookId, Math.max(1, estimate), settings.ai?.autoMonthlyTokenLimit ?? 100_000)
+    const globalReservation = await reserveGlobalAutoTokens(ai, Math.max(1, estimate))
     let settled = false
     try {
       const result = await embeddings(batch.map((chunk) => chunk.text), signal)
       await reservation.settle(result.usage)
+      await globalReservation.settle(result.usage ? (result.usage.inputTokens ?? 0) + (result.usage.outputTokens ?? 0) : undefined)
       settled = true
       batch.forEach((chunk, offset) => { chunk.vector = result.vectors[offset]! })
       await saveIndex(bookId, file)
-    } finally { if (!settled) await reservation.settle().catch(() => {}) }
+    } finally {
+      if (!settled) {
+        await reservation.settle().catch(() => {})
+        await globalReservation.release().catch(() => {})
+      }
+    }
   }
   errors.delete(bookId)
 }

@@ -11,6 +11,7 @@ import { isLibraryRestoring } from './libraryMaintenance'
 import { runLimited } from './concurrency'
 import { estimateAiTokens } from './aiBudget'
 import { monthlyBudgetStatus, reserveAutomaticTokens } from './aiMonthlyBudget'
+import { assertAutomaticTasksAllowed, globalAutoTaskStatus, reserveGlobalAutoTokens } from './autoTaskBudget'
 
 /**
  * 全书概览只生成一次：`text` 一旦落盘就是这本书的最终结果，之后所有读取都走磁盘，
@@ -220,6 +221,7 @@ function isTransientAiError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   if (
     message.includes('本月自动 AI 额度') || message.includes('自动生成已关闭') ||
+    message.includes('全库本月自动') || message.includes('自动 AI 任务已暂停') ||
     message.includes('自动生成已停止') || message.includes('书库正在恢复') ||
     message.includes('等待配置 API Key') || message.includes('信任 AI 服务地址') ||
     message.includes('正文为空')
@@ -423,8 +425,14 @@ export class BookOverviewService {
       message: item.status === 'downloading' ? '下载完成后生成' : '章节未全部就绪，暂不能生成全书概览',
     }
     if (!settings.ai?.autoBookOverview) return { status: 'off', message: '自动概览未开启' }
+    try { assertAutomaticTasksAllowed(settings.ai) }
+    catch { return { status: 'off', message: '自动 AI 任务已暂停' } }
     if ((await monthlyBudgetStatus(item.id, settings.ai.autoMonthlyTokenLimit)).remainingTokens < 1_000) {
       return { status: 'waiting', message: '本书本月自动 AI 额度已到上限' }
+    }
+    const global = await globalAutoTaskStatus(settings.ai)
+    if (global.tokens >= global.tokenLimit) {
+      return { status: 'waiting', message: '全库本月自动 AI 额度已到上限' }
     }
     if (!settings.apiKeyConfigured) return { status: 'waiting', message: '等待配置 API Key' }
     try { assertTrustedAiEndpoint(settings.baseUrl, settings.ai ?? DEFAULT_AI_PREFS) }
@@ -491,11 +499,15 @@ export class BookOverviewService {
       const result = await this.queue.runExclusive(async (signal, jobId) => {
         this.aiJobId = jobId
         let reservation: Awaited<ReturnType<typeof reserveAutomaticTokens>> | null = null
+        let globalReservation: Awaited<ReturnType<typeof reserveGlobalAutoTokens>> | null = null
         let settled = false
         try {
-          reservation = await reserveAutomaticTokens(bookId, estimateAiTokens(prompt) + maxTokens, this.budgetLimitOverride ?? settings.ai!.autoMonthlyTokenLimit)
+          const estimate = estimateAiTokens(prompt) + maxTokens
+          reservation = await reserveAutomaticTokens(bookId, estimate, this.budgetLimitOverride ?? settings.ai!.autoMonthlyTokenLimit)
+          globalReservation = await reserveGlobalAutoTokens(settings.ai!, estimate)
           const response = await runAiTaskCompletion(config, [{ role: 'user', content: prompt }], { task: 'recap', recapLength: 'standard', signal, maxTokens })
           await reservation.settle(response.usage)
+          await globalReservation.settle(response.usage ? (response.usage.inputTokens ?? 0) + (response.usage.outputTokens ?? 0) : undefined)
           settled = true
           await recordAiUsage(bookId, response.usage).catch(() => {})
           if (response.truncated || !response.text.trim()) throw new Error('模型输出不完整')
@@ -506,7 +518,10 @@ export class BookOverviewService {
           if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
           throw error
         } finally {
-          if (reservation && !settled) await reservation.settle().catch(() => {})
+          if (!settled) {
+            if (reservation) await reservation.settle().catch(() => {})
+            if (globalReservation) await globalReservation.release().catch(() => {})
+          }
           this.aiJobId = ''
         }
       }, { lane: 'background', cls: 'overview', bookId })
@@ -571,6 +586,7 @@ export class BookOverviewService {
     try {
       const settings = await getSettings()
       if (!settings.ai?.autoBookOverview) throw new Error('自动全书概览在设置里是关闭的，批处理需要它开启')
+      if (settings.ai) assertAutomaticTasksAllowed(settings.ai)
       const targets = await this.backlogBooks()
       result.books = targets.length
       log(`待补书 ${targets.length} 本；每书额度 ${budgetTokens} token，抽样 1/${this.chapterSampleEvery} 起步（按预算自动降精度）`)

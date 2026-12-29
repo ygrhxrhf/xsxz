@@ -280,7 +280,7 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
   })
   register('library.generateCover', async (_e, payload: { bookId: string; force?: boolean }) => {
     try {
-      return await generateBookCover(payload.bookId, { force: payload?.force === true })
+      return await generateBookCover(payload.bookId, { force: payload?.force === true, manual: true })
     } catch (e: unknown) {
       return { ok: false, code: 'failed', message: e instanceof Error ? e.message : String(e) }
     }

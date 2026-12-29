@@ -28,6 +28,15 @@ vi.mock('./settings', () => ({
   assertTrustedAiEndpoint: () => {},
 }))
 
+const budgetMocks = vi.hoisted(() => ({
+  assertAutomaticTasksAllowed: vi.fn(),
+  reserveGlobalAutoImage: vi.fn(),
+}))
+vi.mock('./autoTaskBudget', () => ({
+  assertAutomaticTasksAllowed: budgetMocks.assertAutomaticTasksAllowed,
+  reserveGlobalAutoImage: budgetMocks.reserveGlobalAutoImage,
+}))
+
 vi.mock('./library', () => ({
   bookDir: (bookId: string) => `C:/spbf-nonexistent/${bookId}`,
   getBook: async () => state.book,
@@ -37,6 +46,7 @@ vi.mock('./library', () => ({
     return state.setCoverResult
   },
 }))
+
 
 const { buildCoverPrompt, generateBookCover, parseImageResponse } = await import('./coverImage')
 
@@ -76,6 +86,8 @@ beforeEach(() => {
   state.setCoverResult = { ok: true, coverPath: 'cover.png' }
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
+  budgetMocks.assertAutomaticTasksAllowed.mockReset()
+  budgetMocks.reserveGlobalAutoImage.mockReset().mockResolvedValue(undefined)
 })
 
 describe('buildCoverPrompt', () => {

@@ -311,6 +311,9 @@ const autoReadingFollow = ref(false)
 const followMaxChaptersPerRun = ref(DEFAULT_AI_PREFS.followMaxChaptersPerRun)
 const budgetWarningTokens = ref(DEFAULT_AI_PREFS.budgetWarningTokens)
 const autoMonthlyTokenLimit = ref(DEFAULT_AI_PREFS.autoMonthlyTokenLimit)
+const autoGlobalMonthlyTokenLimit = ref(DEFAULT_AI_PREFS.autoGlobalMonthlyTokenLimit)
+const autoMonthlyImageLimit = ref(DEFAULT_AI_PREFS.autoMonthlyImageLimit)
+const autoTasksPaused = ref(DEFAULT_AI_PREFS.autoTasksPaused)
 const trustedCustomOrigins = ref<string[]>([])
 const selectedPromptKind = ref<AiPromptKind>('clean')
 const promptMode = ref<Record<AiPromptKind, AiPromptMode>>({ ...DEFAULT_AI_PREFS.promptMode })
@@ -476,6 +479,9 @@ async function load() {
     followMaxChaptersPerRun.value = ai.followMaxChaptersPerRun
     budgetWarningTokens.value = ai.budgetWarningTokens
     autoMonthlyTokenLimit.value = ai.autoMonthlyTokenLimit
+    autoGlobalMonthlyTokenLimit.value = ai.autoGlobalMonthlyTokenLimit
+    autoMonthlyImageLimit.value = ai.autoMonthlyImageLimit
+    autoTasksPaused.value = ai.autoTasksPaused
     trustedCustomOrigins.value = [...ai.trustedCustomOrigins]
     promptMode.value = { ...ai.promptMode }
     customPrompts.value = { ...ai.customPrompts }
@@ -796,6 +802,9 @@ async function saveAi(): Promise<boolean> {
         followMaxChaptersPerRun: followMaxChaptersPerRun.value,
         budgetWarningTokens: budgetWarningTokens.value,
         autoMonthlyTokenLimit: autoMonthlyTokenLimit.value,
+        autoGlobalMonthlyTokenLimit: autoGlobalMonthlyTokenLimit.value,
+        autoMonthlyImageLimit: autoMonthlyImageLimit.value,
+        autoTasksPaused: autoTasksPaused.value,
         trustedCustomOrigins: trustedOrigins,
         promptMode: { ...promptMode.value },
         customPrompts: { ...customPrompts.value },
@@ -1639,6 +1648,18 @@ onMounted(async () => {
         <div class="switch-row">
           <div><div class="field-label">每书每月自动任务上限</div><div class="field-help">默认 10 万估算 tokens；自动概览、自动整理和自动语义索引共用。到限后暂停自动任务，手动任务仍可确认执行。实际费用以服务商账单为准。</div></div>
           <n-input-number v-model:value="autoMonthlyTokenLimit" :min="10000" :max="3000000" :step="10000" style="width:160px" />
+        </div>
+        <div class="switch-row">
+          <div><div class="field-label">全库每月自动任务总额度</div><div class="field-help">所有书共享的估算 tokens 上限；自动概览、自动整理、自动语义索引共用。到限后自动任务暂停，手动任务仍可确认执行。</div></div>
+          <n-input-number v-model:value="autoGlobalMonthlyTokenLimit" :min="10000" :max="100000000" :step="10000" style="width:160px" />
+        </div>
+        <div class="switch-row">
+          <div><div class="field-label">全库每月自动图片张数上限</div><div class="field-help">自动补封面按发出的图片请求计数；手动单本生成不计入，但同样服从下面的暂停开关。</div></div>
+          <n-input-number v-model:value="autoMonthlyImageLimit" :min="1" :max="10000" :step="1" style="width:160px" />
+        </div>
+        <div class="switch-row">
+          <div><div class="field-label">一键暂停自动 AI 任务</div><div class="field-help">开启后立即停止自动概览、自动整理、语义索引和自动封面；手动操作不受影响。</div></div>
+          <n-switch v-model:value="autoTasksPaused" aria-label="一键暂停自动 AI 任务" />
         </div>
         <n-alert v-if="usesCustomEndpoint" type="warning">
           {{ AI_CUSTOM_SERVICE_NOTICE }}

@@ -16,6 +16,10 @@ vi.mock('./settings', () => ({
   getEmbeddingApiKey: async () => mocks.embeddingKey,
   assertTrustedAiEndpoint: () => {},
 }))
+vi.mock('./autoTaskBudget', () => ({
+  assertAutomaticTasksAllowed: () => {},
+  reserveGlobalAutoTokens: async () => ({ settle: async () => {}, release: async () => {} }),
+}))
 
 import { findScenes, semanticStatus, setSemanticEnabled } from './semanticSearch'
 import {

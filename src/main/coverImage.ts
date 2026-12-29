@@ -7,6 +7,7 @@ import { DEFAULT_AI_PREFS, DEFAULT_COVER_GEN_PREFS, type Book, type CoverGenPref
 import { bookDir, getBook, readChapter, setCover } from './library'
 import { assertTrustedAiEndpoint, getApiKey, getCoverGenApiKey, getSettings } from './settings'
 import { aiFetch } from './aiFetch'
+import { assertAutomaticTasksAllowed, reserveGlobalAutoImage } from './autoTaskBudget'
 
 /**
  * AI 封面生成：没有封面的书，按「书名 + 作者 + 题材 + 梗概」画一张竖版封面。
@@ -271,7 +272,7 @@ const inflight = new Map<string, Promise<CoverGenResult>>()
 
 export function generateBookCover(
   bookId: string,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; manual?: boolean } = {},
 ): Promise<CoverGenResult> {
   const running = inflight.get(bookId)
   if (running) return running
@@ -280,7 +281,7 @@ export function generateBookCover(
   return task
 }
 
-async function runGenerate(bookId: string, opts: { force?: boolean }): Promise<CoverGenResult> {
+async function runGenerate(bookId: string, opts: { force?: boolean; manual?: boolean }): Promise<CoverGenResult> {
   let settings: Awaited<ReturnType<typeof getSettings>>
   try {
     settings = await getSettings()
@@ -289,6 +290,10 @@ async function runGenerate(bookId: string, opts: { force?: boolean }): Promise<C
   }
   const prefs: CoverGenPrefs = settings.coverGen ?? DEFAULT_COVER_GEN_PREFS
   if (!prefs.enabled) return { ok: false, code: 'disabled', message: '封面生成已关闭' }
+  if (settings.ai) {
+    try { assertAutomaticTasksAllowed(settings.ai) }
+    catch (error) { return { ok: false, code: 'disabled', message: error instanceof Error ? error.message : '自动 AI 任务已暂停' } }
+  }
   if (!prefs.model || !prefs.model.trim()) return { ok: false, code: 'no-model', message: '还没有填写图片模型名' }
 
   let book: Book
@@ -329,6 +334,13 @@ async function runGenerate(bookId: string, opts: { force?: boolean }): Promise<C
     style: prefs.style,
   })
   const endpoint = `${imageBase}/images/generations`
+  // 自动补封面走全库月张数上限；单本手动生成不计入自动张数，但仍服从一键暂停。
+  if (!opts.manual && settings.ai) {
+    try { await reserveGlobalAutoImage(settings.ai) }
+    catch (error) {
+      return { ok: false, code: 'disabled', message: error instanceof Error ? error.message : '全库本月自动图片张数已到上限' }
+    }
+  }
 
   let bytes: Uint8Array | null = null
   let lastError: CoverGenError | null = null

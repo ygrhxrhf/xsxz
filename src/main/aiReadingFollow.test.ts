@@ -24,6 +24,10 @@ vi.mock('./ai', async (original) => {
   const actual = await original<typeof import('./ai')>()
   return { ...actual, runAiTaskCompletion: mocks.complete }
 })
+vi.mock('./autoTaskBudget', () => ({
+  assertAutomaticTasksAllowed: () => {},
+  reserveGlobalAutoTokens: async () => ({ settle: async () => {}, release: async () => {} }),
+}))
 
 import { AiReadingFollowService } from './aiReadingFollow'
 import { AiQueue } from './aiScheduler'

@@ -113,6 +113,7 @@ import {
 } from '../aiMindmap'
 import { listAiModels } from '../aiModels'
 import { monthlyBudgetStatus } from '../aiMonthlyBudget'
+import { globalAutoTaskStatus } from '../autoTaskBudget'
 import {
   parsePlaceExtraction,
   placeExtractionPlan,
@@ -568,7 +569,17 @@ export function registerAiIpc(register: IpcRegistrar, deps: AiIpcDeps): void {
     try {
       const { bookId } = parseMemoryBookPayload(unsafePayload)
       const settings = await getSettings()
-      return { ok: true, usage: await readAiUsage(bookId), autoBudget: await monthlyBudgetStatus(bookId, settings.ai?.autoMonthlyTokenLimit ?? 100_000) }
+      const ai = settings.ai ?? {
+        autoMonthlyTokenLimit: 100_000,
+        autoGlobalMonthlyTokenLimit: 1_000_000,
+        autoMonthlyImageLimit: 50,
+      }
+      return {
+        ok: true,
+        usage: await readAiUsage(bookId),
+        autoBudget: await monthlyBudgetStatus(bookId, ai.autoMonthlyTokenLimit),
+        globalAutoBudget: await globalAutoTaskStatus(ai),
+      }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }

@@ -150,6 +150,8 @@
 
 `Settings.ai.autoReadingFollow` 缺省为 `false`，同样只能由用户显式开启。`Settings.ai.followMaxChaptersPerRun` 缺省 `12`，是增量记忆与自动追剧单次运行最多处理的章节数（记忆仍按每 5 章一批送模型），主进程只接受 `1..50` 的安全整数，其它值回退缺省。两者都由 `normalizeAiPrefs` 白名单补齐；设置页保存时省略这两个键表示保持磁盘上的原值，不得当成 `false` / 缺省清零。
 
+`Settings.ai.autoGlobalMonthlyTokenLimit`（缺省 `1_000_000`，范围 `10_000..100_000_000`）、`Settings.ai.autoMonthlyImageLimit`（缺省 `50`，范围 `1..10_000`）和 `Settings.ai.autoTasksPaused`（缺省 `false`）是全库自动任务的硬门禁：自动概览、自动整理、自动语义索引共用 token 总额度，自动封面生成按发出的图片请求计数。账本落在 userData 的 `auto-task-budget.json`，按自然月重置；暂停开关或任一上限触顶时自动任务直接拒绝并给出中文原因，手动操作不受影响。
+
 `dialog.openFile` 默认单选，books 多选，folder 递归收集所选目录内的 TXT 与 EPUB，跳过符号链接。`library.import` 的 options 支持只读 previewOnly、TXT 编码 encoding、整书单章 singleChapter、核对文件 expectedId 和本次不自动调用 AI 的 skipAi。预览返回书名、编码、章数、前 12 个标题和最多 400 字样本。重复文件返回 existing，不重复调用 AI。
 
 `library.import` 的路径由主进程 `dialog.showOpenDialog` 选出后传入，或设置页先选文件再 invoke。只接受 `.txt` / `.epub`（大小写不敏感）；其它后缀或不带后缀返回 `{ ok: false, message }`（中文，说明不支持的类型）。不得把 `.docx` 等当 txt 硬读。

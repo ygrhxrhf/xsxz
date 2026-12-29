@@ -638,6 +638,9 @@ describe('AI settings compatibility', () => {
       // 老配置文件里没有这个键（上面写入的 ai 对象就没它），必须被补成开启。
       verifyEvidenceAnswers: true,
       autoMonthlyTokenLimit: DEFAULT_AI_PREFS.autoMonthlyTokenLimit,
+      autoGlobalMonthlyTokenLimit: DEFAULT_AI_PREFS.autoGlobalMonthlyTokenLimit,
+      autoMonthlyImageLimit: DEFAULT_AI_PREFS.autoMonthlyImageLimit,
+      autoTasksPaused: DEFAULT_AI_PREFS.autoTasksPaused,
       overviewModel: '',
       autoReadingFollow: false,
       followMaxChaptersPerRun: DEFAULT_AI_PREFS.followMaxChaptersPerRun,

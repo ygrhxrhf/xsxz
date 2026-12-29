@@ -74,6 +74,8 @@ const AI_PROMPT_MODES: readonly AiPrefs['promptMode'][AiPromptKind][] = ['builti
 const LEGACY_DEEPSEEK_MODELS = new Set(['deepseek-chat', 'deepseek-reasoner'])
 /** 每书每月自动任务估算 token 上限的硬顶；设置页输入框的 :max 必须与之一致。 */
 const AUTO_MONTHLY_TOKEN_LIMIT_MAX = 3_000_000
+const AUTO_GLOBAL_TOKEN_LIMIT_MAX = 100_000_000
+const AUTO_MONTHLY_IMAGE_LIMIT_MAX = 10_000
 
 /** 旧界面外观迁移到明暗两套；阅读正文偏好不受影响。 */
 export function normalizeSkin(value: unknown): Skin {
@@ -197,6 +199,15 @@ export function normalizeAiPrefs(value: unknown): AiPrefs {
     autoMonthlyTokenLimit: typeof ai.autoMonthlyTokenLimit === 'number' && Number.isSafeInteger(ai.autoMonthlyTokenLimit)
       ? Math.max(10_000, Math.min(AUTO_MONTHLY_TOKEN_LIMIT_MAX, ai.autoMonthlyTokenLimit))
       : DEFAULT_AI_PREFS.autoMonthlyTokenLimit,
+    autoGlobalMonthlyTokenLimit:
+      typeof ai.autoGlobalMonthlyTokenLimit === 'number' && Number.isSafeInteger(ai.autoGlobalMonthlyTokenLimit)
+        ? Math.max(10_000, Math.min(AUTO_GLOBAL_TOKEN_LIMIT_MAX, ai.autoGlobalMonthlyTokenLimit))
+        : DEFAULT_AI_PREFS.autoGlobalMonthlyTokenLimit,
+    autoMonthlyImageLimit:
+      typeof ai.autoMonthlyImageLimit === 'number' && Number.isSafeInteger(ai.autoMonthlyImageLimit)
+        ? Math.max(1, Math.min(AUTO_MONTHLY_IMAGE_LIMIT_MAX, ai.autoMonthlyImageLimit))
+        : DEFAULT_AI_PREFS.autoMonthlyImageLimit,
+    autoTasksPaused: ai.autoTasksPaused === true,
     overviewModel: typeof ai.overviewModel === 'string' ? ai.overviewModel.trim().slice(0, 120) : DEFAULT_AI_PREFS.overviewModel,
     promptMode,
     customPrompts,

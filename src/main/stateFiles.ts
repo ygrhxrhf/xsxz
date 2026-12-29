@@ -16,6 +16,7 @@ export const STATE_FILE = {
   agentBridge: 'agent-bridge.json',
   agentAudit: 'agent-audit.jsonl',
   mirrorState: 'mirror-state.json',
+  autoTaskBudget: 'auto-task-budget.json',
 } as const
 
 export type StateFileName = (typeof STATE_FILE)[keyof typeof STATE_FILE]

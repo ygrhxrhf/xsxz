@@ -14,6 +14,7 @@ import { resolveAiTaskInstruction } from '../shared/aiPrompts'
 import { planChapterSummaryRequest, runAiTaskCompletion, type AiConfig } from './ai'
 import { estimateAiTokens, promptBudget } from './aiBudget'
 import { reserveAutomaticTokens } from './aiMonthlyBudget'
+import { assertAutomaticTasksAllowed, reserveGlobalAutoTokens } from './autoTaskBudget'
 import { MEMORY_BATCH_CHAPTERS, preserveUserMemoryCorrections } from './aiMaterial'
 import { executeMemoryOrchestration } from './aiMemoryOrchestrator'
 import { AiQueue } from './aiScheduler'
@@ -525,16 +526,23 @@ export class AiReadingFollowService {
     prompt: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const limit = (await getSettings()).ai?.autoMonthlyTokenLimit ?? DEFAULT_AI_PREFS.autoMonthlyTokenLimit
-    const reservation = await reserveAutomaticTokens(bookId, estimateAiTokens(prompt) + 500, limit)
+    const ai = (await getSettings()).ai ?? DEFAULT_AI_PREFS
+    assertAutomaticTasksAllowed(ai)
+    const estimate = estimateAiTokens(prompt) + 500
+    const reservation = await reserveAutomaticTokens(bookId, estimate, ai.autoMonthlyTokenLimit)
+    const globalReservation = await reserveGlobalAutoTokens(ai, estimate)
     let settled = false
     let completion: Awaited<ReturnType<typeof runAiTaskCompletion>>
     try {
       completion = await runAiTaskCompletion(config, [{ role: 'user', content: prompt }], { task: 'chapterSummary', signal })
       await reservation.settle(completion.usage)
+      await globalReservation.settle(completion.usage ? (completion.usage.inputTokens ?? 0) + (completion.usage.outputTokens ?? 0) : undefined)
       settled = true
     } finally {
-      if (!settled) await reservation.settle().catch(() => {})
+      if (!settled) {
+        await reservation.settle().catch(() => {})
+        await globalReservation.release().catch(() => {})
+      }
     }
     if (!completion.text.trim()) throw new Error('模型没有返回可用的章节摘要')
     await writeChapterSummary(bookId, chapterId, completion.text.trim(), { signal })
@@ -571,16 +579,23 @@ export class AiReadingFollowService {
         0,
         instruction,
         async (request, requestSignal) => {
-          const limit = (await getSettings()).ai?.autoMonthlyTokenLimit ?? DEFAULT_AI_PREFS.autoMonthlyTokenLimit
-          const reservation = await reserveAutomaticTokens(book.id, estimateAiTokens(request.prompt) + 3_000, limit)
+          const ai = (await getSettings()).ai ?? DEFAULT_AI_PREFS
+          assertAutomaticTasksAllowed(ai)
+          const estimate = estimateAiTokens(request.prompt) + 3_000
+          const reservation = await reserveAutomaticTokens(book.id, estimate, ai.autoMonthlyTokenLimit)
+          const globalReservation = await reserveGlobalAutoTokens(ai, estimate)
           let settled = false
           let completion: Awaited<ReturnType<typeof runAiTaskCompletion>>
           try {
             completion = await runAiTaskCompletion(config, [{ role: 'user', content: request.prompt }], { task: 'memory', signal: requestSignal })
             await reservation.settle(completion.usage)
+            await globalReservation.settle(completion.usage ? (completion.usage.inputTokens ?? 0) + (completion.usage.outputTokens ?? 0) : undefined)
             settled = true
           } finally {
-            if (!settled) await reservation.settle().catch(() => {})
+            if (!settled) {
+              await reservation.settle().catch(() => {})
+              await globalReservation.release().catch(() => {})
+            }
           }
           await recordAiUsage(book.id, completion.usage)
           if (!completion.json) throw new Error('模型返回的记忆 JSON 无法识别，原有记忆未改变')
