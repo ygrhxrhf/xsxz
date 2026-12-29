@@ -18,6 +18,7 @@ import {
   loadBook,
   markChapterStatus,
   mergeDownloadedCatalog,
+  markUnreadUpdates,
   normalizeBookHost,
   readChapter,
   refreshBookStatus,
@@ -1708,9 +1709,13 @@ export async function checkUpdate(
 
   try {
     const initial = await loadBook(bookId)
+    const beforeIds = new Set(initial.chapters.map((c) => c.id))
     const sourceUrl = (initial.sourceUrl || '').trim()
     if (initial.importType !== 'download' || !sourceUrl) {
       return { ok: false, message: '无原始目录地址，无法检查更新' }
+    }
+    if (initial.updatePaused) {
+      return { ok: false, message: '这本书已在追更收件箱中暂停追更' }
     }
 
     const catHtml = await loadPageHtml(sourceUrl)
@@ -1726,6 +1731,15 @@ export async function checkUpdate(
     }
 
     const { book, added, changed } = await mergeDownloadedCatalog(bookId, chapters, 'update')
+    if (added > 0) {
+      const ignored = new Set(book.ignoredChapterTitles ?? [])
+      await markUnreadUpdates(
+        bookId,
+        book.chapters
+          .filter((chapter) => !beforeIds.has(chapter.id) && !ignored.has(chapter.title.trim()))
+          .map((chapter) => chapter.id),
+      )
+    }
 
     try {
       const dl: ActiveDownload = {
@@ -1790,7 +1804,7 @@ export async function checkAllUpdates(): Promise<CheckAllResult> {
       if (item.importType !== 'download') continue
       try {
         const b = await loadBook(item.id)
-        if ((b.sourceUrl || '').trim()) candidates.push(b)
+        if ((b.sourceUrl || '').trim() && !b.updatePaused) candidates.push(b)
       } catch {
         /* skip corrupt book */
       }

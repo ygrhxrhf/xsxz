@@ -248,6 +248,10 @@ const api = {
       ipcRenderer.invoke('library.import', { filePath, options }) as Promise<import('../shared/types').ImportResult>,
     setProgress: (bookId: string, progress: ReadingProgress) =>
       ipcRenderer.invoke('library.setProgress', { bookId, progress }),
+    setUpdatePaused: (bookId: string, paused: boolean, title?: string, ignore?: boolean) =>
+      ipcRenderer.invoke('library.setUpdatePaused', { bookId, paused, chapterTitle: title, ignore }) as Promise<
+        { ok: true; book: BookListItem } | { ok: false; message: string }
+      >,
     getReadFrontier: (bookId: string) =>
       ipcRenderer.invoke('library.getReadFrontier', { bookId }) as Promise<
         { ok: true; frontier: ReadFrontier } | { ok: false; message: string }

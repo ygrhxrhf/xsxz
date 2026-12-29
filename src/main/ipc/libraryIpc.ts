@@ -18,6 +18,8 @@ import {
   restoreFromTrash,
   setCover,
   setProgress,
+  setChapterIgnored,
+  setUpdatePaused,
   updateChapterBody,
   updateMeta,
 } from '../library'
@@ -239,6 +241,19 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
       return { ok: false, message: String(e) }
     }
   })
+  register(
+    'library.setUpdatePaused',
+    async (_e, payload: { bookId: string; paused?: boolean; chapterTitle?: string; ignore?: boolean }) => {
+      try {
+        if (typeof payload?.chapterTitle === 'string' && payload.chapterTitle.trim()) {
+          return { ok: true, book: await setChapterIgnored(payload.bookId, payload.chapterTitle, payload.ignore === true) }
+        }
+        return { ok: true, book: await setUpdatePaused(payload.bookId, payload?.paused === true) }
+      } catch (e: unknown) {
+        return { ok: false, message: e instanceof Error ? e.message : String(e) }
+      }
+    },
+  )
   register('library.getReadFrontier', async (_e, payload: { bookId: string }) => {
     try { return { ok: true, frontier: await getReadFrontier(payload.bookId) } }
     catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) } }

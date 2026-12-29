@@ -20,8 +20,7 @@ export interface ImportPreview {
 }
 
 export type ImportResult =
-  | { ok: true; bookId: string; existing?: boolean; preview?: ImportPreview }
-  | { ok: false; message: string }
+  { ok: true; bookId: string; existing?: boolean; preview?: ImportPreview } | { ok: false; message: string }
 
 export type ChapterStatus = 'pending' | 'ready' | 'failed' | 'empty'
 
@@ -67,8 +66,11 @@ export interface ChapterMeta {
 }
 
 export type ChapterBodyField = 'body' | 'bodyRaw'
-export type ChapterBodyOpenResult = { ok: true; sessionId: string; bodyLength: number | null; bodyRawLength: number | null } | { ok: false; message: string }
-export type ChapterBodyChunkResult = { ok: true; text: string; offset: number; nextOffset: number; totalLength: number } | { ok: false; message: string }
+export type ChapterBodyOpenResult =
+  | { ok: true; sessionId: string; bodyLength: number | null; bodyRawLength: number | null }
+  | { ok: false; message: string }
+export type ChapterBodyChunkResult =
+  { ok: true; text: string; offset: number; nextOffset: number; totalLength: number } | { ok: false; message: string }
 export type ChapterBodyCloseResult = { ok: true } | { ok: false; message: string }
 
 export interface ChapterFile {
@@ -99,6 +101,12 @@ export interface Book {
   status: 'downloading' | 'ready' | 'partial'
   chapters: ChapterMeta[]
   progress: ReadingProgress | null
+  /** 追更收件箱：单书暂停追更；缺省按未暂停。 */
+  updatePaused?: boolean
+  /** 追更收件箱：用户忽略的番外标题（精确匹配）。 */
+  ignoredChapterTitles?: string[]
+  /** 上次检查更新后新增的待读章 ID；读过后清掉。 */
+  unreadUpdateChapterIds?: string[]
 }
 
 export interface BookListItem {
@@ -118,6 +126,16 @@ export interface BookListItem {
   progress: ReadingProgress | null
   updatedAt: string
   overview?: BookOverviewView
+  /** 追更收件箱：单书暂停追更。 */
+  updatePaused?: boolean
+  /** 追更收件箱：已忽略的番外标题；缺省为空。 */
+  ignoredChapterTitles?: string[]
+  /** 上次检查更新后仍在的待读新章数；缺省 0。 */
+  unreadUpdates?: number
+  /** 首章未读的章节 ID；没有时缺省。 */
+  firstUnreadChapterId?: string
+  /** 是否有失败 / 空 / 未就绪章节；缺省 false。 */
+  hasUpdateAnomaly?: boolean
 }
 
 export interface BookOverviewView {

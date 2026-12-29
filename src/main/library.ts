@@ -288,6 +288,12 @@ async function loadBookUnlocked(bookId: string): Promise<Book> {
   const raw = await readFile(join(bookDir(bookId), 'book.json'), 'utf-8')
   const book = JSON.parse(raw) as Book
   book.tags = normalizeTags(book.tags)
+  book.ignoredChapterTitles = Array.isArray(book.ignoredChapterTitles)
+    ? book.ignoredChapterTitles.map(String).filter(Boolean)
+    : []
+  book.unreadUpdateChapterIds = Array.isArray(book.unreadUpdateChapterIds)
+    ? book.unreadUpdateChapterIds.map(String).filter(Boolean)
+    : []
   return book
 }
 
@@ -631,6 +637,8 @@ export async function rebuildIndex(): Promise<BookListItem[]> {
 function bookToList(b: Book): BookListItem {
   const readyCount = b.chapters.filter((c) => c.status === 'ready').length
   const unlockedCount = b.chapters.filter((c) => c.status === 'ready' && c.unlockedBy).length
+  const unreadIds = (b.unreadUpdateChapterIds ?? []).filter((id) => b.chapters.some((c) => c.id === id))
+  const hasUpdateAnomaly = b.chapters.some((c) => c.status !== 'ready' && c.status !== 'empty') || b.status !== 'ready'
   return {
     id: b.id,
     title: b.title,
@@ -645,6 +653,11 @@ function bookToList(b: Book): BookListItem {
     unlockedCount,
     progress: b.progress,
     updatedAt: b.updatedAt,
+    updatePaused: b.updatePaused === true,
+    ignoredChapterTitles: b.ignoredChapterTitles ?? [],
+    unreadUpdates: unreadIds.length,
+    firstUnreadChapterId: unreadIds[0],
+    hasUpdateAnomaly,
   }
 }
 
@@ -1081,6 +1094,52 @@ export async function setProgress(bookId: string, progress: ReadingProgress): Pr
   await withBookLock(bookId, async () => {
     const book = await loadBookUnlocked(bookId)
     book.progress = { ...progress, updatedAt: now() }
+    if (book.unreadUpdateChapterIds?.length) {
+      const targetIndex = book.chapters.find((c) => c.id === progress.chapterId)?.index ?? 0
+      book.unreadUpdateChapterIds = book.unreadUpdateChapterIds.filter((id) => {
+        const meta = book.chapters.find((c) => c.id === id)
+        return meta ? meta.index > targetIndex : false
+      })
+    }
+    await saveBookUnlocked(book)
+  })
+}
+
+/** 追更收件箱：单书暂停或恢复检查更新。 */
+export async function setUpdatePaused(bookId: string, paused: boolean): Promise<BookListItem> {
+  return withBookLock(bookId, async () => {
+    const book = await loadBookUnlocked(bookId)
+    book.updatePaused = paused
+    await saveBookUnlocked(book)
+    await upsertIndexItem(book)
+    return bookToList(book)
+  })
+}
+
+/** 追更收件箱：忽略/取消忽略某个番外标题（精确匹配）。 */
+export async function setChapterIgnored(bookId: string, title: string, ignored: boolean): Promise<BookListItem> {
+  return withBookLock(bookId, async () => {
+    const book = await loadBookUnlocked(bookId)
+    const target = String(title || '').trim()
+    const current = new Set(book.ignoredChapterTitles ?? [])
+    if (ignored) current.add(target)
+    else current.delete(target)
+    book.ignoredChapterTitles = [...current]
+    await saveBookUnlocked(book)
+    await upsertIndexItem(book)
+    return bookToList(book)
+  })
+}
+
+/** 追更收件箱：检查更新发现新章后登记待读。 */
+export async function markUnreadUpdates(bookId: string, chapterIds: readonly string[]): Promise<void> {
+  if (!chapterIds.length) return
+  await withBookLock(bookId, async () => {
+    const book = await loadBookUnlocked(bookId)
+    const known = new Set(book.chapters.map((c) => c.id))
+    const existing = new Set(book.unreadUpdateChapterIds ?? [])
+    for (const id of chapterIds) if (known.has(id)) existing.add(id)
+    book.unreadUpdateChapterIds = [...existing]
     await saveBookUnlocked(book)
   })
 }

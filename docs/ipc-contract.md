@@ -112,6 +112,7 @@
 | `library.delete` | invoke | `{ bookId: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.import` | invoke | `{ filePath: string; options?: ImportOptions }` | `{ ok: true; bookId: string; existing?: boolean; preview?: ImportPreview } \| { ok: false; message: string }` |
 | `library.setProgress` | invoke | `{ bookId: string; progress: ReadingProgress }` | `{ ok: true }` |
+| `library.setUpdatePaused` | invoke | `{ bookId: string; paused?: boolean; chapterTitle?: string; ignore?: boolean }` | `{ ok: true; book: BookListItem } \| { ok: false; message: string }` |
 | `library.getReadFrontier` | invoke | `{ bookId: string }` | `{ ok: true; frontier: ReadFrontier } \| { ok: false; message: string }` |
 | `library.markReadFrontier` | invoke | `{ bookId: string; chapterId: string; paragraphIndex: number; characterOffset: number }` | `{ ok: true; position: ReadFrontierPosition } \| { ok: false; message: string }` |
 | `library.confirmLegacyReadRange` | invoke | `{ bookId: string }` | `{ ok: true; frontier: ReadFrontier } \| { ok: false; message: string }` |
@@ -713,7 +714,7 @@ window.api = {
   tts: { getPosition, setPosition, synthesize, cancel, onMediaKey, setMediaKeys },
   browse: { load, back, forward, reload, stop, setBounds, setVisible, resume, zoom, readingPage, setReadingMode, chapter, prefetchChapter, chapterCatalog, saveReadingPos, getReadingPos, find, stopFind, hide, onFindResult, onShortcut, onUrl, onState, onReadingChapter },
   shelf: { list, add, remove, refresh, refreshAll, setProgress, chapters, onChanged },
-  library: { list, get, readBookStats, readChapter, openChapterBody, cancelChapterBodyOpen, readChapterBodyChunk, closeChapterBody, delete, import, setProgress, getReadFrontier, markReadFrontier, confirmLegacyReadRange, updateMeta, setCover, generateCover, pickCoverFile, updateChapterBody, repairChapterBody, audit, migrate, export, searchInBook, getReadingStats, pickReaderAsset, listTrash, restoreTrash, purgeTrash },
+  library: { list, get, readBookStats, readChapter, openChapterBody, cancelChapterBodyOpen, readChapterBodyChunk, closeChapterBody, delete, import, setProgress, setUpdatePaused, getReadFrontier, markReadFrontier, confirmLegacyReadRange, updateMeta, setCover, generateCover, pickCoverFile, updateChapterBody, repairChapterBody, audit, migrate, export, searchInBook, getReadingStats, pickReaderAsset, listTrash, restoreTrash, purgeTrash },
   bookOverview: { retry, onChanged },
   download: { preview, confirm, redownloadChapter, cancel, retryFailed, openUnblock, resumeUnblock, checkUpdate, checkAll, cancelCheckAll, onProgress, onBlocked, onCheckAllProgress },
   mirror: { start, cancel, state, onProgress },

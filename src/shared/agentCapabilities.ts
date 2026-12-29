@@ -661,6 +661,17 @@ const SPECS: readonly CapabilitySpec[] = [
     coreToolset: true,
   },
   {
+    channel: 'library.setUpdatePaused',
+    title: '暂停或恢复追更',
+    tier: 'write',
+    confirm: 'dry-run',
+    deps: ['disk'],
+    params: obj({ bookId: str('书籍 ID'), paused: boolOpt('true=暂停追更；省略时不改') }),
+    result: '{ ok: true; book: BookListItem } 或 { ok: false, message }',
+    description: '在追更收件箱里暂停或恢复一本书的检查更新与自动追更；带 chapterTitle/ignore 时改为忽略指定番外。',
+    coreToolset: false,
+  },
+  {
     channel: 'library.setProgress',
     title: '保存阅读进度',
     tier: 'write',

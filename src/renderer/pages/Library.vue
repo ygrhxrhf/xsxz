@@ -74,6 +74,25 @@ const checkErr = ref<Record<string, boolean>>({})
 /** 启动时自动追更的结果：摘要来自 settings.autoUpdateCheck，书库页负责展示一次。 */
 const autoUpdateSummary = ref('')
 const autoUpdateAt = ref('')
+/** 追更收件箱：按书汇总新增待读、异常与暂停；点书名直接打开该书。 */
+const updateInbox = computed(() => {
+  const rows = books.value
+    .filter((book) => book.importType === 'download')
+    .map((book) => ({
+      book,
+      unread: book.unreadUpdates ?? 0,
+      anomaly: Boolean(book.hasUpdateAnomaly),
+      paused: Boolean(book.updatePaused),
+    }))
+    .filter((row) => row.unread > 0 || row.anomaly || row.paused)
+  return {
+    rows,
+    unreadBooks: rows.filter((row) => row.unread > 0).length,
+    unreadChapters: rows.reduce((sum, row) => sum + row.unread, 0),
+    anomalyBooks: rows.filter((row) => row.anomaly && !row.paused).length,
+    pausedBooks: rows.filter((row) => row.paused).length,
+  }
+})
 const dismissedAutoUpdateAt = ref(localStorage.getItem(AUTO_UPDATE_DISMISS_KEY) || '')
 const autoUpdateBanner = computed(
   () => Boolean(autoUpdateSummary.value && autoUpdateAt.value && autoUpdateAt.value !== dismissedAutoUpdateAt.value),
@@ -908,6 +927,22 @@ async function handleCheckUpdate(bookId: string) {
   }
 }
 
+function openInboxRow(bookId: string): void {
+  emit('open-book', bookId)
+}
+
+async function toggleUpdatePaused(bookId: string): Promise<void> {
+  const book = books.value.find((item) => item.id === bookId)
+  if (!book) return
+  const paused = !book.updatePaused
+  const res = await window.api.library.setUpdatePaused(bookId, paused)
+  if (!res.ok) {
+    message.error(res.message || '保存追更状态失败')
+    return
+  }
+  await refresh()
+}
+
 async function handleExport(bookId: string, format: 'txt' | 'epub') {
   if (hasTask(exportingIds.value, bookId)) return
   const { filePaths } = await window.api.dialog.openDirectory('选择导出目录')
@@ -1453,6 +1488,33 @@ onUnmounted(() => {
       <span class="auto-update-note__text" :title="autoUpdateSummary">{{ autoUpdateSummary }}</span>
       <button type="button" class="auto-update-note__close" aria-label="关闭这条提示" @click="dismissAutoUpdateBanner">×</button>
     </div>
+    <!-- 追更收件箱：按书汇总新增、待读、异常与暂停状态。 -->
+    <section v-if="updateInbox.rows.length" class="update-inbox" aria-label="追更收件箱">
+      <div class="update-inbox__head">
+        <span class="update-inbox__title">追更收件箱</span>
+        <span v-if="updateInbox.unreadChapters" class="update-inbox__summary">
+          {{ updateInbox.unreadBooks }} 本有新章，共 {{ updateInbox.unreadChapters }} 章待读
+        </span>
+        <span v-if="updateInbox.anomalyBooks" class="update-inbox__summary">{{ updateInbox.anomalyBooks }} 本有异常</span>
+        <span v-if="updateInbox.pausedBooks" class="update-inbox__summary">
+          {{ updateInbox.pausedBooks }} 本已暂停追更
+        </span>
+      </div>
+      <div class="update-inbox__rows">
+        <div v-for="row in updateInbox.rows" :key="row.book.id" class="update-inbox__row">
+          <button type="button" class="update-inbox__open" @click="openInboxRow(row.book.id)">
+            <span class="update-inbox__name">{{ row.book.title }}</span>
+            <span v-if="row.unread" class="update-inbox__badge">＋{{ row.unread }} 章待读</span>
+            <span v-if="row.anomaly" class="update-inbox__badge is-error">有异常章节</span>
+            <span v-if="row.paused" class="update-inbox__badge is-muted">追更已暂停</span>
+          </button>
+          <n-button size="tiny" quaternary @click="toggleUpdatePaused(row.book.id)">
+            {{ row.paused ? '恢复追更' : '暂停追更' }}
+          </n-button>
+        </div>
+      </div>
+      <p class="update-inbox__hint">点书名继续读；暂停追更后自动与手动检查更新都会跳过该书。</p>
+    </section>
     <div v-if="books.length" class="lib-toolbar">
       <div class="lib-toolbar-row">
         <n-input
@@ -2038,6 +2100,88 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.update-inbox {
+  margin: 12px 0 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+}
+
+.update-inbox__head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.update-inbox__title {
+  font-weight: 600;
+}
+
+.update-inbox__summary {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.update-inbox__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.update-inbox__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.update-inbox__open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.update-inbox__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-inbox__badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--focus) 12%, transparent);
+  color: var(--focus);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.update-inbox__badge.is-error {
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  color: var(--error);
+}
+
+.update-inbox__badge.is-muted {
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.update-inbox__hint {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .quality-catalog {
   max-height: 25vh;
   overflow: auto;

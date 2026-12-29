@@ -302,6 +302,7 @@ export interface AgentCapability {
 | `library.purgeTrash` | `library_purge_trash` | 破 | tok | disk | 省略 `name` 即清空整库回收站，**不可恢复** |
 | `library.import` | `library_import` | 写 | dry | disk | 只接受 `.txt`/`.epub`；路径由调用方给出 |
 | `library.setProgress` | `library_set_progress` | 写 | — | disk | |
+| `library.setUpdatePaused` | `library_set_update_paused` | 写 | dry | disk | 追更收件箱单书暂停/恢复；带 chapterTitle 时忽略番外 |
 | `library.getReadFrontier` | `library_get_read_frontier` | 读 | — | disk | |
 | `library.markReadFrontier` | `library_mark_read_frontier` | 写 | — | disk | 单调保存，跳章不补记 |
 | `library.confirmLegacyReadRange` | `library_confirm_legacy_read_range` | 写 | — | disk | 旧进度转为可用取材范围 |
@@ -513,7 +514,7 @@ export interface AgentCapability {
 
 ```
 sec4Rows=172 unique=172 missing=0 extra=0
-per-section: 4.1=19 4.2=7 4.3=3 4.4=24 4.5=4 4.6=8 4.7=10 4.8=3 4.9=4 4.9.1=10 4.10=7 4.11=12 4.12=44 4.12.1=11 4.12.2=3 4.12.3=5 => 174
+per-section: 4.1=19 4.2=7 4.3=3 4.4=25 4.5=4 4.6=8 4.7=10 4.8=3 4.9=4 4.9.1=10 4.10=7 4.11=12 4.12=44 4.12.1=11 4.12.2=3 4.12.3=5 => 175
 4.12 内部: 43 个 ai.* + ocr.status = 44；4.12.1: 11 个 map.* = 11；4.12.2: 3 个 craft.* = 3；4.12.3: 5 个 mcp.* / ima.* = 5
 ```
 
