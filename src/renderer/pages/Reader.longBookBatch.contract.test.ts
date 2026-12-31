@@ -13,13 +13,16 @@ async function readPage(name: string): Promise<string> {
 }
 
 describe('超长章分批窗口接线', () => {
-  it('只在竖排真实书籍且超过一批段数时分批，横排路径完全不变', async () => {
+  it('竖排与横排 WebGL 超过一批段数时分批，CSS 横排保持惰性分页', async () => {
     const reader = await readPage('Reader.vue')
     const start = reader.indexOf('const realBookBatchedChapter = computed(')
     expect(start).toBeGreaterThan(0)
-    const block = reader.slice(start, start + 400)
+    const block = reader.slice(start, start + 500)
     expect(block).toContain("realBookTextOrientation.value === 'vertical'")
+    expect(block).toContain("realBookRenderer.value === 'webgl'")
+    expect(block).toContain('!realBookWebglFailed.value')
     expect(block).toContain('realBookParagraphTexts.value.length > REALBOOK_BATCH_SIZE')
+    expect(reader).toContain('@update:webgl-failed="realBookWebglFailed = $event"')
     // 分批时不再拼连排窗口：两种窗口同时开，段落会重复喂给同一张页表。
     expect(reader).toContain('!realBookBatchedChapter.value &&\n    !!realBookWindow.value')
     expect(reader).toContain('if (realBookBatchedChapter.value) {\n    realBookWindow.value = null')
@@ -31,7 +34,7 @@ describe('超长章分批窗口接线', () => {
     const block = reader.slice(start, start + 700)
     expect(block).toContain('realBookBatch.value.paragraphs')
     expect(block).toContain('realBookBatch.value.paragraphIndexes')
-    // 批注只给批内的：竖排分页遇到批外锚点会整章失败。
+    // 批注只给批内的：批外锚点没有对应段落，竖排分页会整章失败。
     expect(reader).toContain('const realBookStageNotes = computed(')
     expect(reader).toContain(':notes="realBookStageNotes"')
   })
@@ -64,5 +67,39 @@ describe('超长章分批窗口接线', () => {
     expect(stage).toContain('@prev-chapter="onWebglPrevChapter"')
     // 分批窗口每换一批都重排章名大标题页会很跳：只有第一批带章题。
     expect(stage).toContain("title: props.chapterHeading ? props.chapterTitle : ''")
+    // 横排 WebGL 非首批同样不能重复书名页、空白页和注入章题。
+    expect(stage).toContain('frontMatter: props.chapterHeading')
+    expect(stage).toContain('if (!props.chapterHeading) return []')
+    expect(stage).toContain('if (props.batchHead || props.batchTail)')
+    // 异步换批期间旧页表重复发跨批事件会跳过正文；批注 reveal 也不能提前消费 token。
+    expect(stage).toContain('if (pendingRestore || referenceRebuildPending) return')
+    expect(stage).toContain('if (!note || referenceRebuildPending) return')
+    expect(stage).toContain("emit('update:webgl-failed', true)")
+    expect(stage).toContain(':batch-head="batchHead"')
+  })
+
+  it('WebGL 书体不重复听翻页键，批首回翻不合书', async () => {
+    const webgl = await readPage('RealBookWebGLStage.vue')
+    expect(webgl).not.toContain('pageKeyDirection')
+    expect(webgl).toContain('batchHead?: boolean')
+    expect(webgl).toContain('scene.settledTurned === 0 && !props.batchHead')
+  })
+
+  it('切渲染器或方向刚开启分批时按当前锚点迁批，横排不提前迁窗', async () => {
+    const reader = await readPage('Reader.vue')
+    expect(reader).toContain('function restoreRealBookAnchorAfterModeSwitch()')
+    expect(reader.match(/restoreRealBookAnchorAfterModeSwitch\(\)/g)?.length).toBeGreaterThanOrEqual(3)
+    expect(reader).toContain("realBookTextOrientation.value === 'vertical') {\n    followRealBookBatch")
+  })
+
+  it('经典窗口只装饰当前渲染段，不再预先生成整章装饰片段', async () => {
+    const reader = await readPage('Reader.vue')
+    expect(reader).not.toContain('plainDecoratedParas')
+    expect(reader).toContain(
+      'const indexes = visibleIndexesInRange(visibleParaIndexes.value, start, count)',
+    )
+    expect(reader).toContain(
+      "indexes.map((index) => ({ index, segs: decorateText(paras.value[index] ?? '', '', []) }))",
+    )
   })
 })

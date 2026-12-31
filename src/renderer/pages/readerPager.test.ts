@@ -5,6 +5,7 @@ import {
   paragraphIndexForRatio,
   placeholderHeight,
   scrollTopForVisualPage,
+  visibleIndexesInRange,
   visualPageCount,
   visualPageIndex,
   visualPageIndexFromRatio,
@@ -196,5 +197,21 @@ describe('windowBoundsFor', () => {
     expect(windowBoundsFor(100, 2600, Number.NaN)).toEqual({ start: 0, end: 0 })
     expect(windowBoundsFor(100, 2600, 0)).toEqual({ start: 0, end: 0 })
     expect(windowBoundsFor(100, 0, 240)).toEqual({ start: 0, end: 0 })
+  })
+})
+
+describe('visibleIndexesInRange', () => {
+  it('slices only the rendered window from filtered paragraph indexes', () => {
+    const indexes = [0, 2, 3, 7, 8, 9, 15, 21]
+    expect(visibleIndexesInRange(indexes, 3, 10)).toEqual([3, 7, 8, 9])
+    expect(visibleIndexesInRange(indexes, 4, 7)).toEqual([])
+    expect(visibleIndexesInRange(indexes, 0, 100)).toEqual(indexes)
+  })
+
+  it('handles empty and illegal ranges', () => {
+    expect(visibleIndexesInRange([], 0, 10)).toEqual([])
+    expect(visibleIndexesInRange([1, 2], 2, 2)).toEqual([])
+    expect(visibleIndexesInRange([1, 2], Number.NaN, 2)).toEqual([])
+    expect(visibleIndexesInRange([1, 2], 0, Number.POSITIVE_INFINITY)).toEqual([])
   })
 })

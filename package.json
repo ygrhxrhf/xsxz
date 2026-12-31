@@ -33,6 +33,7 @@
     "e2e:auto-update": "node scripts/auto-update-e2e.mjs",
     "e2e:mindmap-fullscreen": "node scripts/mindmap-fullscreen-e2e.mjs",
     "e2e:realbook-long-book": "node scripts/realbook-long-book-e2e.mjs",
+    "e2e:realbook-long-book-horizontal": "node scripts/realbook-long-book-e2e.mjs --horizontal",
     "lint": "oxlint src scripts",
     "format": "prettier --write .",
     "format:changed": "node scripts/format-changed.mjs"

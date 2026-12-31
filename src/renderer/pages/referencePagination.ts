@@ -41,6 +41,8 @@ interface ReferencePaginationInput {
   chapterTitle: string
   /** 章首标题块：在每个给定段落下标前插入一个 `chapterHeading` 块（连续排版时每章各一）。 */
   chapterOpenings?: ReadonlyArray<{ paragraph: number; title: string }>
+  /** 是否生成书名页/空白前置页；超长章非首批续排时关闭。缺省生成。 */
+  frontMatter?: boolean
   paragraphs: readonly string[]
   paragraphIndexes: readonly number[]
   notes: readonly RealBookNote[]
@@ -376,6 +378,7 @@ export async function paginateReferenceChapter(input: ReferencePaginationInput):
     fontSize: input.layout.fontSize,
     lineHeight: input.layout.lineHeight,
     family: input.layout.family,
+    frontMatter: input.frontMatter,
   }
   const annotations = noteAnnotations(input, metas)
   const paginated = await paginate(book, cfg, undefined, annotations)

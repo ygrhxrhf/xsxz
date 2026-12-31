@@ -30,7 +30,7 @@ import { BOOK_WIDTH, DEFAULT_ZOOM, type RealBookDesk, type RealBookEndpaper } fr
 import { curlReach } from './realBookLeafSim'
 import { clampPitch, DEFAULT_TILT_DEG, MAX_TILT_DEG, TILT_SENSITIVITY } from './realBookPitch'
 import { readerWheelIntent } from './realBookViewGestures'
-import { canPageFrom, pageKeyDirection } from './realBookReaderKeyboard'
+
 
 const props = withDefaults(defineProps<{
   leftPage: RealBookTexturePage | null
@@ -56,6 +56,8 @@ const props = withDefaults(defineProps<{
   /** 窄屏单页模式。 */
   singlePage?: boolean
   rightBound?: boolean
+  /** 分批窗口批首之前还有正文：第一叶往回翻要换批，不能合上书。 */
+  batchHead?: boolean
   /** 原段落读取（窗口索引），用于键盘复制跨页原文。 */
   paragraphText?: (paragraph: number) => string | undefined
   /** 逻辑页尺寸与版心，供窄屏重排。 */
@@ -102,6 +104,7 @@ const props = withDefaults(defineProps<{
   showThrough: DEFAULT_INK_SHOW_THROUGH,
   singlePage: false,
   rightBound: false,
+  batchHead: false,
   pageWidth: PAGE_TEXTURE_WIDTH,
   pageHeight: PAGE_TEXTURE_HEIGHT,
   marginInner: 80,
@@ -1567,7 +1570,7 @@ function requestTurn(direction: 1 | -1): void {
     if (!scene.canTurn(direction)) {
       if (props.rightBound && crossSel.value?.turnPending) return
       // 参考站：在第一叶继续往回翻是合上书，不是跳上一章。
-      if (direction === -1 && scene.settledTurned === 0) {
+      if (direction === -1 && scene.settledTurned === 0 && !props.batchHead) {
         setOpen(false)
         return
       }
@@ -1592,7 +1595,7 @@ function drainTurns(): void {
   }
   if (!scene.busy && !scene.canTurn(next)) {
     turnQueue.shift()
-    if (next === -1 && scene.settledTurned === 0) setOpen(false)
+    if (next === -1 && scene.settledTurned === 0 && !props.batchHead) setOpen(false)
     else emit(next === 1 ? 'next-chapter' : 'prev-chapter')
   }
 }
@@ -1701,7 +1704,8 @@ onMounted(async () => {
       return first ?? null
     }
     ;(window as unknown as Record<string, unknown>).__rbSceneProbeAll = () => scene?.probeFlipState() ?? []
-    ;(window as unknown as Record<string, unknown>).__rbBookProbe = () => scene?.probeBook() ?? null
+    ;(window as unknown as Record<string, unknown>).__rbBookProbe = () =>
+      scene ? { ...scene.probeBook(), queuedTurns: turnQueue.length } : null
     resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       scene?.resize()
       updateHitRect()
@@ -1723,19 +1727,10 @@ onMounted(async () => {
   }
 
   window.addEventListener('copy', copyVerticalSelection)
-  // Keyboard navigation (ArrowLeft/Right, PageUp/Down, Space)
+  // 翻页键只由 Reader 统一处理（抽屉、Shift 换章、批首/批尾都在那一层）；
+  // 这里再听一遍会让一次按键翻两叶，队列里的回翻还会绕过批首换批去合书。
   keydownListener = (e: KeyboardEvent) => {
-    if (!canPageFrom(e.target, e.key)) return
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !activeNow()) return
-    if (e.key === 'Escape') verticalSelection.value = null
-    const dir = pageKeyDirection(e.key, e.shiftKey, props.rightBound)
-    if (dir === 1) {
-      e.preventDefault()
-      nextPage()
-    } else if (dir === -1) {
-      e.preventDefault()
-      prevPage()
-    }
+    if (e.key === 'Escape' && activeNow()) verticalSelection.value = null
   }
   window.addEventListener('keydown', keydownListener)
   hostRef.value?.addEventListener('keydown', keydownListener)

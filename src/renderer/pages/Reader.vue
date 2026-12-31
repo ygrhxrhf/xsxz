@@ -86,6 +86,7 @@ import {
   scrollTopForParagraphPage,
   scrollTopForVisualPage,
   snapScrollTopToParagraph,
+  visibleIndexesInRange,
   visualPageCount,
   visualPageIndex,
   windowBoundsFor,
@@ -395,6 +396,8 @@ const webglSupported = detectWebGL()
 const storedRenderer = readRealBookRenderer()
 // 支持 WebGL 时默认走复刻层；用户显式选过 CSS 3D 才回退，无 WebGL 的机器/测试环境保持 CSS。
 const realBookRenderer = ref<RealBookRenderer>(webglSupported && storedRenderer !== 'css' ? 'webgl' : 'css')
+/** WebGL 运行时失败后舞台实际走 CSS：分批判定必须跟实际渲染器走，不能只看偏好。 */
+const realBookWebglFailed = ref(false)
 const realBookLook = ref<RealBookLook>(readRealBookLook())
 const realBookOpen = ref(true)
 /** 真实书籍底栏显示的缩放倍率：真源在舞台内，靠 update:zoom 同步上来。 */
@@ -1529,10 +1532,9 @@ watch(showSelMenu, (open) => { if (open) void loadAiModelOptions() })
 
 
 /** 当前章各段的渲染切片：叠加搜索命中与划线 */
-const plainDecoratedParas = computed(() => paras.value.map((text) => decorateText(text, '', [])))
 // 只算「已渲染」的那一段窗口：分批渲染下可见段最多 renderedCount 段，
-// 对整章（可能上万段）做 map 会在每次滚动/标记变更时白算大半个章节。
-// 净化只从这一段原始下标前缀里挑出要显示的段，下标本身保持原文坐标。
+// 对整章（可能上万段）预先生成装饰片段会在打开章节时白算大半个章节。
+// 可见下标本身升序，用二分边界切片；下标保持原文坐标。
 const renderedParas = computed(() => {
   const count = Math.min(renderedCount.value, paras.value.length)
   const start = renderWindowStart.value
@@ -1540,9 +1542,9 @@ const renderedParas = computed(() => {
   const searchingNow = !!q && (showSearch.value || hitNav.value != null)
   const highlights = currentHighlightRanges.value
   const noteMarks = inlineNoteMarks.value
-  const indexes = visibleParaIndexes.value.filter((index) => index >= start && index < count)
+  const indexes = visibleIndexesInRange(visibleParaIndexes.value, start, count)
   if (!searchingNow && highlights.length === 0 && noteMarks.size === 0) {
-    return indexes.map((index) => ({ index, segs: plainDecoratedParas.value[index]! }))
+    return indexes.map((index) => ({ index, segs: decorateText(paras.value[index] ?? '', '', []) }))
   }
   const starts = paraNormStarts.value
   const large = paras.value.length > 2000
@@ -1550,7 +1552,7 @@ const renderedParas = computed(() => {
   for (const i of indexes) {
     const text = paras.value[i]!
     if (searchingNow && large && Math.abs(i - searchHighlightCenter.value) > 80) {
-      out.push({ index: i, segs: plainDecoratedParas.value[i]! })
+      out.push({ index: i, segs: decorateText(text, '', []) })
       continue
     }
     const base = starts[i] ?? 0
@@ -1599,14 +1601,17 @@ const pendingRealBookAnchor = ref<RealBookAnchor | null>(null)
 const realBookVisibleParas = computed(() => visibleParaIndexes.value)
 const realBookParagraphTexts = computed(() => realBookVisibleParas.value.map((index) => paras.value[index] ?? ''))
 
-// —— 竖排超长章分批窗口 ——
-// 竖排页表是整章同步排的，超长章（几百上千段）一次性交给舞台会拖长打开时间、页表常驻内存也线性涨。
-// 超过一批段数时只把当前批（约 REALBOOK_BATCH_SIZE 段）喂给舞台；读到批尾按锚点自动前移、
-// 往回翻到批首自动后移，位置靠原段落锚点回位（与进度、划线、批注同一套坐标）。
+// —— 真实书籍超长章分批窗口 ——
+// 竖排页表是整章同步排的；横排 WebGL 也会把整章交给参考站分页器。超长章（几百上千段）
+// 一次性交给舞台会拖长打开时间、页表常驻内存也线性涨。超过一批段数时只把当前批
+// （约 REALBOOK_BATCH_SIZE 段）喂给舞台；读到批尾按锚点自动前移、往回翻到批首自动后移，
+// 位置靠原段落锚点回位（与进度、划线、批注同一套坐标）。
+// CSS 横排已有惰性分页器，不分批，避免无谓改变它的页表与总页数口径。
 const realBookBatchedChapter = computed(
   () =>
     isRealBook.value &&
-    realBookTextOrientation.value === 'vertical' &&
+    (realBookTextOrientation.value === 'vertical' ||
+      (realBookRenderer.value === 'webgl' && !realBookWebglFailed.value)) &&
     realBookParagraphTexts.value.length > REALBOOK_BATCH_SIZE,
 )
 /** 当前批起点（可见段落列表下标，不是原段落号）。 */
@@ -1681,6 +1686,20 @@ function gotoRealBookAnchor(anchor: RealBookAnchor): void {
   realBookRestoreToken.value += 1
 }
 
+/**
+ * 渲染器/方向切换可能刚开启分批：当前锚点若不在旧批次窗口里，先迁批再恢复，
+ * 否则舞台只能夹取旧页码，读者会从深处被送回首批附近。
+ */
+function restoreRealBookAnchorAfterModeSwitch(): void {
+  const anchor = realBookAnchor.value
+  if (!anchor || !realBookBatchedChapter.value) return
+  const before = realBookBatchStart.value
+  followRealBookBatch(anchor.paragraph)
+  if (realBookBatchStart.value === before) return
+  realBookRestoreAnchor.value = anchor
+  realBookRestoreToken.value += 1
+}
+
 /** 舞台在批末继续往后翻：窗口整体前移一窗，落到旧批之后的第一段。 */
 function onRealBookBatchForward(): void {
   const batch = realBookBatch.value
@@ -1707,7 +1726,7 @@ function onRealBookBatchBackward(): void {
   realBookRestoreToken.value += 1
 }
 
-/** 舞台只拿当前批的批注：竖排分页遇到批外批注会因找不到锚点整章失败。 */
+/** 舞台只拿当前批的批注：批外批注没有对应段落，竖排分页会因找不到锚点整章失败。 */
 const realBookStageNotes = computed(() => {
   const batch = realBookBatch.value
   if (!batch) return realBookInlineNotes.value
@@ -1912,8 +1931,11 @@ async function loadRealBookWindow(): Promise<void> {
 /** 连排：当前摊开页所属章变了就路由 currentChapter/chapterBody（进度/TTS/划线/批注都跟它走）。 */
 function onRealBookAnchorUpdate(anchor: RealBookAnchor | null): void {
   realBookAnchor.value = anchor
-  // 舞台自己的锚点只往前跟随：往回迁窗只由用户动作触发（翻到批首、跳转、批注落位）。
-  if (anchor && realBookBatchedChapter.value) followRealBookBatch(anchor.paragraph, false)
+  // 竖排同步分页可提前迁窗；横排 WebGL 分页异步，提前换批会让旧页表与新窗口并存，
+  // 连翻时可能重复触发跨批。横排只在真正翻到批尾/批首时换批并走恢复落位。
+  if (anchor && realBookBatchedChapter.value && realBookTextOrientation.value === 'vertical') {
+    followRealBookBatch(anchor.paragraph, false)
+  }
   if (!anchor || !realBookContinuousActive.value) return
   const targetId = anchor.chapterId
   if (!targetId || targetId === currentChapter.value?.id) return
@@ -2029,11 +2051,17 @@ watch([bookView, pagedView], ([, paged], [, wasPaged]) => {
 
 watch(realBookRenderer, (value) => {
   writeRealBookRenderer(value)
+  realBookWebglFailed.value = false
   realBookOpen.value = true
   realBookZoom.value = value === 'webgl' ? DEFAULT_ZOOM : 1
   if (value === 'webgl' && Math.abs(realBookPitch.value - DEFAULT_PITCH_DEG) < 0.5) {
     realBookPitch.value = DEFAULT_TILT_DEG
   }
+  restoreRealBookAnchorAfterModeSwitch()
+})
+
+watch(realBookTextOrientation, () => {
+  restoreRealBookAnchorAfterModeSwitch()
 })
 
 watch(realBookLook, (value) => {
@@ -6198,6 +6226,7 @@ onUnmounted(() => {
             @update:pitch="realBookPitch = $event"
             @update:zoom="realBookZoom = $event"
             @update:open="realBookOpen = $event"
+            @update:webgl-failed="realBookWebglFailed = $event"
             @update:show-notes="showInlineNotes = $event"
             @edit-note="openInlineNoteEditor"
             @select-range="onRealBookSelectRange"
