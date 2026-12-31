@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -250,6 +250,19 @@ describe('annotations（书签/划线存储）', () => {
     expect(await readFile(file, 'utf-8')).toBe(before)
     const leftovers = (await readdir(bookDir('d_anno'))).filter((name) => name.endsWith('.tmp'))
     expect(leftovers).toEqual([])
+    expect(await listAnnotations('d_anno')).toHaveLength(1)
+  })
+
+  it('annotations.json 损坏时隔离保留，新标记写新文件不覆盖原内容', async () => {
+    await writeFile(join(bookDir('d_anno'), 'annotations.json'), '{"version":1,"items":[{"excerpt":"旧划线"')
+    expect(await listAnnotations('d_anno')).toEqual([])
+    const names = await readdir(bookDir('d_anno'))
+    const quarantined = names.find((name) => name.startsWith('annotations.json.corrupt-'))
+    expect(quarantined).toBeTruthy()
+    await addAnnotation({
+      bookId: 'd_anno', chapterId: 'c0001', kind: 'bookmark', start: 0, end: 0, excerpt: '',
+    })
+    expect(await readFile(join(bookDir('d_anno'), quarantined!), 'utf-8')).toContain('旧划线')
     expect(await listAnnotations('d_anno')).toHaveLength(1)
   })
 })

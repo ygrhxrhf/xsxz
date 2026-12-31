@@ -16,6 +16,17 @@ import {
 import { chapterImageText } from '../shared/chapterImages'
 import { imageBytesInfo } from '../shared/imageBytes'
 import type { ChapterFile, ImportOptions, ImportPreview } from '../shared/types'
+import {
+  assertImportFileSize,
+  assertZipWithinLimits,
+  declaredUncompressedSize,
+  MAX_EPUB_ENTRIES,
+  MAX_EPUB_ENTRY_BYTES,
+  MAX_EPUB_IMAGE_BYTES,
+  MAX_EPUB_IMAGE_TOTAL_BYTES,
+  MAX_EPUB_IMAGES,
+  MAX_EPUB_UNCOMPRESSED_BYTES,
+} from './importLimits'
 
 /** 段落级结束标签换成空行：直接按标签切会把每段切成一行，正文结构全丢。 */
 const EPUB_BLOCK_END_RE = /<\/(?:p|div|h[1-6]|li|blockquote|section|article|tr|td|dd|dt)\s*>|<br\s*\/?>/gi
@@ -75,14 +86,24 @@ function nearbyCaption(html: string, from: number): string {
  * 只处理 zip 内的相对路径图片；外链图片（http/data:）不下载——那属于下载器的事，
  * 导入阶段不该偷偷联网。拿不到尺寸的图片跳过，免得把版面算错。
  */
+interface PendingImage {
+  file: string
+  bytes: Uint8Array
+}
+
+/**
+ * 图片先攒在内存里，建书成功后才落盘：建书前写图片的话，导入中途失败
+ * （缺正文文件、无可用章节）会在书库里留下一个只有 images/ 的孤儿目录，
+ * 还会连累整库备份。攒图总量由导入限额封顶，不会无界涨内存。
+ */
 async function inlineChapterImages(
   zip: JSZip,
   xhtml: string,
   chapterZipPath: string,
-  bookId: string,
   chapterIndex: number,
+  pending: PendingImage[],
+  dropped: Set<string> = new Set(),
 ): Promise<string> {
-  const imagesDir = join(getLibraryPath(), bookId, 'images')
   const imgTag = /<img\b[^>]*>/gi
   let out = ''
   let cursor = 0
@@ -99,22 +120,23 @@ async function inlineChapterImages(
     if (!entry) continue
     const ext = extname(resolved).toLowerCase()
     if (!IMAGE_EXTENSIONS.has(ext)) continue
+    if (pending.length >= MAX_EPUB_IMAGES) { dropped.add(resolved); continue }
+    const declared = declaredUncompressedSize(entry)
+    if (declared !== null && declared > MAX_EPUB_IMAGE_BYTES) { dropped.add(resolved); continue }
     let bytes: Uint8Array
     try {
       bytes = await entry.async('uint8array')
     } catch {
       continue
     }
+    if (bytes.length > MAX_EPUB_IMAGE_BYTES) { dropped.add(resolved); continue }
+    const pendingBytes = pending.reduce((sum, image) => sum + image.bytes.length, 0)
+    if (pendingBytes + bytes.length > MAX_EPUB_IMAGE_TOTAL_BYTES) { dropped.add(resolved); continue }
     const size = imageBytesInfo(bytes)
     if (!size || size.width <= 0 || size.height <= 0) continue
     counter += 1
     const file = `c${String(chapterIndex).padStart(4, '0')}-${counter}${size.ext}`
-    try {
-      await mkdir(imagesDir, { recursive: true })
-      await writeFile(join(imagesDir, file), bytes)
-    } catch {
-      continue
-    }
+    pending.push({ file, bytes })
     const caption = (attrOf(match[0], 'alt') || attrOf(match[0], 'title') || nearbyCaption(xhtml, imgTag.lastIndex)).trim()
     out += `\n\n${chapterImageText({ file, width: size.width, height: size.height, caption: decodeEntities(caption) })}\n\n`
   }
@@ -197,7 +219,8 @@ function parseOpf(opf: string): {
 export async function importEpub(
   filePath: string,
   options: ImportOptions = {},
-): Promise<{ bookId: string; existing?: boolean; preview?: ImportPreview }> {
+): Promise<{ bookId: string; existing?: boolean; preview?: ImportPreview; droppedImages?: number }> {
+  await assertImportFileSize(filePath, 'EPUB')
   const buf = await readFile(filePath)
   const bytes = new Uint8Array(buf)
   const bookId = bookIdFromBytes(bytes)
@@ -208,6 +231,18 @@ export async function importEpub(
   }
 
   const zip = await JSZip.loadAsync(buf)
+  // 解压前按声明大小预检：条目数/单文件/总量超限直接拒绝，不给 zip 炸弹机会。
+  assertZipWithinLimits(
+    Object.values(zip.files)
+      .filter((file) => !file.dir)
+      .map((file) => ({ name: file.name, uncompressedSize: declaredUncompressedSize(file) })),
+    {
+      maxEntries: MAX_EPUB_ENTRIES,
+      maxTotalBytes: MAX_EPUB_UNCOMPRESSED_BYTES,
+      maxEntryBytes: MAX_EPUB_ENTRY_BYTES,
+      label: 'EPUB',
+    },
+  )
   const opfPath = await findOpfPath(zip)
   const opfDir = opfPath.includes('/') ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : ''
   const opfXml = (await zip.file(opfPath)?.async('text')) || ''
@@ -221,6 +256,8 @@ export async function importEpub(
   }
 
   const chapters: ChapterFile[] = []
+  const pendingImages: PendingImage[] = []
+  const droppedImages = new Set<string>()
   for (const id of spine) {
     const href = manifest[id]
     const path = href && decodePath(resolveZipPath(opfPath, href))
@@ -233,7 +270,7 @@ export async function importEpub(
       // 预览不落图片；正文文字与正式导入一致，只是不内联图片。
       const withImages = options.previewOnly
         ? section.html
-        : await inlineChapterImages(zip, section.html, file.name, bookId, number)
+        : await inlineChapterImages(zip, section.html, file.name, number, pendingImages, droppedImages)
       const body = stripXhtml(withImages) || (/<img\b/i.test(section.html) ? '[插图]' : '')
       if (!body) continue
       chapters.push({ title: section.title || `第${number}章`, body, status: 'ready' })
@@ -261,6 +298,14 @@ export async function importEpub(
     importType: 'epub',
     chapterTitles: chapters.map((c) => c.title),
   })
+  // 书已建好才落图片；落盘失败只丢图不丢书（正文标记指向缺失图时阅读器按缺图处理）。
+  if (pendingImages.length) {
+    const imagesDir = join(getLibraryPath(), bookId, 'images')
+    await mkdir(imagesDir, { recursive: true }).catch(() => {})
+    for (const image of pendingImages) {
+      await writeFile(join(imagesDir, image.file), image.bytes).catch(() => {})
+    }
+  }
   await copyOriginFile(bookId, filePath)
   // 一次性批量落盘：逐章写会把同一份 book.json 反复读写
   await writeChaptersBatch(
@@ -269,7 +314,7 @@ export async function importEpub(
   )
   await refreshBookStatus(bookId)
   await importEpubCover(zip, opfDir, coverHref, bookId)
-  return { bookId }
+  return { bookId, ...(droppedImages.size ? { droppedImages: droppedImages.size } : {}) }
 }
 
 /** epub 自带封面：解到临时文件再走既有的 setCover（书库页显示的封面来源）。 */

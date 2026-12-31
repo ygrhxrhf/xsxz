@@ -160,6 +160,7 @@ import {
 } from './ruleMarketStore'
 import {
   beginLibraryRestore,
+  isBookMutationInProgress,
   isLibraryRestoring,
   runAsLibraryRestore,
 } from './libraryMaintenance'
@@ -174,8 +175,10 @@ import { setWebShelfChangeListener } from './webShelf'
 import { BrowserAdRequestFilter } from './adRequestFilter'
 
 import {
+  autoBackupDueState,
   runAutoBackupIfDue,
   recoverInterruptedRestore,
+  scheduleAutoBackupChecks,
 } from './backup'
 import { runAutoUpdateCheckIfDue } from './autoUpdateCheck'
 import { cleanupInterruptedMigration } from './libraryMigration'
@@ -216,6 +219,7 @@ let browserAdRequestFilter: BrowserAdRequestFilter | null = null
  * 真正的换节点仍然由本人在设置页点。
  */
 let proxyAutoUpdate: ProxyAutoUpdateRuntime | null = null
+let stopAutoBackupChecks: (() => void) | null = null
 let activeImports = 0
 
 /**
@@ -604,6 +608,18 @@ function registerIpc(): void {
   // 设置域（src/main/ipc/settingsIpc.ts）：改动后要联动的子系统从这里注入。
   registerSettingsIpc((channel, listener) => ipcMain.handle(channel, listener), {
     isLibraryRestoring,
+    libraryBusyReason: () =>
+      isLibraryRestoring()
+        ? '备份/恢复/搬迁进行中'
+        : isBookMutationInProgress()
+          ? '书籍删除/还原进行中'
+          : isDownloadBusy()
+            ? '下载/镜像任务进行中'
+            : activeImports > 0
+              ? '导入进行中'
+              : aiQueue.hasInFlight()
+                ? 'AI 任务进行中'
+                : null,
     bookOverviewChanged: (autoOverview) => bookOverview.settingsChanged(autoOverview),
     aiFollowSettingsChanged: () => aiReadingFollow.settingsChanged(),
     applyProxy: () => applySavedProxy(),
@@ -806,28 +822,33 @@ app.whenReady().then(async () => {
   // 订阅自动更新：启动定时器（开关关着时它只读偏好、不拉订阅）。
   void proxyAutoUpdate?.start()
   if (process.argv.includes('--overview-batch')) void runOverviewBatch()
-  // 启动后检查到期备份；维护锁使压缩期间的书库快照保持一致。
-  setTimeout(() => {
-    void (async () => {
-      let release: (() => void) | undefined
-      try {
-        // 先占住维护锁，再判书库忙不忙：反过来的话，检查通过之后新起的下载
-        // 会一边写章节一边被压缩进同一份快照。
-        release = beginLibraryRestore()
-        if (isDownloadBusy() || aiQueue.hasInFlight() || activeImports > 0) {
-          release()
-          release = undefined
-          return
-        }
-        await runAsLibraryRestore(() => runAutoBackupIfDue())
-      } catch (error) {
-        // 书库正忙时拿不到维护锁。记进设置，备份页才能看见，而不是只留在控制台。
-        const message = error instanceof Error ? error.message : String(error)
-        console.warn('自动备份暂未完成：', error)
-        await updateSettings({ autoBackup: { lastError: `自动备份暂未完成：${message}` } }).catch(() => {})
-      } finally { release?.() }
-    })()
-  }, 2_000)
+  // 启动后检查到期备份，之后周期复查：启动时忙只是推迟，不再整周跳过。
+  // 维护锁使压缩期间的书库快照保持一致。
+  stopAutoBackupChecks = scheduleAutoBackupChecks(async () => {
+    let release: (() => void) | undefined
+    try {
+      // 先判启用/到期再抢锁：没启用/没到期时抢锁失败会被记成
+      // 「自动备份暂未完成」假报，备份页看着像坏了。
+      if (await autoBackupDueState() !== 'due') {
+        await runAutoBackupIfDue()
+        return
+      }
+      // 先占住维护锁，再判书库忙不忙：反过来的话，检查通过之后新起的下载
+      // 会一边写章节一边被压缩进同一份快照。
+      release = beginLibraryRestore()
+      if (isDownloadBusy() || aiQueue.hasInFlight() || activeImports > 0) {
+        release()
+        release = undefined
+        return
+      }
+      await runAsLibraryRestore(() => runAutoBackupIfDue())
+    } catch (error) {
+      // 书库正忙时拿不到维护锁。记进设置，备份页才能看见，而不是只留在控制台。
+      const message = error instanceof Error ? error.message : String(error)
+      console.warn('自动备份暂未完成：', error)
+      await updateSettings({ autoBackup: { lastError: `自动备份暂未完成：${message}` } }).catch(() => {})
+    } finally { release?.() }
+  })
   // 到期自动检查追更：等启动备份和窗口都稳定后再跑，免得和下载/备份抢书库。
   // e2e 用 --remote-debugging-port 起应用，不参与自动检查，避免测试中途起下载。
   if (!app.commandLine.hasSwitch('remote-debugging-port') && !process.argv.includes('--no-auto-update-check')) {
@@ -871,6 +892,7 @@ app.on('before-quit', () => {
   bookOverview.stop()
   // 订阅自动更新的定时器：退出时收掉，不然进程不退。
   proxyAutoUpdate?.stop()
+  stopAutoBackupChecks?.()
   // 不挡退出：进程马上就走，等在飞的整理写完没意义。原子写是「临时文件 + rename」，
   // 中途被杀最多留一个 .tmp，不会写坏 follow.json；启动时的 recoverInterruptedStatus 兜底。
   void aiReadingFollow.stop()

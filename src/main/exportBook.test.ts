@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import JSZip from 'jszip'
@@ -193,5 +193,36 @@ describe('exportBook', () => {
     } finally {
       await rm(blocker, { force: true })
     }
+  })
+
+  it('已就绪章节正文缺失时明确报错点名，不写导出文件', async () => {
+    const book = await createBookFromBootstrap({
+      bookId: 'i_exportmissing1', title: '缺章书', author: '甲', importType: 'txt',
+      chapterTitles: ['第一章', '第二章'],
+    })
+    await writeChapterFile(book.id, book.chapters[0].id, { title: '第一章', body: '正文甲', status: 'ready' })
+    await writeChapterFile(book.id, book.chapters[1].id, { title: '第二章', body: '正文乙', status: 'ready' })
+    await rm(join(lib, book.id, book.chapters[1].file), { force: true })
+    const res = await exportBook(book.id, 'txt', dest)
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.message).toContain('第二章')
+      expect(res.message).toContain('缺失')
+    }
+    expect(await readdir(dest)).toEqual([])
+  })
+
+  it('原子导出：目标被目录占住时失败且不留临时文件', async () => {
+    const book = await createBookFromBootstrap({
+      bookId: 'i_exportatomic1', title: '原子书', author: '甲', importType: 'txt',
+      chapterTitles: ['第一章'],
+    })
+    await writeChapterFile(book.id, book.chapters[0].id, { title: '第一章', body: '正文', status: 'ready' })
+    await mkdir(join(dest, '原子书.txt'), { recursive: true })
+    const res = await exportBook(book.id, 'txt', dest)
+    expect(res.ok).toBe(false)
+    const names = await readdir(dest)
+    expect(names).toEqual(['原子书.txt'])
+    expect(names.some((name) => name.endsWith('.tmp'))).toBe(false)
   })
 })

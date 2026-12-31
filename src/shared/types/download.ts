@@ -36,6 +36,8 @@ export interface DownloadProgress {
   /** 仅结束事件（done / error / cancelled）携带；无失败或空章时为 []。running 省略。 */
   failedChapters?: FailedChapterItem[]
   qualityIssueCount?: number
+  /** 本轮因超限跳过的章节图片数（按 URL 去重累计）。 */
+  droppedImages?: number
 }
 
 /** 下载暂停等人工时推送的那一章（主进程只做导航，不代用户点击或登录）。 */

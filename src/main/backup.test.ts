@@ -13,7 +13,7 @@ import {
   setLibraryPath,
   writeChapterFile,
 } from './library'
-import { backupFileName, createBackup, restoreBackup, recoverInterruptedRestore } from './backup'
+import { backupFileName, createBackup, restoreBackup, recoverInterruptedRestore, scheduleAutoBackupChecks } from './backup'
 import { addWebAnnotation, listWebAnnotations, setWebAnnotationsDirForTests } from './webAnnotations'
 import { setAtomicWriteBeforeCommitForTests } from './atomicFile'
 
@@ -309,6 +309,89 @@ describe('backup（书库备份/恢复）', () => {
       mkdirSpy.mockRestore()
     }
   })
+
+  it('坏书与孤儿目录被隔离点名，好书照常备份且可恢复', async () => {
+    await seedBook('d_good', '好书')
+    await seedBook('d_bad', '坏书')
+    // 坏书：已就绪章节正文被删
+    await rm(join(libDir, 'd_bad', 'chapters', '0001.json'), { force: true })
+    // 孤儿目录：只有 images/，没有 book.json（旧版 EPUB 导入失败残留）
+    await mkdir(join(libDir, 'i_orphan', 'images'), { recursive: true })
+    await writeFile(join(libDir, 'i_orphan', 'images', 'x.png'), 'png')
+
+    const outDir = join(tmpdir(), 'spbf-backup-out')
+    const created = await createBackup(outDir)
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    expect(created.skipped?.join('；')).toContain('坏书')
+    expect(created.skipped?.join('；')).toContain('i_orphan')
+    const zip = await JSZip.loadAsync(await readFile(created.path))
+    expect(zip.file('d_good/book.json')).toBeTruthy()
+    expect(zip.file('d_bad/book.json')).toBeNull()
+    expect(Object.keys(zip.files).some((n) => n.startsWith('i_orphan/'))).toBe(false)
+    const index = JSON.parse(await zip.file('index.json')!.async('string')) as { books: Array<{ id: string }> }
+    expect(index.books.map((b) => b.id)).toEqual(['d_good'])
+
+    const restored = await restoreBackup(created.path)
+    expect(restored).toMatchObject({ ok: true, books: 1 })
+    expect((await listBooks()).map((b) => b.id)).toEqual(['d_good'])
+  })
+
+  it('只有坏书时拒绝备份并点名，不写空包', async () => {
+    await seedBook('d_bad', '坏书')
+    await rm(join(libDir, 'd_bad', 'chapters', '0001.json'), { force: true })
+    const res = await createBackup(join(tmpdir(), 'spbf-backup-out'))
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.message).toContain('坏书')
+  })
+
+  it('创建与恢复限额一致：小限额下创建成功即可恢复，超限创建点名且不发布', async () => {
+    await seedBook('d_limit', '限额书')
+    const outDir = join(tmpdir(), 'spbf-backup-out')
+    const generous = { maxEntries: 500_000, maxTotalBytes: 8 * 1024 ** 3, maxEntryBytes: 512 * 1024 * 1024, label: '备份文件' }
+    const created = await createBackup(outDir, false, { limits: generous })
+    if (!created.ok) throw new Error(created.message)
+    expect((await restoreBackup(created.path, { limits: generous })).ok).toBe(true)
+
+    const single = await createBackup(outDir, false, {
+      limits: { ...generous, maxEntryBytes: 10 },
+    })
+    expect(single.ok).toBe(false)
+    if (!single.ok) expect(single.message).toContain('解压后过大')
+    const total = await createBackup(outDir, false, {
+      limits: { ...generous, maxTotalBytes: 10 },
+    })
+    expect(total.ok).toBe(false)
+    if (!total.ok) expect(total.message).toContain('解压总量过大')
+    const entries = await createBackup(outDir, false, {
+      limits: { ...generous, maxEntries: 1 },
+    })
+    expect(entries.ok).toBe(false)
+    if (!entries.ok) expect(entries.message).toContain('条目过多')
+    const zipSize = await createBackup(outDir, false, {
+      limits: { ...generous, maxZipBytes: 10 },
+    })
+    expect(zipSize.ok).toBe(false)
+    if (!zipSize.ok) expect(zipSize.message).toContain('超过恢复上限')
+  })
+
+  it('恢复限额：解压总量超限拒绝且原书库不动', async () => {
+    await seedBook('d_old', '原书')
+    const outDir = join(tmpdir(), 'spbf-backup-out')
+    const created = await createBackup(outDir)
+    if (!created.ok) throw new Error('backup failed')
+    const result = await restoreBackup(created.path, {
+      limits: { maxEntries: 500_000, maxTotalBytes: 10, maxEntryBytes: 512 * 1024 * 1024, label: '备份文件' },
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.message).toContain('解压总量过大')
+    expect((await loadBook('d_old')).title).toBe('原书')
+    const zipTooBig = await restoreBackup(created.path, {
+      limits: { maxEntries: 500_000, maxTotalBytes: 8 * 1024 ** 3, maxEntryBytes: 512 * 1024 * 1024, label: '备份文件', maxZipBytes: 1 },
+    })
+    expect(zipTooBig.ok).toBe(false)
+    if (!zipTooBig.ok) expect(zipTooBig.message).toContain('过大')
+  })
 })
 
 describe('recoverInterruptedRestore（恢复中途被杀后的启动兜底）', () => {
@@ -386,5 +469,54 @@ describe('recoverInterruptedRestore（恢复中途被杀后的启动兜底）', 
     expect(restored).toBe(null)
     expect((await readdir(parentDir)).some((name) => name === '.spbf-previous-keep')).toBe(false)
     expect((await readdir(libDir)).includes('d_x')).toBe(true)
+  })
+})
+
+describe('scheduleAutoBackupChecks（自动备份周期复查）', () => {
+  it('启动先查一次，之后周期复查；忙时跳过不整周丢失，stop 后不再查', async () => {
+    vi.useFakeTimers()
+    try {
+      let busy = true
+      let attempts = 0
+      let completed = 0
+      const stop = scheduleAutoBackupChecks(async () => {
+        attempts += 1
+        if (busy) return
+        completed += 1
+      }, { initialDelayMs: 2000, intervalMs: 6000 })
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(attempts).toBe(1)
+      expect(completed).toBe(0)
+      busy = false
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(attempts).toBe(2)
+      expect(completed).toBe(1)
+      stop()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(attempts).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('上次检查未跑完时不重叠触发', async () => {
+    vi.useFakeTimers()
+    try {
+      let attempts = 0
+      let release!: () => void
+      const stop = scheduleAutoBackupChecks(async () => {
+        attempts += 1
+        await new Promise<void>((resolve) => { release = resolve })
+      }, { initialDelayMs: 1000, intervalMs: 1000 })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(attempts).toBe(1)
+      release()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(attempts).toBe(2)
+      release()
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

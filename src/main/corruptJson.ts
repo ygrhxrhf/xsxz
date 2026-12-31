@@ -1,0 +1,103 @@
+import { copyFile, readFile, rename, stat } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+
+/**
+ * 损坏 JSON 隔离：解析失败的文件改名保留为 `<原名>.corrupt-<时间>-<随机>`，
+ * 而不是静默当空、等下一次保存把原内容永久覆盖掉。隔离后调用方按空数据
+ * 继续运行，用户（或支持排查）还能从隔离副本里找回原内容。
+ * 改名失败只记录不抛错——隔离是兜底，不能让读路径因此整体失败。
+ */
+interface FileFingerprint {
+  hash: string
+  ino: number
+  size: number
+}
+
+async function fingerprint(path: string, text: string): Promise<FileFingerprint> {
+  const info = await stat(path).catch(() => null)
+  return {
+    hash: createHash('sha256').update(text).digest('hex'),
+    ino: info?.ino ?? 0,
+    size: info?.size ?? Buffer.byteLength(text),
+  }
+}
+
+export interface QuarantineOptions {
+  /** 仅供故障测试注入改名失败。 */
+  renameFn?: typeof rename
+  copyFn?: typeof copyFile
+}
+
+export async function quarantineCorruptFile(
+  path: string,
+  expected?: FileFingerprint,
+  options: QuarantineOptions = {},
+): Promise<string | null> {
+  // 改名前校验内容未变：读到坏内容之后文件可能已被新保存替换，
+  // 把新文件隔离走等于删掉用户刚写好的数据。变了就不隔离。
+  if (expected) {
+    const currentText = await readFile(path, 'utf-8').catch(() => null)
+    if (currentText === null) return null
+    const current = await fingerprint(path, currentText)
+    if (current.hash !== expected.hash || (expected.ino && current.ino && current.ino !== expected.ino)) {
+      console.warn(`损坏的 JSON 文件在隔离前已被替换，跳过隔离：${path}`)
+      return null
+    }
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const dest = `${path}.corrupt-${stamp}-${randomUUID().slice(0, 8)}`
+  try {
+    await (options.renameFn ?? rename)(path, dest)
+    console.warn(`损坏的 JSON 文件已隔离保留：${path} -> ${dest}`)
+    return dest
+  } catch (error) {
+    // 改名失败（跨卷/占用）退而复制保留：原文件之后被新保存覆盖时，
+    // 坏内容至少还有一份副本，不静默丢失。
+    try {
+      await (options.copyFn ?? copyFile)(path, dest)
+      console.warn(`损坏的 JSON 文件改名失败，已复制保留：${path} -> ${dest}`)
+      return dest
+    } catch {
+      console.warn(`损坏的 JSON 文件隔离失败（原文件保留不动）：${path}`, error)
+      return null
+    }
+  }
+}
+
+export type JsonReadResult =
+  { status: 'ok'; value: unknown } | { status: 'missing' } | { status: 'corrupt'; quarantinedTo: string | null }
+
+/**
+ * 读 JSON 文件：不存在返回 missing；解析失败先隔离改名再返回 corrupt，
+ * 调用方据此按空数据运行，且后续保存写的是新文件、不覆盖坏文件原内容。
+ * 其它 IO 错误（权限等）原样抛给调用方，不把「读不到」误判成「损坏」。
+ */
+export async function readJsonWithQuarantine(path: string): Promise<JsonReadResult> {
+  let text: string
+  try {
+    text = await readFile(path, 'utf-8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return { status: 'missing' }
+    throw error
+  }
+  try {
+    return { status: 'ok', value: JSON.parse(text) as unknown }
+  } catch {
+    const expected = await fingerprint(path, text)
+    const quarantinedTo = await quarantineCorruptFile(path, expected)
+    if (!quarantinedTo) {
+      // 隔离前内容变了：新内容可能已是合法 JSON，重新读一次再判定，
+      // 不把新文件当坏文件、也不让调用方按空覆盖它。
+      const fresh = await readFile(path, 'utf-8').catch(() => null)
+      if (fresh !== null && fresh !== text) {
+        try {
+          return { status: 'ok', value: JSON.parse(fresh) as unknown }
+        } catch {
+          const retry = await quarantineCorruptFile(path, await fingerprint(path, fresh))
+          return { status: 'corrupt', quarantinedTo: retry }
+        }
+      }
+    }
+    return { status: 'corrupt', quarantinedTo }
+  }
+}

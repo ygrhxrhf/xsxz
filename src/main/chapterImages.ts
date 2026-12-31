@@ -15,6 +15,7 @@ import { getLibraryPath } from './library'
 
 const MAX_IMAGES_PER_CHAPTER = 20
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+const MAX_IMAGE_TOTAL_BYTES_PER_CHAPTER = 64 * 1024 * 1024
 
 interface AttachChapterImagesOptions {
   bookId: string
@@ -25,6 +26,8 @@ interface AttachChapterImagesOptions {
   body: string
   /** 在页面上下文里带会话取图；失败返回 null。 */
   fetchImage: (url: string) => Promise<Uint8Array | null>
+  /** 超限丢图数量回调（按 URL 去重）：让下载进度能如实告诉用户。 */
+  onDroppedImages?: (count: number) => void
 }
 
 function normalizeParagraphs(text: string): string {
@@ -42,23 +45,34 @@ export async function attachChapterImages(options: AttachChapterImagesOptions): 
   let index = 0
   const byUrl = new Map<string, string>()
 
+  let savedBytes = 0
+  const droppedUrls = new Set<string>()
+  const drop = (url: string): null => {
+    droppedUrls.add(url)
+    return null
+  }
   const save = async (candidate: ChapterImageCandidate): Promise<string | null> => {
+    if (index >= MAX_IMAGES_PER_CHAPTER) return drop(candidate.url)
     let bytes: Uint8Array | null
     try {
       bytes = await options.fetchImage(candidate.url)
     } catch {
       bytes = null
     }
-    if (!bytes || bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES) return null
+    if (!bytes || bytes.length === 0) return null
+    if (bytes.length > MAX_IMAGE_BYTES) return drop(candidate.url)
+    if (savedBytes + bytes.length > MAX_IMAGE_TOTAL_BYTES_PER_CHAPTER) return drop(candidate.url)
     const info = imageBytesInfo(bytes)
     if (!info || info.width < 40 || info.height < 40) return null
     index += 1
+    savedBytes += bytes.length
     const file = `${options.chapterKey}-${index}${info.ext}`
     try {
       await mkdir(imagesDir, { recursive: true })
       await writeFile(join(imagesDir, file), bytes)
     } catch {
       index -= 1
+      savedBytes -= bytes.length
       return null
     }
     const ref: ChapterImageRef = { file, width: info.width, height: info.height, caption: candidate.alt }
@@ -77,11 +91,14 @@ export async function attachChapterImages(options: AttachChapterImagesOptions): 
       }
       text = text.split(token.raw).join(marker ? `\n\n${marker}\n\n` : '')
     }
+    if (droppedUrls.size) options.onDroppedImages?.(droppedUrls.size)
     return normalizeParagraphs(text)
   }
 
   // 没有标记（OCR/接口解锁/续页）时，至少把这一页 HTML 里的图追加到章末。
-  const candidates = collectChapterImageCandidates(options.html, options.pageUrl).slice(0, MAX_IMAGES_PER_CHAPTER)
+  const allCandidates = collectChapterImageCandidates(options.html, options.pageUrl)
+  for (const extra of allCandidates.slice(MAX_IMAGES_PER_CHAPTER)) droppedUrls.add(extra.url)
+  const candidates = allCandidates.slice(0, MAX_IMAGES_PER_CHAPTER)
   const refs: ChapterImageRef[] = []
   for (const candidate of candidates) {
     const marker = await save(candidate)
@@ -91,6 +108,7 @@ export async function attachChapterImages(options: AttachChapterImagesOptions): 
       refs.push({ file: parsed[1]!, width: Number(parsed[2]), height: Number(parsed[3]), caption: parsed[4] ?? '' })
     }
   }
+  if (droppedUrls.size) options.onDroppedImages?.(droppedUrls.size)
   if (!refs.length) return options.body
   return `${options.body.trimEnd()}\n\n${refs.map((ref) => chapterImageText(ref)).join('\n\n')}`
 }

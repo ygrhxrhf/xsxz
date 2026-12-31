@@ -3,6 +3,7 @@ import { app } from 'electron'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteText } from './atomicFile'
+import { readJsonWithQuarantine } from './corruptJson'
 import { getLibraryPath } from './library'
 import { canonicalizeUrl } from '../shared/urlHash'
 import type { WebAnnotation, WebAnnotationUpdate } from '../shared/types'
@@ -27,7 +28,11 @@ interface WebAnnotationsFile {
 }
 
 let state: WebAnnotationsFile | null = null
+let statePath: string | null = null
 let pending: Promise<void> = Promise.resolve()
+let loadGeneration = 0
+let loading: { path: string; promise: Promise<WebAnnotationsFile> } | null = null
+const dataPaths = new WeakMap<WebAnnotationsFile, string>()
 let overrideDir: string | null = null
 let overrideLegacyDir: string | null = null
 
@@ -35,7 +40,10 @@ export function setWebAnnotationsDirForTests(dir: string | null, legacyDir: stri
   overrideDir = dir
   overrideLegacyDir = legacyDir
   state = null
+  statePath = null
   pending = Promise.resolve()
+  loading = null
+  loadGeneration++
 }
 
 function filePath(): string {
@@ -48,9 +56,20 @@ function legacyFilePath(): string {
 }
 
 /** 书库恢复整体替换了目录，内存态会指向旧书库的内容：恢复成功后清掉，下次读盘重读。 */
-export function resetWebAnnotationsCache(): void {
+export async function resetWebAnnotationsCache(force = false): Promise<void> {
+  // 先排空在途保存：保存入队时已捕获 {path, snapshot}，排空后旧库
+  // 内容不会再被写进新库，更不会把 null 写进任何文件。
+  let current: Promise<void>
+  do {
+    current = pending
+    await current.catch(() => {})
+  } while (current !== pending)
+  // 同路径且非强制（恢复/搬迁整体替换内容才 force）：内存态仍有效，不重置。
+  if (!force && state && statePath === filePath()) return
   state = null
-  pending = Promise.resolve()
+  statePath = null
+  loading = null
+  loadGeneration++
 }
 
 /** 备份 / 首次访问前确保旧 userData 文件已迁到书库根目录：不迁就打进 zip 会漏掉所有旧标注。 */
@@ -95,45 +114,74 @@ function isValidItem(value: unknown): value is WebAnnotation {
 }
 
 async function load(): Promise<WebAnnotationsFile> {
-  if (state) return state
+  const path = filePath()
+  if (state && statePath === path) return state
+  if (loading?.path === path) return loading.promise
+  const generation = loadGeneration
+  const promise = loadFrom(path, generation)
+  loading = { path, promise }
+  try {
+    return await promise
+  } finally {
+    if (loading?.promise === promise) loading = null
+  }
+}
+
+async function loadFrom(path: string, generation: number): Promise<WebAnnotationsFile> {
   let raw: unknown
   let migrated = false
   try {
-    raw = JSON.parse(await readFile(filePath(), 'utf-8'))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+    const result = await readJsonWithQuarantine(path)
+    if (result.status === 'ok') {
+      raw = result.value
+    } else if (result.status === 'missing') {
       raw = await readLegacyRaw()
       migrated = raw !== null
     } else {
+      // 损坏文件已隔离改名保留，按空标注运行，后续保存不覆盖原内容。
       raw = {}
     }
+  } catch {
+    raw = {}
   }
   const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const items = Array.isArray(input.items) ? input.items.filter(isValidItem) : []
   items.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-  state = { version: FILE_VERSION, items: items.slice(-WEB_ANNOTATION_LIMIT) }
+  const data: WebAnnotationsFile = { version: FILE_VERSION, items: items.slice(-WEB_ANNOTATION_LIMIT) }
+  dataPaths.set(data, path)
+  // 读盘期间换了库或被强制重置：这份旧数据不进缓存，后续保存仍按
+  // 它自己的路径落盘，不串进新库。
+  if (generation === loadGeneration && filePath() === path) {
+    state = data
+    statePath = path
+  }
   if (migrated) {
     // 一次性迁移：先写进书库根目录，成功后才清掉 userData 的旧文件；写失败则旧文件保留，下次再迁。
     try {
-      await save()
+      await save(data)
       await rm(legacyFilePath())
     } catch { /* 写失败保留旧文件，下次读盘再迁 */ }
   }
-  return state
+  return data
 }
 
 async function readLegacyRaw(): Promise<unknown> {
   try {
-    return JSON.parse(await readFile(legacyFilePath(), 'utf-8'))
+    const result = await readJsonWithQuarantine(legacyFilePath())
+    return result.status === 'ok' ? result.value : null
   } catch {
     return null
   }
 }
 
-function save(): Promise<void> {
+function save(data: WebAnnotationsFile): Promise<void> {
+  // 入队即捕获路径与内容快照：之后换库/重置清空 state，在途保存仍把
+  // 当时的数据写回当时所属的库，绝不写 null、不串库。
+  const path = dataPaths.get(data) ?? filePath()
+  const snapshot = JSON.stringify(data, null, 2)
   pending = pending.catch(() => {}).then(async () => {
-    await mkdir(join(filePath(), '..'), { recursive: true })
-    await atomicWriteText(filePath(), JSON.stringify(state, null, 2))
+    await mkdir(join(path, '..'), { recursive: true })
+    await atomicWriteText(path, snapshot)
   })
   return pending
 }
@@ -172,7 +220,7 @@ export async function addWebAnnotation(
   const data = await load()
   data.items.push(annotation)
   if (data.items.length > WEB_ANNOTATION_LIMIT) data.items = data.items.slice(-WEB_ANNOTATION_LIMIT)
-  await save()
+  await save(data)
   return annotation
 }
 
@@ -203,7 +251,7 @@ export async function updateWebAnnotation(
     if (typeof patch.excerpt === 'string' && patch.excerpt.trim()) item.excerpt = patch.excerpt.trim()
   }
   item.updatedAt = new Date().toISOString()
-  await save()
+  await save(data)
   return item
 }
 
@@ -214,7 +262,7 @@ export async function removeWebAnnotation(url: string, annotationId: string): Pr
   const next = data.items.filter((a) => !(a.id === annotationId && a.url === key))
   if (next.length === data.items.length) return false
   data.items = next
-  await save()
+  await save(data)
   return true
 }
 
@@ -248,7 +296,7 @@ export async function mergeWebAnnotations(incoming: WebAnnotation[]): Promise<nu
   if (changed === 0) return 0
   const items = [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   data.items = items.slice(-WEB_ANNOTATION_LIMIT)
-  await save()
+  await save(data)
   return changed
 }
 

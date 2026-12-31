@@ -1,8 +1,9 @@
 import { app } from 'electron'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SiteRule } from '../shared/types'
 import { atomicWriteText } from './atomicFile'
+import { readJsonWithQuarantine } from './corruptJson'
 
 const FILE_VERSION = 1
 
@@ -158,7 +159,9 @@ function parseFile(raw: unknown): SiteRulesFile {
 
 async function loadFile(): Promise<SiteRulesFile> {
   try {
-    return parseFile(JSON.parse(await readFile(rulesPath(), 'utf-8')))
+    const result = await readJsonWithQuarantine(rulesPath())
+    if (result.status !== 'ok') return { version: FILE_VERSION, rules: [] }
+    return parseFile(result.value)
   } catch {
     return { version: FILE_VERSION, rules: [] }
   }

@@ -60,7 +60,7 @@ import {
 } from './httpStatus'
 import { getSettings } from './settings'
 import { createSerialQueue } from './serialQueue'
-import { isLibraryRestoring } from './libraryMaintenance'
+import { isLibraryPathSwitching, isLibraryRestoring } from './libraryMaintenance'
 import { auditBook } from './quality'
 import { PAGE_PROBE_SCRIPT, mergePageProbe } from './pageProbe'
 import {
@@ -133,6 +133,7 @@ interface ActiveDownload {
   failed: number
   currentTitle?: string
   lastError?: string
+  droppedImages?: number
   cancelled: boolean
   wallKind?: FailCode
   wallStreak?: number
@@ -188,6 +189,7 @@ function tryReserveDownload(
   bookId?: string,
   opts?: { allowExternalBusy?: boolean },
 ): DownloadReservation | null {
+  if (isLibraryPathSwitching()) return null
   if (reservation || active.size > 0 || runningJobs.size > 0) return null
   // 镜像运行中也算忙（共用隐藏视图）；镜像自己调 startBook 时放行外部探针，
   // 但仍要占位，挡住镜像与用户入口并发驱动同一 webContents。
@@ -524,6 +526,7 @@ async function emitProgress(bookId: string): Promise<void> {
     currentTitle: dl.currentTitle,
     status,
     lastError: dl.lastError,
+    droppedImages: dl.droppedImages,
   }
   if (status === 'done' || status === 'error' || status === 'cancelled') {
     progress.failedChapters = (await loadFailedChapters(bookId)) ?? []
@@ -1708,6 +1711,7 @@ async function attemptChapter(bookId: string, ch: ChapterMeta, dl: ActiveDownloa
           html,
           body,
           fetchImage: fetchChapterImageBytes,
+          onDroppedImages: (count) => { dl.droppedImages = (dl.droppedImages ?? 0) + count },
         })
         const chapterData: ChapterFile = {
           title: ch.title,
@@ -2232,6 +2236,7 @@ async function redownloadChapterReserved(
         html,
         body: extracted.body,
         fetchImage: fetchChapterImageBytes,
+        onDroppedImages: (count) => { dl.droppedImages = (dl.droppedImages ?? 0) + count },
       })
       await writeChapterFile(bookId, chapterId, {
         title: chapter.title, url: url.toString(), body: retryBody,
@@ -2239,7 +2244,7 @@ async function redownloadChapterReserved(
       })
       await refreshBookStatus(bookId)
       dl.done = 1
-      return { ok: true }
+      return { ok: true, ...(dl.droppedImages ? { droppedImages: dl.droppedImages } : {}) }
     } catch (error) {
       message = localIoErrorMessage(error)
         ?? (error instanceof Error ? error.message : '重新提取失败')

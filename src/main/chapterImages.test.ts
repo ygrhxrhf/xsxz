@@ -95,4 +95,29 @@ ${token}
     expect(out).not.toContain('c0001-2')
     expect(await readFile(join(dir, 'd_img', 'images', 'c0001-1.png'))).toEqual(PNG)
   })
+
+  it('图片标记再多也封顶每章张数，不无界落盘', async () => {
+    const tokens = Array.from({ length: 30 }, (_, i) =>
+      imageToken(`https://x.example.com/img/${i}.png`, `图${i}`))
+    const body = tokens.join('\n\n')
+    const out = await attachChapterImages({
+      bookId: 'd_img', chapterKey: 'c0001', pageUrl: 'https://x.example.com/1.html',
+      html: '', body, fetchImage: async () => new Uint8Array(PNG),
+    })
+    expect(out.match(/\[图\]/g)).toHaveLength(20)
+  })
+
+  it('超限丢图按 URL 去重计数并回调', async () => {
+    const big = new Uint8Array(8 * 1024 * 1024 + 1)
+    const token = imageToken('https://x.example.com/img/big.png', '大图')
+    let dropped = 0
+    const out = await attachChapterImages({
+      bookId: 'd_img', chapterKey: 'c0001', pageUrl: 'https://x.example.com/1.html',
+      html: '', body: `正文。\n\n${token}\n\n${token}`,
+      fetchImage: async () => big,
+      onDroppedImages: (count) => { dropped = count },
+    })
+    expect(out).not.toContain('[图]')
+    expect(dropped).toBe(1)
+  })
 })

@@ -35,6 +35,7 @@ import { readReadingStats } from '../readingStats'
 import { getSettings } from '../settings'
 import {
   isBookMutationInProgress,
+  isLibraryPathSwitching,
   isLibraryRestoring,
   runAsBookMutation,
   tryBeginBookMutation,
@@ -221,6 +222,7 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
         ? (payload.options as ImportOptions)
         : undefined
       if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
+      if (isLibraryPathSwitching()) return { ok: false, message: '书库路径正在切换，请等待完成后再导入' }
       // 删除/还原占位与导入登记同同步段互斥：删除先占位时导入拒绝启动，
       // 不会把刚删的书在导入尾段复活；导入先登记时删除的忙判定会拒绝。
       if (isBookMutationInProgress()) {
@@ -248,7 +250,7 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
           /* 自动生成失败不影响导入结果 */
         }
       })()
-      return { ok: true, bookId: result.bookId }
+      return { ok: true, bookId: result.bookId, ...(result.droppedImages ? { droppedImages: result.droppedImages } : {}) }
     } catch (e: unknown) {
       // 导入失败直接回显「TXT 文件没有正文」这类原因，不加 Error 前缀。
       return { ok: false, message: e instanceof Error ? e.message : String(e) }

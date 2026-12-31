@@ -30,6 +30,7 @@ vi.mock('../settings', () => ({ getSettings: mocks.getSettings }))
 vi.mock('../libraryMaintenance', () => ({
   isLibraryRestoring: mocks.restoring,
   isBookMutationInProgress: mocks.mutationInProgress,
+  isLibraryPathSwitching: () => false,
   runAsBookMutation: (work: () => Promise<unknown>) => work(),
   tryBeginBookMutation: () => ({ ok: true, release: () => {} }),
 }))

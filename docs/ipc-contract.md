@@ -110,7 +110,7 @@
 | `library.readChapterBodyChunk` | invoke | `{ sessionId: string; field: 'body' \| 'bodyRaw'; offset: number; length: number }` | `{ ok: true; text: string; offset: number; nextOffset: number; totalLength: number } \| { ok: false; message: string }` |
 | `library.closeChapterBody` | invoke | `{ sessionId: string }` | `{ ok: true } \| { ok: false; message: string }` |
 | `library.delete` | invoke | `{ bookId: string }` | `{ ok: true } \| { ok: false; message: string }` |
-| `library.import` | invoke | `{ filePath: string; options?: ImportOptions }` | `{ ok: true; bookId: string; existing?: boolean; preview?: ImportPreview } \| { ok: false; message: string }` |
+| `library.import` | invoke | `{ filePath: string; options?: ImportOptions }` | `{ ok: true; bookId: string; existing?: boolean; preview?: ImportPreview; droppedImages?: number } \| { ok: false; message: string }` |
 | `library.setProgress` | invoke | `{ bookId: string; progress: ReadingProgress }` | `{ ok: true }` |
 | `library.setUpdatePaused` | invoke | `{ bookId: string; paused?: boolean; chapterTitle?: string; ignore?: boolean }` | `{ ok: true; book: BookListItem } \| { ok: false; message: string }` |
 | `library.getReadFrontier` | invoke | `{ bookId: string }` | `{ ok: true; frontier: ReadFrontier } \| { ok: false; message: string }` |
@@ -125,7 +125,7 @@
 | `library.searchInBook` | invoke | `{ bookId: string; query: string }` | `{ ok: true; hits: BookSearchHit[] } \| { ok: false; message: string }` |
 | `library.audit` | invoke | `{ bookId: string; compareCatalog?: boolean }` | `{ ok: true; report: QualityReport } \| { ok: false; message: string }` |
 | `library.repairChapterBody` | invoke | `{ bookId: string; chapterId: string; body: string }` | `{ ok: true } \| { ok: false; message: string }` |
-| `library.migrate` | invoke | `{ targetPath: string }` | `{ ok: true; oldPath: string; newPath: string; files: number } \| { ok: false; message: string }` |
+| `library.migrate` | invoke | `{ targetPath: string }` | `{ ok: true; oldPath: string; newPath: string; files: number; skipped?: string[] } \| { ok: false; message: string }` |
 | `library.getReadingStats` | invoke | `{ limitDays?: number }` | `{ ok: true; stats: ReadingStatsView } \| { ok: false; message: string }` |
 | `library.pickReaderAsset` | invoke | `{ kind: 'font' \| 'background' }` | `{ ok: true; fileName: string; bytes: number } \| { ok: false; message: string }` |
 
@@ -137,7 +137,7 @@
 
 `library.pickReaderAsset` 弹系统文件框选字体（ttf/otf/woff2）或背景图（png/jpg/webp/gif/avif），校验扩展名与大小（字体 ≤40MB、图片 ≤20MB）后复制进书库根的 `fonts/` 或 `backgrounds/`（安全 ASCII 文件名，重名覆盖），返回复制后的文件名。字体经 `spbf-font://u/<file>`、背景图经 `spbf-image://b/<file>` 提供给渲染层。
 
-`library.audit` 只报告疑似短章、截断、重复正文/链接及广告或拦截残页，不自动改章状态。广告杂质且正文足够长时可预览 AI 清理；逐章确认才应用，原文保留在 `bodyRaw`。截断、登录墙、付费页和重复正文只引导核对、重下或手修。`library.repairChapterBody` 保存非空纯文本，首次编辑前的正文留在 `bodyRaw`，并把该章设为 ready。`library.migrate` 仅接受空目标目录，在目标同级临时目录复制并逐文件校验；切换失败仍使用原书库，成功后原目录保留。搬迁与恢复共用书库维护锁。
+`library.audit` 只报告疑似短章、截断、重复正文/链接及广告或拦截残页，不自动改章状态。广告杂质且正文足够长时可预览 AI 清理；逐章确认才应用，原文保留在 `bodyRaw`。截断、登录墙、付费页和重复正文只引导核对、重下或手修。`library.repairChapterBody` 保存非空纯文本，首次编辑前的正文留在 `bodyRaw`，并把该章设为 ready。`library.migrate` 仅接受空目标目录，在目标同级临时目录复制并逐文件校验；切换失败仍使用原书库，成功后原目录保留。坏书/孤儿目录不阻断搬迁，原样复制并在 `skipped` 里点名待修复；索引本身损坏仍停下。搬迁与恢复共用书库维护锁。
 
 `library.markReadFrontier` 由阅读器按视窗底部段落及字符上报，主进程验证位置并单调保存；跳章不补记跳过的章节。旧进度只作为提案，调用 `library.confirmLegacyReadRange` 后才用于 AI 取材。正文变化时旧位置失效。
 
@@ -159,7 +159,7 @@
 
 `restoreRaw: true` 时用 `bodyRaw` 覆盖 `body`（清正文撤销）。
 
-`library.export` 只把已下 `ready` 章成本机 txt / epub，落到用户选的目录。不做公网分享。目录由渲染进程先调 `dialog.openDirectory` 再传入。
+`library.export` 只把已下 `ready` 章成本机 txt / epub，落到用户选的目录；先写临时文件再改名（原子导出），已就绪章节正文缺失/损坏时明确报错点名且不写文件，不静默缺章报成功。不做公网分享。目录由渲染进程先调 `dialog.openDirectory` 再传入。
 
 `library.delete` 语义（追加）：删除改为把整本书目录移入 `<libraryPath>/__trash__/<bookId>-<删除时间毫秒>`，不再直接物理删除。
 
@@ -256,14 +256,14 @@
 
 | 频道 | 方向 | 请求 | 响应 |
 |---|---|---|---|
-| `backup.create` | invoke | `{ destDir: string }` | `{ ok: true; path: string; files: number } \| { ok: false; message: string }` |
+| `backup.create` | invoke | `{ destDir: string }` | `{ ok: true; path: string; files: number; skipped?: string[] } \| { ok: false; message: string }` |
 | `backup.restore` | invoke | `{ zipPath: string }` | `{ ok: true; books: number; files: number } \| { ok: false; message: string }` |
 | `backup.runAuto` | invoke | 无 | `{ status: 'disabled' \| 'notDue' \| 'created' \| 'failed'; message?: string }` |
 | `ocr.status` | invoke | 无 | `{ ok: true; ready: boolean; reason?: string }`：本机 OCR 兜底引擎（tesseract.js）是否可用；`ready=false` 时 `reason` 说明缺什么——**磁盘上缺语言包**，或**语言包在、但引擎没能把它加载进去**（tesseract.js 语言加载失败时不抛错，只看包在不在会谎报可用） |
 
-`backup.create` 把整个书库打包成 `spbf-backup-<日期>-<时间>.zip` 写入用户选的目录；顶层跳过 `__trash__` / `__tmp__`。空书库拒绝备份。`backup.restore` 是**整库覆盖**：先在书库同盘临时目录解压，拒绝不安全路径并校验索引、书籍元数据与已就绪章节；通过后将旧库移到临时回滚目录，再切换新库并重建索引。切换或重建失败时还原旧库；成功后清理旧库副本。下载、导入或 AI 保存进行中不启动恢复，恢复中拒绝新的书库写入。二次确认由渲染层负责。
+`backup.create` 把整个书库打包成 `spbf-backup-<日期>-<时间>.zip` 写入用户选的目录；顶层跳过 `__trash__` / `__tmp__`。坏书与孤儿目录被隔离跳过并在 `skipped` 里点名（zip 内索引同步剔除），好书照常备份；一本好书都没有且无网页标注时拒绝并点名坏书。`backup.restore` 是**整库覆盖**：先在书库同盘临时目录解压，拒绝不安全路径并校验索引、书籍元数据与已就绪章节；通过后将旧库移到临时回滚目录，再切换新库并重建索引。切换或重建失败时还原旧库；成功后清理旧库副本。恢复对 zip 文件大小、条目数、单文件与解压总量设限额（防 zip 炸弹），超限拒绝且原书库不动；导入 txt/epub 单文件上限 512MB，EPUB 解压总量与章图张数/字节数同样封顶。下载、导入或 AI 保存进行中不启动恢复，恢复中拒绝新的书库写入。二次确认由渲染层负责。
 
-自动备份使用 `spbf-auto-<日期>-<时间>.zip`，配置目录后启动时若距上次成功满七天就执行；只轮换最近五份自动备份，不动手动备份。失败记录在 `Settings.autoBackup.lastError`，下次启动重试。备份不含设置和 API Key。
+自动备份使用 `spbf-auto-<日期>-<时间>.zip`，配置目录后启动时若距上次成功满七天就执行，之后每 6 小时周期复查（启动时忙只是推迟到下个周期，不整周跳过）；只轮换最近五份自动备份，不动手动备份。失败记录在 `Settings.autoBackup.lastError`，下个周期重试。备份不含设置和 API Key。
 
 ---
 
@@ -274,7 +274,7 @@
 | `settings.get` | invoke | 无 | `Settings`（不含 apiKey 明文） |
 | `settings.set` | invoke | `SettingsUpdate` | `Settings` |
 
-`apiKey` 仅在 `settings.set` 时由渲染提交；落盘经 `safeStorage`。`settings.get` 只给 `apiKeyConfigured: boolean`。站点规则**不**经 `settings.*`，也**不**写入 `settings.json`。
+`settings.set` 在主进程串行执行，并发保存不会互相覆盖。改 `libraryPath` 时若有下载/导入/AI 任务在途则拒绝（中文原因），且先验证目标目录可写再持久化，避免一本书被拆到两个书库或路径指向不可写目录。`apiKey` 仅在 `settings.set` 时由渲染提交；落盘经 `safeStorage`。`settings.get` 只给 `apiKeyConfigured: boolean`。站点规则**不**经 `settings.*`，也**不**写入 `settings.json`。
 
 `settings.get` 另附带可选的 `apiKeyUnreadable?: boolean`（追加字段）：有密文但本机解不开（换了机器、系统密钥库被重置）时为 `true`，此时 `apiKeyConfigured` 仍为 `false`。界面据此提示「重新填写」而不是「未配置」——否则用户会以为自己从没填过。`settings.set` 不接受该字段。
 
@@ -486,7 +486,7 @@
 - `SyncBundle` 额外字段均可选：`progress`（`{ bookId, progress }[]`）、`webProgress`（`{ url, paragraphIndex, scrollRatio, updatedAt }[]`）、`annotations`（`{ bookId, item: Annotation }[]`）、`webAnnotations`（`WebAnnotation[]`）。云端返回的额外数据逐条校验，形状不对的丢弃；合并按 `updatedAt`（旧数据回退 `createdAt`）取较新的一份。
 - 额外数据写回只作用本机已有的书与章节（不凭空造书），标注按 id 合并进各书 `annotations.json`，网页标注合并进 `web-annotations.json`，网页阅读位置合并进 `browse-state.json`。
 - 拉回的设置经与设置页相同的 `updateSettings` 落盘并触发概览、阅读跟随与代理联动；设置、任一规则或任一额外数据写盘失败时 `sync.run` 返回 `{ ok: false, message, items? }`，不报成功。`SyncResult.pushed` / `pulled` 计数包含额外数据条目。
-- 推荐流程是 `sync.preview` 先拉取云端并计算 `SyncDiff`（设置字段名、规则 host、各额外范围条数），只返回一次性预览令牌，不写本机；用户确认后 `sync.apply` 带回令牌再写回。写回结果在 `SyncResult.items` 里逐项（设置 / 每条规则 / 阅读数据）给出成功与失败原因；预览过期、端点变化或任一写入失败都返回失败并保留重试入口。`sync.run` 保留为兼容入口，省略参数时直接同步，带 `token` 时等价于 `sync.apply`。
+- 推荐流程是 `sync.preview` 先拉取云端并计算 `SyncDiff`（设置字段名、规则 host、各额外范围条数），只返回一次性预览令牌，不写本机；用户确认后 `sync.apply` 带回令牌再写回。写回结果在 `SyncResult.items` 里逐项（设置 / 每条规则 / 阅读数据）给出成功与失败原因；预览时记下本地数据指纹，应用前重算比对：预览后本地设置/规则/阅读数据变了就拒绝应用并要求重新预览，避免旧云端包覆盖新改动。同步请求 30 秒超时、响应上限 16MB。预览过期、端点变化或任一写入失败都返回失败并保留重试入口。`sync.run` 保留为兼容入口，省略参数时直接同步，带 `token` 时等价于 `sync.apply`。
 - 注意：当前不做删除墓碑，一端删除的书签/标注在另一端下次同步时会重新出现，需在两端都删除。
 - `sync.signOut` 只清本机令牌，不动云端已存的数据。
 - 登录与同步状态落盘在 `%APPDATA%/spbf/sync-account.json`（与 `settings.json` 同目录）。

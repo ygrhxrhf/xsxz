@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import JSZip from 'jszip'
@@ -153,6 +153,23 @@ describe('importEpub', () => {
     expect(await readFile(join(dir, bookId, 'images', 'c0001-1.png'))).toEqual(png)
   })
 
+  it('超限图片丢弃计数去重并随结果返回', async () => {
+    const src = join(dir, 'big-image.epub')
+    const zip = new JSZip()
+    zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' })
+    zip.file('META-INF/container.xml', CONTAINER)
+    zip.file('OEBPS/content.opf', OPF)
+    zip.file('OEBPS/toc.ncx', NCX)
+    zip.file('OEBPS/ch1.xhtml', xhtml('第一章', '第一章', [
+      '图前的正文，长度足够避免被判成插图页。',
+    ]).replace('</body>', '<img src="images/big.png"/><img src="images/big.png"/>\n</body>'))
+    zip.file('OEBPS/ch2.xhtml', xhtml('第二章', '第二章', ['第二章的正文，长度同样足够。']))
+    zip.file('OEBPS/images/big.png', new Uint8Array(8 * 1024 * 1024 + 1))
+    await writeFile(src, await zip.generateAsync({ type: 'nodebuffer' }))
+    const result = await importEpub(src)
+    expect(result.droppedImages).toBe(1)
+  })
+
   it('保留段落换行并解码实体', async () => {
     const src = join(dir, 'entities.epub')
     await makeEpub(
@@ -224,5 +241,25 @@ describe('importEpub', () => {
     expect(xhtml1).toBeTruthy()
     expect(xhtml1!.match(/<p>第一章 启程<\/p>/g) ?? []).toHaveLength(0)
     expect(xhtml1!.match(/<h1>第一章 启程<\/h1>/g) ?? []).toHaveLength(1)
+  })
+
+  it('导入失败不留孤儿图片目录：图片建书后才落盘', async () => {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    )
+    const src = join(dir, 'broken.epub')
+    const zip = new JSZip()
+    zip.file('META-INF/container.xml', CONTAINER)
+    zip.file('OEBPS/content.opf', OPF)
+    zip.file('OEBPS/toc.ncx', NCX)
+    // 第一章带图，第二章正文文件缺失：解析到第二章才失败
+    zip.file('OEBPS/ch1.xhtml', xhtml('第一章', '第一章', ['图前的正文。'])
+      .replace('</body>', '<img src="images/pic.png" alt="示意图"/>\n</body>'))
+    zip.file('OEBPS/images/pic.png', png)
+    await writeFile(src, await zip.generateAsync({ type: 'nodebuffer' }))
+    await expect(importEpub(src)).rejects.toThrow('缺少正文文件')
+    const entries = await readdir(dir)
+    expect(entries.filter((name) => name.startsWith('i_'))).toEqual([])
   })
 })

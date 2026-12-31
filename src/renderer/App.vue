@@ -276,7 +276,7 @@ onUnmounted(() => {
               <div class="sidebar-dl-title" :title="dlRunning.title">{{ dlRunning.title }}</div>
               <div class="sidebar-dl-row">
                 <span v-if="dlRunning.status === 'awaitingHuman'">等你处理页面上的登录 / 验证</span>
-                <span v-else>已下 {{ dlRunning.done }} / {{ dlRunning.total }} 章</span>
+                <span v-else>已下 {{ dlRunning.done }} / {{ dlRunning.total }} 章<template v-if="dlRunning.droppedImages">，跳过 {{ dlRunning.droppedImages }} 张超限图片</template></span>
                 <button class="sidebar-dl-cancel" type="button" @click="cancelSidebarDownload">取消</button>
               </div>
             </div>

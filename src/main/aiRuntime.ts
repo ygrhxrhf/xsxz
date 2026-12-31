@@ -8,7 +8,7 @@
 
 import { configureSemanticQueue } from './semanticSearch'
 import { isDownloadBusy } from './download'
-import { isBookMutationInProgress } from './libraryMaintenance'
+import { isBookMutationInProgress, isLibraryPathSwitching } from './libraryMaintenance'
 import { assertTrustedAiEndpoint, resolveEffectiveAiProvider } from './settings'
 import { DEFAULT_AI_PREFS, type ExternalSource, type Settings } from '../shared/types'
 import { resolveAiTaskInstruction } from '../shared/aiPrompts'
@@ -91,6 +91,9 @@ export function aiStart(policy: AiJobPolicy, run: (jobId: string, signal: AbortS
   if (isBookMutationInProgress()) {
     return { ok: false, message: '书籍删除/还原进行中，请等待完成后再操作' }
   }
+  if (isLibraryPathSwitching()) {
+    return { ok: false, message: '书库路径正在切换，请等待完成后再操作' }
+  }
   const started = aiQueue.start(run, { ...policy, onCancelled: sendAiQueueCancel })
   if (started.queued) sendAiStage(started.jobId, 'queued', queueWaitingText(started.position))
   return { ok: true, jobId: started.jobId, queued: started.queued, position: started.position }
@@ -103,6 +106,9 @@ export function aiExclusive<T>(
 ): Promise<AiExclusiveResult<T>> {
   if (isBookMutationInProgress()) {
     return Promise.resolve({ ok: false, message: '书籍删除/还原进行中，请等待完成后再操作' })
+  }
+  if (isLibraryPathSwitching()) {
+    return Promise.resolve({ ok: false, message: '书库路径正在切换，请等待完成后再操作' })
   }
   return aiQueue.runExclusive(run, policy)
 }
