@@ -12,7 +12,7 @@
     "preview": "electron-vite preview",
     "test": "vitest run",
     "plan:status": "node scripts/plan-status.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.web.json",
     "test:live-ai": "node scripts/ai-live-smoke.mjs",
     "e2e:startup": "node scripts/startup-fallback-e2e.mjs",
     "e2e:ci": "node scripts/startup-fallback-e2e.mjs && node scripts/product-review-e2e.mjs",
@@ -36,7 +36,9 @@
     "e2e:realbook-long-book-horizontal": "node scripts/realbook-long-book-e2e.mjs --horizontal",
     "lint": "oxlint src scripts",
     "format": "prettier --write .",
-    "format:changed": "node scripts/format-changed.mjs"
+    "format:changed": "node scripts/format-changed.mjs",
+    "lint:ratchet": "node scripts/lint-ratchet.mjs",
+    "e2e:classic-vertical-long": "node scripts/classic-vertical-long-chapter-e2e.mjs"
   },
   "dependencies": {
     "@ghostery/adblocker": "^2.18.2",
@@ -56,6 +58,7 @@
     "unified": "^11.0.0"
   },
   "devDependencies": {
+    "@maplibre/maplibre-gl-style-spec": "^26.11.0",
     "@types/jsdom": "^30.0.0",
     "@types/mdast": "^4.0.0",
     "@types/node": "^26.2.0",
@@ -67,10 +70,11 @@
     "naive-ui": "^2.44.1",
     "oxlint": "^1.97.0",
     "prettier": "^3.10.2",
-    "typescript": "^7.0.2",
+    "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vitest": "^4.1.10",
-    "vue": "^3.5.41"
+    "vue": "^3.5.41",
+    "vue-tsc": "^3.4.5"
   },
   "allowScripts": {
     "esbuild@0.25.12": true,

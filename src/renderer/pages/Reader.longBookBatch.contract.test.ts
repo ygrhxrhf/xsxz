@@ -60,7 +60,7 @@ describe('超长章分批窗口接线', () => {
     expect(stage).toContain("(event: 'batch-forward'): void")
     expect(stage).toContain("(event: 'batch-backward'): void")
     // 非 WebGL 路径（CSS 3D / 竖排瞬间换页）两处翻到头都走同一个函数。
-    expect(stage).toContain("emit(props.batchTail ? 'batch-forward' : 'next-chapter')")
+    expect(stage).toContain("if (props.batchTail) emit('batch-forward')")
     expect(stage.match(/forwardPastLastPage\(\)/g)?.length).toBeGreaterThanOrEqual(3)
     // WebGL 书体自己发 next-chapter/prev-chapter，必须经过同一道闸门。
     expect(stage).toContain('@next-chapter="forwardPastLastPage"')

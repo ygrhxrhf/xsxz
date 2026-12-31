@@ -15,6 +15,7 @@ import { findSiteRuleForUrl } from './siteRules'
 import { discoverChapterLinks, extractBrowseReadingPage } from './browseReading'
 import { appendReadingContinuations, destroyReadingSession, loadCatalog, loadReadingPage, prefetchReadingPage } from './readingSession'
 import { catalogDetect } from './extract'
+import { isAllowedRemoteUrl, registerBrowseWebContents } from './remoteViewGuards'
 import { getWebShelfChapters, locateChapterInShelf, setWebShelfProgress } from './webShelf'
 import type { BrowseChapterLink, BrowseReadingChapter, BrowseReadingPage, BrowseState, SiteRule } from '../shared/types'
 import type { IpcRegistrar } from './ipc/libraryIpc'
@@ -143,7 +144,18 @@ function attachBrowseListeners(view: WebContentsView): void {
   wc.on('did-stop-loading', bump)
   wc.on('did-navigate', bump)
   wc.on('did-navigate-in-page', bump)
-  wc.on('will-navigate', () => { void captureBrowsePosition() })
+  wc.on('will-navigate', (event, url) => {
+    // 浏览 View 只放行 http/https/about:blank：file:/data:/自定义协议一律拦，
+    // 免得网页把浏览区带到本地文件或协议处理程序上。
+    if (!isAllowedRemoteUrl(url)) {
+      event.preventDefault()
+      return
+    }
+    void captureBrowsePosition()
+  })
+  wc.on('will-redirect', (event, url) => {
+    if (!isAllowedRemoteUrl(url)) event.preventDefault()
+  })
   wc.on('did-navigate', () => {
     const url = wc.getURL()
     if (url !== browseLastUrl && /^https?:\/\//i.test(url) && browseRestore?.url !== url) void setBrowsePosition(url, 0)
@@ -448,6 +460,7 @@ export function createBrowseView(ses: Session): WebContentsView {
       nodeIntegration: false,
     },
   })
+  registerBrowseWebContents(browseView.webContents)
   attachBrowseListeners(browseView)
   browseScrollTimer = setInterval(() => { if (browseVisible && !browseReadingMode) void captureBrowsePosition() }, 1500)
   return browseView

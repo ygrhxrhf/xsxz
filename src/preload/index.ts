@@ -326,7 +326,7 @@ const api = {
     preview: () =>
       ipcRenderer.invoke('download.preview') as Promise<
         | { ok: true; preview: import('../shared/types').DownloadPreview }
-        | { ok: false; message: string; pageKind?: import('../shared/types').PreviewPageKind }
+        | { ok: false; code?: import('../shared/types').FailCode; message: string; pageKind?: import('../shared/types').PreviewPageKind }
       >,
     confirm: (token: string) =>
       ipcRenderer.invoke('download.confirm', { token }) as Promise<
@@ -569,7 +569,7 @@ const api = {
     /** 把市场规则应用到本机（写进 site-rules.json）。 */
     apply: (payload: { id: string }) =>
       ipcRenderer.invoke('ruleMarket.apply', payload) as Promise<
-        { ok: true; rule: SiteRule } | { ok: false; message: string }
+        { ok: true; rule: SiteRule; warning?: string } | { ok: false; message: string }
       >,
     /** 订阅某个来源的规则列表（按 URL 拉取远端清单）。 */
     subscribe: (payload: { url: string }) =>
@@ -639,7 +639,7 @@ const api = {
       >,
     upsert: (rule: SiteRule) =>
       ipcRenderer.invoke('siteRules.upsert', rule) as Promise<
-        { ok: true; rule: SiteRule } | { ok: false; message: string }
+        { ok: true; rule: SiteRule; warning?: string } | { ok: false; message: string }
       >,
     remove: (host: string) =>
       ipcRenderer.invoke('siteRules.remove', { host }) as Promise<{ ok: true } | { ok: false; message: string }>,

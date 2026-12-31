@@ -18,6 +18,7 @@ import {
 import type { MirrorProgress } from '../shared/types'
 
 import { NOVEL_SESSION_PARTITION } from '../shared/session'
+import { guardHiddenRemoteView, guardMainWindow, guardSessionDownloads } from './remoteViewGuards'
 import { canonicalizeUrl } from '../shared/urlHash'
 import {
   installAtlasProtocol,
@@ -233,6 +234,7 @@ function novelSession() {
   // 实测覆盖成「纯 Chrome」会让 Cloudflare 判为伪装，挑战过不去，见 userAgent.ts。
   const ua = sessionUserAgent()
   if (ua) ses.setUserAgent(ua)
+  guardSessionDownloads(ses)
   return ses
 }
 
@@ -277,6 +279,7 @@ async function probeThroughSession(url: string): Promise<number | undefined> {
       nodeIntegration: false,
     },
   })
+  guardHiddenRemoteView(view.webContents)
   view.setVisible(false)
   view.setBounds({ x: -2400, y: -2400, width: 800, height: 600 })
   // 观察器是懒安装的（下载视图创建时才装）；探针可能比它先跑，这里补上。
@@ -348,6 +351,7 @@ function getMirrorPrefetchView(): WebContentsView {
         nodeIntegration: false,
       },
     })
+    guardHiddenRemoteView(mirrorPrefetchView.webContents)
     mirrorPrefetchView.setVisible(false)
     mirrorPrefetchView.setBounds({ x: -2400, y: -2400, width: 800, height: 600 })
   }
@@ -472,6 +476,7 @@ function createWindow(): void {
     },
   })
 
+  guardMainWindow(mainWindow.webContents)
   initBrowse(mainWindow)
   const view = createBrowseView(ses)
   mainWindow.contentView.addChildView(view)

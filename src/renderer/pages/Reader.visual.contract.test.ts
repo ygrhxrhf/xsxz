@@ -42,7 +42,7 @@ describe('Reader visual surface contract', () => {
     expect(source).toContain('<RealBookToolbar')
     expect(source).toContain('阅读工具')
     // 目录 / 标记抽屉跟随参考站刷成暗色。
-    expect(source).toContain(':theme="realBookDrawerTheme"')
+    expect(source).toContain(':theme="realBookDrawerComponentTheme"')
     expect(source).toContain("'reader-drawer-realbook': isRealBook")
     expect(source).toContain('.reader-drawer-realbook .drawer-tab.active')
   })

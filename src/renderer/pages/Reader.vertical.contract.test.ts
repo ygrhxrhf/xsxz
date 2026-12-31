@@ -39,8 +39,9 @@ describe('Reader vertical typesetting contract', () => {
     // 竖排下把纵向滚轮换算到横轴，否则滚不动。
     expect(source).toContain('function onContentWheel(e: WheelEvent)')
     expect(source).toContain('scrollReaderBy(el, true, delta)')
-    // 窗口化与双栏在竖排里会撕开排版，必须让位。
-    expect(source).toContain('const isLargeChapter = computed(() => !verticalText.value && paras.value.length > LARGE_CHAPTER_PARAS)')
+    // 双栏在竖排里会撕开排版，必须让位；窗口化则横竖排共用（阅读轴换横轴）。
+    expect(source).toContain('const isLargeChapter = computed(() => paras.value.length > LARGE_CHAPTER_PARAS)')
+    expect(source).not.toContain('!verticalText.value && paras.value.length > LARGE_CHAPTER_PARAS')
     expect(source).toContain('const effectiveClassicDouble = computed(() => classicDoubleColumn.value && !verticalText.value)')
   })
 
@@ -79,5 +80,37 @@ describe('Reader vertical typesetting contract', () => {
     expect(rule).toContain('width: max-content')
     // 竖排里 inline-size: min(100%, 24em) 会把卡宽算到列向去，footer 里的卡恢复自然宽。
     expect(style.slice(start, start + 900)).toContain('.reader-pane.reader-vertical .classic-chapter-footer .chapter-end-card { inline-size: auto')
+  })
+})
+
+describe('Reader vertical large chapter window', () => {
+  it('caps the rendered window and migrates it along the horizontal axis', async () => {
+    const source = await readerSurface()
+    // 渲染窗口上限与迁窗余量横竖排共用同一组常量。
+    expect(source).toContain('const WINDOW_SIZE = 240')
+    expect(source).toContain('function followRenderWindow()')
+    expect(source).toContain('function recenterWindowTo(target: number)')
+    // 占位沿阅读轴撑尺寸：竖排撑宽而不是撑高。
+    expect(source).toContain("return verticalText.value ? { width: `${size}px` } : { height: `${size}px` }")
+    expect(source).toContain(':style="topGapStyle"')
+    expect(source).toContain(':style="bottomGapStyle"')
+    // 迁窗补偿与比例落点走阅读轴（竖排写负 scrollLeft），不写死 scrollTop。
+    expect(source).toContain('scrollContentTo(axis.position + shift)')
+    expect(source).toContain('scrollContentTo(Math.max(0, span.top - 8))')
+    // 竖排窗口内段落不用横排口径的 content-visibility 估宽。
+    expect(source).toContain('.reader-pane.reader-vertical.large-chapter .para { content-visibility: visible;')
+    expect(source).toContain('.reader-pane.reader-vertical .reader-gap.top { margin: 0 0 0 var(--paragraph-spacing, .45em); }')
+  })
+
+  it('keeps anchor, search and annotation jumps on the shared window path', async () => {
+    const source = await readerSurface()
+    // 锚点恢复 / 搜索命中 / 批注 reveal 都先 waitForParagraph 迁窗再落位，
+    // 竖排超长章不另开一条会绕过窗口的路径。
+    expect(source).toContain('async function waitForParagraph(index: number')
+    expect(source).toContain('const bounds = windowBoundsFor(index, total, WINDOW_SIZE)')
+    expect(source).toContain('await waitForParagraph(m.paraIndex, generation)')
+    expect(source).toContain('void waitForParagraph(paragraph).then(() => scrollToParagraphOffset(paragraph, 0, 0))')
+    // 搜索精确定位在竖排量段宽。
+    expect(source).toContain('const paraExtent = verticalText.value ? paraEl?.offsetWidth : paraEl?.offsetHeight')
   })
 })

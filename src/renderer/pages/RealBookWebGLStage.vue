@@ -8,7 +8,7 @@
  * 保留 CSS 3D 舞台作为回退，因此本组件不接管任何 Reader 级状态。
  */
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
-import { PAGE_TEXTURE_HEIGHT, PAGE_TEXTURE_WIDTH, buildPageTexturePlan, wrapTextureText, type PageTextureLine, type PageTexturePlan, type RealBookTexturePage, type RealBookTextureStyle } from './realBookTexture'
+import { PAGE_TEXTURE_HEIGHT, PAGE_TEXTURE_WIDTH, buildPageTexturePlan, wrapTextureText, type PageTextureLine, type PageTexturePlan, type RealBookTexturePage, type RealBookTextureStyle, type RealBookTextureTextItem } from './realBookTexture'
 import { imageBlockLayout, type PageImageLayout, type PageTextRun } from './realBookBlocks'
 import type { RealBookSceneFlip, RealBookWebGLScene } from './realBookWebGLScene'
 import { quadToMatrix3d, screenToPaperTransform, verticalPageInteraction, highlightRects, noteDots, type PageScreenQuad, type PageMarkRect, type PageNoteDot } from './realBookTextLayer'
@@ -154,6 +154,8 @@ const emit = defineEmits<{
   /** 跨页选择请求翻页：只允许本章内翻页，不能触发续章。 */
   (event: 'cross-turn', direction: 1 | -1): void
   (event: 'unsupported'): void
+  /** 滚轮缩放倍率因子（父层 RealBookStage 的 wheel 处理实际应用缩放）。 */
+  (event: 'update:zoom', factor: number): void
 }>()
 
 const hostRef = ref<HTMLElement | null>(null)
@@ -753,7 +755,7 @@ function maybeHoldForCross(event: PointerEvent): void {
     cancelCrossHold()
     return
   }
-  const direction: 1 | -1 = isTurnEdge(event.clientX, event.clientY, 1) ? 1 : (isTurnEdge(event.clientX, event.clientY, -1) ? -1 : 0)
+  const direction: 1 | -1 | 0 = isTurnEdge(event.clientX, event.clientY, 1) ? 1 : (isTurnEdge(event.clientX, event.clientY, -1) ? -1 : 0)
   if (!direction) {
     cancelCrossHold()
     return
@@ -1279,11 +1281,6 @@ function pageDragZone(event: PointerEvent): 1 | -1 | null {
   return null
 }
 
-/** 沿翻页方向的位移：右侧往左拖是正向。 */
-function directionalDx(side: 1 | -1): number {
-  return side === 1 ? -pageDragDx : pageDragDx
-}
-
 /**
  * 手指在纸上的纵向位置（0–1）：窄屏卷页把折线按它倾斜。
  *
@@ -1586,7 +1583,8 @@ function requestTurn(direction: 1 | -1): void {
         setOpen(false)
         return
       }
-      emit(direction === 1 ? 'next-chapter' : 'prev-chapter')
+      if (direction === 1) emit('next-chapter')
+      else emit('prev-chapter')
       return
     }
   }
@@ -1608,7 +1606,8 @@ function drainTurns(): void {
   if (!scene.busy && !scene.canTurn(next)) {
     turnQueue.shift()
     if (next === -1 && scene.settledTurned === 0 && !props.batchHead) setOpen(false)
-    else emit(next === 1 ? 'next-chapter' : 'prev-chapter')
+    else if (next === 1) emit('next-chapter')
+    else emit('prev-chapter')
   }
 }
 
@@ -1647,7 +1646,7 @@ function copyVerticalSelection(event: ClipboardEvent): void {
   if (window.getSelection()?.toString()) return
   const text = verticalSelectionText(range.anchor, range.end, (index) => props.paragraphText?.(index)
     ?? [props.leftPage, props.rightPage].flatMap((page) => page?.items ?? [])
-      .find((item) => item.kind === 'text' && ((item as typeof item & { inputIndex?: number }).inputIndex ?? item.originalIndex) === index)?.text)
+      .find((item): item is RealBookTextureTextItem => item.kind === 'text' && ((item as typeof item & { inputIndex?: number }).inputIndex ?? item.originalIndex) === index)?.text)
   if (text === null) return
   event.clipboardData.setData('text/plain', text)
   event.preventDefault()
@@ -1689,9 +1688,7 @@ onMounted(async () => {
       tiltDeg: props.tilt,
       zoom: props.zoom,
       open: props.open,
-      totalChars: props.totalChars,
       pageCount: Math.max(1, props.pageCount),
-      progress: props.progress,
       bookTitle: props.bookTitle,
       bookAuthor: props.bookAuthor,
     })

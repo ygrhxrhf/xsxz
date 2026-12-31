@@ -1005,7 +1005,7 @@ function linkClass(link: MindmapLink): string {
             role="treeitem"
             :tabindex="0"
             :aria-label="`${item.node.label}${item.node.children.length ? (item.node.collapsed ? '，已折叠' : '，已展开') : ''}${mindmapAnchor(item.node) ? '，有原文来源，Alt+Enter 定位' : ''}`"
-            :aria-expanded="item.node.children.length ? String(!item.node.collapsed) : undefined"
+            :aria-expanded="item.node.children.length ? !item.node.collapsed : undefined"
             @keydown="onNodeKeydown($event, item.node)"
             @click="onNodeClick(item.node)"
             @dblclick.stop="onNodeLocate(item.node)"

@@ -113,10 +113,6 @@ async function signIn() {
 
 async function signOut() {
   const res = await window.api.sync.signOut()
-  if (!res.ok) {
-    message.error(res.message || '退出失败')
-    return
-  }
   state.value = res.state
   result.value = null
   applyFailure.value = null

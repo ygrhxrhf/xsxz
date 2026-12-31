@@ -1,16 +1,16 @@
 <script setup lang="ts">
 // 选区工具条（M4.4 从 Browse.vue 拆出）：只负责展示与回调，选区状态与动作留在 Browse.vue。
-import { SEL_ACTION_ICON } from '../readerSelection'
+import { SEL_ACTION_ICON, type SelectionActionId } from '../readerSelection'
 
 defineProps<{
   x: number
   y: number
   relocating: boolean
-  webSelActions: Array<{ id: string; label: string; aria: string }>
+  webSelActions: Array<{ id: SelectionActionId; label: string; aria: string }>
 }>()
 
 const emit = defineEmits<{
-  (e: 'action', id: string): void
+  (e: 'action', id: SelectionActionId): void
   (e: 'relocate'): void
   (e: 'close'): void
 }>()

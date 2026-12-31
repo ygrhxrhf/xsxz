@@ -101,6 +101,9 @@ describe('Reader 阅读进度落盘', () => {
     installApi(newBook(), async () => ({ ok: false, message: '书库正在恢复，请稍后再试' }))
     const reader = await mountReader()
     try {
+      // jsdom 没有布局：给正文容器一个真实视口高度，capture 才不会按「容器隐藏」跳过。
+      Object.defineProperty(reader.pane, 'scrollHeight', { configurable: true, value: 2000 })
+      Object.defineProperty(reader.pane, 'clientHeight', { configurable: true, value: 500 })
       reader.goNextChapter()
       await vi.waitFor(() => expect(document.body.textContent).toContain('阅读进度保存失败'))
     } finally { reader.app.unmount() }

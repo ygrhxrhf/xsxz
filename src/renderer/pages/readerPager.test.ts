@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   adjacentVisualPage,
   estimateParagraphHeight,
+  lastIndexStartingBefore,
   paragraphIndexForRatio,
   placeholderHeight,
   scrollTopForVisualPage,
@@ -136,6 +137,8 @@ describe('estimateParagraphHeight', () => {
       { top: 9999, bottom: 0 },
     ]
     expect(estimateParagraphHeight(spans, 73)).toBe(350 / 3)
+    // 段间距算进平均：两段各 100 高、间隔 20，占位按 110/段撑。
+    expect(estimateParagraphHeight([{ top: 0, bottom: 100 }, { top: 120, bottom: 220 }], 73)).toBe(110)
   })
 
   it('falls back when there are no valid spans', () => {
@@ -213,5 +216,33 @@ describe('visibleIndexesInRange', () => {
     expect(visibleIndexesInRange([1, 2], 2, 2)).toEqual([])
     expect(visibleIndexesInRange([1, 2], Number.NaN, 2)).toEqual([])
     expect(visibleIndexesInRange([1, 2], 0, Number.POSITIVE_INFINITY)).toEqual([])
+  })
+})
+
+describe('lastIndexStartingBefore', () => {
+  it('finds the last paragraph starting before the viewport bottom by binary search', () => {
+    const tops = [0, 100, 200, 200, 350, 500]
+    const startAt = (index: number) => tops[index]!
+    expect(lastIndexStartingBefore(tops.length, startAt, 200)).toBe(1)
+    expect(lastIndexStartingBefore(tops.length, startAt, 201)).toBe(3)
+    expect(lastIndexStartingBefore(tops.length, startAt, 0)).toBe(-1)
+    expect(lastIndexStartingBefore(tops.length, startAt, 9999)).toBe(5)
+  })
+
+  it('measures O(log n) paragraphs instead of scanning every rendered one', () => {
+    const tops = Array.from({ length: 2000 }, (_, i) => i * 80)
+    let measured = 0
+    const found = lastIndexStartingBefore(tops.length, (index) => {
+      measured += 1
+      return tops[index]!
+    }, 100_000)
+    expect(found).toBe(1249)
+    expect(measured).toBeLessThanOrEqual(11)
+  })
+
+  it('handles empty and illegal inputs', () => {
+    expect(lastIndexStartingBefore(0, () => 0, 100)).toBe(-1)
+    expect(lastIndexStartingBefore(Number.NaN, () => 0, 100)).toBe(-1)
+    expect(lastIndexStartingBefore(3, () => 0, Number.NaN)).toBe(-1)
   })
 })

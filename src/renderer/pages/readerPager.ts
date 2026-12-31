@@ -202,9 +202,11 @@ export function visualPageLabel(pageIndex: number, pageCount: number): string {
 export function estimateParagraphHeight(spans: readonly ReaderParagraphSpan[], fallback: number): number {
   const valid = (spans ?? []).filter(isSpan)
   if (!valid.length) return Number.isFinite(fallback) && fallback > 0 ? fallback : 0
-  let sum = 0
-  for (const s of valid) sum += s.bottom - s.top
-  const avg = sum / valid.length
+  // 占位要撑的是「段 + 段间距」的总长：用首尾跨度除以段数把间距算进去，
+  // 只平均段本身会让占位系统性偏矮、滚动比例与迁窗估算一起漂。
+  const sorted = [...valid].sort((a, b) => a.top - b.top)
+  const span = sorted[sorted.length - 1]!.bottom - sorted[0]!.top
+  const avg = span / sorted.length
   return avg > 0 ? avg : fallback
 }
 
@@ -257,4 +259,28 @@ export function visibleIndexesInRange(
     return low
   }
   return indexes.slice(lowerBound(start), lowerBound(end))
+}
+
+/**
+ * 已渲染段落里最后一个「起点严格小于 boundary」的下标（二分），没有返回 -1。
+ *
+ * 前提：段落起点沿阅读轴单调不减（横排段顶、双栏同行段顶相等也成立）。
+ * visibleReadEnd 原来线性扫全部已渲染段的 getBoundingClientRect 找视口底
+ * 边界，非大章可达 2000 段；二分后只量 O(log n) 段。startAt 由调用方
+ * 提供量测方式，本函数不碰 DOM。
+ */
+export function lastIndexStartingBefore(
+  count: number,
+  startAt: (index: number) => number,
+  boundary: number,
+): number {
+  if (!Number.isFinite(count) || count <= 0 || !Number.isFinite(boundary)) return -1
+  let low = 0
+  let high = Math.floor(count)
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (startAt(middle) < boundary) low = middle + 1
+    else high = middle
+  }
+  return low - 1
 }

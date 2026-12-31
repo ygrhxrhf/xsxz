@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { SiteRule } from '../shared/types'
 import { atomicWriteText } from './atomicFile'
 import { readJsonWithQuarantine } from './corruptJson'
+import { isSafeUserRegex } from './regexSafety'
 
 const FILE_VERSION = 1
 
@@ -78,7 +79,7 @@ function asCleanPatterns(value: unknown): string | undefined {
   for (const line of value.split('\n')) {
     const text = line.trim()
     if (!text || text.length > CLEAN_PATTERN_LINE_LIMIT) continue
-    try { new RegExp(text, 'i') } catch { continue }
+    if (!isSafeUserRegex(text)) continue
     lines.push(text)
     if (lines.length >= CLEAN_PATTERN_MAX_LINES) break
   }

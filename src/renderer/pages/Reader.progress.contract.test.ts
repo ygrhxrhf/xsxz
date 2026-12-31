@@ -70,7 +70,16 @@ describe('Reader dual progress bars', () => {
     const capture = source.slice(captureStart, captureEnd)
     expect(capture).toContain('window.api.library.setProgress')
     expect(capture).toContain('res.ok === false')
-    expect(source).toContain('createReaderProgressWriter(captureProgressWrite)')
+    expect(source).toContain('createReaderProgressWriter(captureProgressWrite, {')
+    // capture 延迟到滚动停稳：schedule 只登记脏标记，上下文键防漏 flush 时串章。
+    expect(source).toContain('contextKey: () =>')
+    // 切章 / 失活 / 转后台都要 flush 待捕获进度，进度不丢。
+    expect(source).toContain("document.addEventListener('visibilitychange', onReaderVisibilityChange)")
+    expect(source).toContain('function onReaderVisibilityChange()')
+    const activeWatchStart = source.indexOf('watch(readerActive')
+    const activeWatch = source.slice(activeWatchStart, source.indexOf('function revealTools(', activeWatchStart))
+    expect(activeWatch).toContain('void readerProgress.writeNow()')
+    expect(activeWatch).toContain('readerProgress.pending()')
 
     const scrollStart = source.indexOf('function onScroll')
     const scrollBody = source.slice(scrollStart, source.indexOf('function goBrowseForChapter', scrollStart))

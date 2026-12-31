@@ -75,7 +75,6 @@ const lightOverrides: GlobalThemeOverrides = {
     cardColor: '#ffffff',
     modalColor: '#ffffff',
     popoverColor: '#ffffff',
-    drawerColor: '#ffffff',
     inputColor: '#f3f3ee',
     actionColor: '#f3f3ee',
     hoverColor: 'rgba(13, 15, 12, 0.05)',
@@ -89,6 +88,9 @@ const lightOverrides: GlobalThemeOverrides = {
   },
   Dialog: {
     borderRadius: '14px',
+  },
+  Drawer: {
+    color: '#ffffff',
   },
   Tag: {
     borderRadius: '4px',
@@ -116,7 +118,6 @@ const darkOverrides: GlobalThemeOverrides = {
     cardColor: '#131713',
     modalColor: '#12160f',
     popoverColor: '#12160f',
-    drawerColor: '#12160f',
     inputColor: '#171d17',
     actionColor: '#171d17',
     hoverColor: 'rgba(250, 250, 250, 0.06)',
@@ -125,6 +126,7 @@ const darkOverrides: GlobalThemeOverrides = {
   },
   Card: { borderRadius: '14px', borderColor: '#2a312a' },
   Dialog: { borderRadius: '14px' },
+  Drawer: { color: '#12160f' },
   Tag: { borderRadius: '4px' },
 }
 
