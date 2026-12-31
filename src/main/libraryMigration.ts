@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { getLibraryPath, rebuildIndex, setLibraryPath } from './library'
 import { resetWebAnnotationsCache } from './webAnnotations'
 import { updateSettings } from './settings'
-import { validateStagedLibrary } from './backup'
+import { validateStagedLibraryIsolated } from './backup'
 
 async function filesUnder(root: string, rel = ''): Promise<string[]> {
   const files: string[] = []
@@ -71,7 +71,8 @@ export async function cleanupInterruptedMigration(libPath = getLibraryPath()): P
 
 /** 调用方须持有书库维护锁；旧目录始终保留。 */
 export async function migrateLibrary(targetPath: string): Promise<
-  { ok: true; oldPath: string; newPath: string; files: number } | { ok: false; message: string }
+  | { ok: true; oldPath: string; newPath: string; files: number; skipped?: string[] }
+  | { ok: false; message: string }
 > {
   const oldPath = resolve(getLibraryPath())
   const newPath = resolve((targetPath || '').trim())
@@ -112,7 +113,9 @@ export async function migrateLibrary(targetPath: string): Promise<
         throw new Error(`文件校验失败：${file}`)
       }
     }
-    await validateStagedLibrary(stage, true)
+    // 坏书/孤儿目录不阻断搬迁：原样复制过去并点名，用户在新库里修复；
+    // 索引本身损坏仍会抛错停下（无从判断哪本是好的）。
+    const inspection = await validateStagedLibraryIsolated(stage)
     // 记下暂存路径：万一在下一步 rmdir/rename 之间被杀，启动时能据此清理残留。
     await writeMigrationMarker(oldPath, stage)
     if (targetExists) await rmdir(newPath)
@@ -121,13 +124,13 @@ export async function migrateLibrary(targetPath: string): Promise<
     await setLibraryPath(newPath)
     await updateSettings({ libraryPath: newPath })
     await clearMigrationMarker(oldPath)
-    resetWebAnnotationsCache()
-    return { ok: true, oldPath, newPath, files: sourceFiles.length }
+    await resetWebAnnotationsCache(true)
+    return { ok: true, oldPath, newPath, files: sourceFiles.length, ...(inspection.skipped.length ? { skipped: inspection.skipped } : {}) }
   } catch (error) {
     if (promoted) {
       await setLibraryPath(oldPath).catch(() => {})
       await rm(newPath, { recursive: true, force: true }).catch(() => {})
-      resetWebAnnotationsCache()
+      await resetWebAnnotationsCache(true)
     }
     await rm(stage, { recursive: true, force: true }).catch(() => {})
     if (targetExists) await mkdir(newPath, { recursive: true }).catch(() => {})

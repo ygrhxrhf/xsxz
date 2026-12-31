@@ -12,7 +12,7 @@ vi.mock('./settings', () => ({
   },
 }))
 
-import { createBookFromBootstrap, setLibraryPath, writeChapterFile } from './library'
+import { createBookFromBootstrap, rebuildIndex, setLibraryPath, writeChapterFile } from './library'
 import { runAutoBackupIfDue } from './backup'
 
 describe('每周自动备份', () => {
@@ -67,5 +67,53 @@ describe('每周自动备份', () => {
     expect(result.status).toBe('failed')
     expect(state.prefs.lastError).toContain('书库内')
     expect(state.prefs.lastSuccessAt).toBe('')
+  })
+})
+
+describe('自动备份审查修复', () => {
+  let library: string
+  let dest: string
+  beforeEach(async () => {
+    library = await mkdtemp(join(tmpdir(), 'spbf-auto2-lib-'))
+    dest = await mkdtemp(join(tmpdir(), 'spbf-auto2-dest-'))
+    await setLibraryPath(library)
+    await createBookFromBootstrap({ bookId: 'd_good2', title: '好书', author: '',
+      importType: 'txt', chapterTitles: ['第一章'] })
+    await writeChapterFile('d_good2', 'c0001', { title: '第一章', body: '正文', status: 'ready' })
+    Object.assign(state.prefs, { destDir: dest, lastSuccessAt: '', lastError: '' })
+  })
+  afterEach(async () => {
+    await rm(library, { recursive: true, force: true })
+    await rm(dest, { recursive: true, force: true })
+  })
+
+  it('skipped 非空的自动备份不轮换，保留最后完整包', async () => {
+    await createBookFromBootstrap({ bookId: 'd_bad2', title: '坏书', author: '',
+      importType: 'txt', chapterTitles: ['第一章'] })
+    await writeChapterFile('d_bad2', 'c0001', { title: '第一章', body: '正文', status: 'ready' })
+    await rm(join(library, 'd_bad2', 'chapters', '0001.json'))
+    await rebuildIndex()
+    for (let day = 1; day <= 5; day++) {
+      await writeFile(join(dest, `spbf-auto-2026090${day}-120000.zip`), 'complete')
+    }
+    const result = await runAutoBackupIfDue(new Date('2026-09-30T12:00:00.000Z'))
+    expect(result.status).toBe('created')
+    expect(result.message).toContain('坏书')
+    const names = (await readdir(dest)).filter((name) => name.startsWith('spbf-auto-'))
+    // 5 份旧完整包一份不少，新残包另加。
+    expect(names).toHaveLength(6)
+    expect(names).toContain('spbf-auto-20260901-120000.zip')
+  })
+
+  it('disabled/notDue 清掉暂未完成假报', async () => {
+    state.prefs.lastError = '自动备份暂未完成：书库正在写入'
+    state.prefs.destDir = ''
+    expect((await runAutoBackupIfDue()).status).toBe('disabled')
+    expect(state.prefs.lastError).toBe('')
+    state.prefs.destDir = dest
+    state.prefs.lastSuccessAt = new Date().toISOString()
+    state.prefs.lastError = '自动备份暂未完成：书库正在写入'
+    expect((await runAutoBackupIfDue()).status).toBe('notDue')
+    expect(state.prefs.lastError).toBe('')
   })
 })

@@ -105,7 +105,7 @@ async function start() {
           continue
         }
         file.id = res.bookId
-        file.result = res.existing ? '已在书库' : '已导入'
+        file.result = res.existing ? '已在书库' : res.droppedImages ? `已导入（跳过 ${res.droppedImages} 张超限图片）` : '已导入'
         if (res.existing) existing++
         else done++
       } catch {

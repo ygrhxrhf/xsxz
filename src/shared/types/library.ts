@@ -20,7 +20,7 @@ export interface ImportPreview {
 }
 
 export type ImportResult =
-  { ok: true; bookId: string; existing?: boolean; preview?: ImportPreview } | { ok: false; message: string }
+  { ok: true; bookId: string; existing?: boolean; preview?: ImportPreview; droppedImages?: number } | { ok: false; message: string }
 
 export type ChapterStatus = 'pending' | 'ready' | 'failed' | 'empty'
 

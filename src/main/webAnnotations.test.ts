@@ -7,6 +7,7 @@ import {
   exportAllWebAnnotations,
   listWebAnnotations,
   removeWebAnnotation,
+  resetWebAnnotationsCache,
   setWebAnnotationsDirForTests,
   updateWebAnnotation,
   WEB_ANNOTATION_LIMIT,
@@ -211,5 +212,51 @@ describe('webAnnotations（网页阅读模式标注）', () => {
     const after = JSON.parse(await readFile(join(dir, 'web-annotations.json'), 'utf-8')) as { items: unknown[] }
     expect(after.items.length).toBeLessThanOrEqual(WEB_ANNOTATION_LIMIT)
     expect(raw.items.length).toBeGreaterThan(0)
+  })
+})
+
+describe('webAnnotations 在途保存与重置', () => {
+  it('保存入队后换库：旧库收到完整快照，新库不被写 null/旧内容', async () => {
+    const oldDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-old-'))
+    const newDir = await mkdtemp(join(tmpdir(), 'spbf-webanno-new-'))
+    try {
+      setWebAnnotationsDirForTests(oldDir)
+      await addWebAnnotation({ url: URL_A, kind: 'bookmark', start: 0, end: 0, excerpt: '' })
+      const adding = addWebAnnotation({
+        url: URL_A, kind: 'highlight', start: 1, end: 5, excerpt: '在途划线',
+      })
+      // 让 add 走到 save 入队，再模拟换库 + 重置。
+      await Promise.resolve()
+      await Promise.resolve()
+      setWebAnnotationsDirForTests(newDir)
+      await resetWebAnnotationsCache()
+      await adding
+      const oldFile = JSON.parse(await readFile(join(oldDir, 'web-annotations.json'), 'utf-8')) as {
+        items: unknown[]
+      }
+      expect(oldFile.items).toHaveLength(2)
+      expect(await listWebAnnotations(URL_A)).toEqual([])
+      await expect(stat(join(newDir, 'web-annotations.json'))).rejects.toThrow()
+    } finally {
+      setWebAnnotationsDirForTests(null)
+      await rm(oldDir, { recursive: true, force: true })
+      await rm(newDir, { recursive: true, force: true })
+    }
+  })
+
+  it('同路径重置不丢内存态（不重读外部改动）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'spbf-webanno-same-'))
+    try {
+      setWebAnnotationsDirForTests(dir)
+      await addWebAnnotation({ url: URL_A, kind: 'bookmark', start: 0, end: 0, excerpt: '' })
+      await writeFile(join(dir, 'web-annotations.json'), JSON.stringify({ version: 1, items: [] }))
+      await resetWebAnnotationsCache()
+      expect(await listWebAnnotations(URL_A)).toHaveLength(1)
+      await resetWebAnnotationsCache(true)
+      expect(await listWebAnnotations(URL_A)).toHaveLength(0)
+    } finally {
+      setWebAnnotationsDirForTests(null)
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

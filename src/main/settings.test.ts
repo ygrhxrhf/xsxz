@@ -1056,4 +1056,55 @@ describe('云同步额外范围（Settings.sync）', () => {
     const disk = JSON.parse(await readFile(SETTINGS_FILE, 'utf-8'))
     expect(disk.sync).toEqual({ progress: false, bookmarks: false, annotations: false })
   })
+
+  it('并发 updateSettings 串行执行，不互相覆盖', async () => {
+    await Promise.all([
+      updateSettings({ model: 'model-a' }),
+      updateSettings({ downloadPace: 'fast' }),
+      updateSettings({ reader: { fontSize: 20 } as never }),
+      updateSettings({ autoBackup: { lastError: '并发记录' } }),
+    ])
+    const settings = await getSettings()
+    expect(settings.model).toBe('model-a')
+    expect(settings.downloadPace).toBe('fast')
+    expect(settings.reader.fontSize).toBe(20)
+    expect(settings.autoBackup?.lastError).toBe('并发记录')
+  })
+
+  it('settings.json 损坏时隔离保留，保存写新文件不覆盖原内容', async () => {
+    await mkdir(TEST_DIR, { recursive: true })
+    await writeFile(SETTINGS_FILE, '{"apiKeyEnc":"cipher",')
+    resetSettingsCacheForTests()
+    const settings = await getSettings()
+    expect(settings.apiKeyConfigured).toBe(false)
+    const names = await import('node:fs/promises').then(({ readdir }) => readdir(TEST_DIR))
+    const quarantined = names.find((name) => name.startsWith('settings.json.corrupt-'))
+    expect(quarantined).toBeTruthy()
+    await updateSettings({ model: 'fresh-model' })
+    expect(await readFile(`${TEST_DIR}/${quarantined}`, 'utf8')).toContain('cipher')
+    expect((await getSettings()).model).toBe('fresh-model')
+  })
+})
+
+describe('settings loadRaw 单飞与迁移队列', () => {
+  it('并发读与保存不互相覆盖，订阅迁移不抹掉并发字段', async () => {
+    await mkdir(TEST_DIR, { recursive: true })
+    await writeFile(SETTINGS_FILE, JSON.stringify({
+      model: 'old-model',
+      proxy: { subscriptionUrl: 'https://sub.example/token' },
+    }))
+    resetSettingsCacheForTests()
+    const [settings] = await Promise.all([
+      getSettings(),
+      updateSettings({ model: 'new-model' }),
+      getSettings(),
+    ])
+    expect(settings).toBeTruthy()
+    const after = await getSettings()
+    expect(after.model).toBe('new-model')
+    expect(after.proxy?.subscriptionUrl).toBe('https://sub.example/token')
+    const onDisk = JSON.parse(await readFile(SETTINGS_FILE, 'utf8')) as Record<string, unknown>
+    expect(onDisk.model).toBe('new-model')
+    expect(JSON.stringify(onDisk.proxy)).not.toContain('sub.example')
+  })
 })

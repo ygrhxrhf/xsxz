@@ -62,3 +62,14 @@ describe('Settings section framework contract', () => {
     expect(source).not.toContain('color:#888')
   })
 })
+
+describe('手动备份与持久警告', () => {
+  it('部分备份（skipped 非空）不清 lastError，完整备份才清', async () => {
+    const source = (await readFile(new URL('./Settings.vue', import.meta.url), 'utf-8')).replace(/\r\n/g, '\n')
+    const handleBackup = source.slice(source.indexOf('async function handleBackup()'))
+    const clearAt = handleBackup.indexOf("settings.set({ autoBackup: { lastError: '' } })")
+    expect(clearAt).toBeGreaterThan(0)
+    // 清警告必须被 skipped 为空的条件守住，不能无条件执行。
+    expect(handleBackup.slice(0, clearAt)).toContain('if (!res.skipped?.length) {')
+  })
+})

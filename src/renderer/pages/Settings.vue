@@ -700,7 +700,7 @@ async function migrateLibrary() {
     if (result.ok) {
       settings.value = await window.api.settings.get()
       libraryPath.value = result.newPath
-      msg.value = `已搬迁 ${result.files} 个文件到 ${result.newPath}；旧书库保留在 ${result.oldPath}`
+      msg.value = `已搬迁 ${result.files} 个文件到 ${result.newPath}；旧书库保留在 ${result.oldPath}` + (result.skipped?.length ? `。以下书籍损坏或不完整，已原样搬过去待修复：${result.skipped.join('；')}` : '')
       msgType.value = 'success'
     } else {
       libraryPath.value = original
@@ -1113,9 +1113,12 @@ async function handleBackup() {
   try {
     const res = await window.api.backup.create(dest)
     if (res.ok) {
-      msg.value = `已备份到 ${res.path}`
-      // 手动备份成功说明书库现在是完好的：把上一次自动备份的报错清掉，别一直挂着旧错
-      settings.value = await window.api.settings.set({ autoBackup: { lastError: '' } })
+      msg.value = `已备份到 ${res.path}` + (res.skipped?.length ? `。以下书籍损坏或不完整，未进入备份：${res.skipped.join('；')}` : '')
+      // 完整手动备份成功才说明书库完好、清掉旧报错；部分备份（有书被跳过）
+      // 问题还在，持久警告必须留着，不能被一次残缺备份抹掉。
+      if (!res.skipped?.length) {
+        settings.value = await window.api.settings.set({ autoBackup: { lastError: '' } })
+      }
     } else {
       msg.value = res.message || '备份失败'
       msgType.value = 'error'

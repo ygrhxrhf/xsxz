@@ -85,4 +85,22 @@ describe('书库搬迁', () => {
     expect(await cleanupInterruptedMigration(source)).toBe(0)
     expect(await readdir(source)).toContain('d_move')
   })
+
+  it('坏书与孤儿目录不阻断搬迁，原样复制并点名', async () => {
+    await createBookFromBootstrap({ bookId: 'd_bad', title: '坏书', author: '',
+      importType: 'txt', chapterTitles: ['第一章'] })
+    await writeChapterFile('d_bad', 'c0001', { title: '第一章', body: '正文', status: 'ready' })
+    await rm(join(source, 'd_bad', 'chapters', '0001.json'), { force: true })
+    const { mkdir, writeFile } = await import('node:fs/promises')
+    await mkdir(join(source, 'i_orphan', 'images'), { recursive: true })
+    await writeFile(join(source, 'i_orphan', 'images', 'x.png'), 'png')
+    const result = await migrateLibrary(target)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.skipped?.join('；')).toContain('坏书')
+    expect(result.skipped?.join('；')).toContain('i_orphan')
+    expect(await readdir(target)).toContain('d_bad')
+    expect(await readdir(target)).toContain('i_orphan')
+    expect((await listBooks()).map((book) => book.id)).toContain('d_move')
+  })
 })

@@ -3,6 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 const restoreContext = new AsyncLocalStorage<boolean>()
 let restoring = false
 let activeWrites = 0
+let libraryPathSwitches = 0
+let libraryPathSwitchChain: Promise<unknown> = Promise.resolve()
 
 export function isLibraryRestoring(): boolean {
   return restoring
@@ -23,6 +25,7 @@ export async function withLibraryWrite<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export function beginLibraryRestore(): () => void {
+  if (libraryPathSwitches > 0) throw new Error('书库路径正在切换，请等待完成后再操作')
   if (restoring || activeWrites > 0) throw new Error('书库正在写入，请等待完成后再恢复')
   restoring = true
   return () => { restoring = false }
@@ -64,6 +67,9 @@ export function tryBeginBookMutation(busyReason?: () => string | null): BookMuta
   if (bookMutations > 0) {
     return { ok: false, message: '书籍删除/还原进行中，请等待完成后再操作' }
   }
+  if (libraryPathSwitches > 0) {
+    return { ok: false, message: '书库路径正在切换，请等待完成后再操作' }
+  }
   const busy = busyReason?.()
   if (busy) return { ok: false, message: busy }
   bookMutations++
@@ -95,4 +101,25 @@ export async function withBookMutationClaim<T>(
   } finally {
     claim.release()
   }
+}
+
+/**
+ * 书库路径切换的同步占位 + 串行队列。
+ *
+ * 改路径是「查忙 → 验可写 → 落盘 → 切运行时路径 → 清缓存」的多步异步
+ * 操作。旧实现查忙与真正切换之间有 await 空窗，下载/导入/AI 可以在
+ * 空窗里启动，随后一半写旧库一半写新库。现在调用方一进来就同步登记
+ * （计数在任何 await 之前 +1），各任务入口同步查 isLibraryPathSwitching
+ * 拒绝启动；已经在飞的任务由切换方在占位后查忙判定并拒绝切换。
+ * 并发两次改路径排队串行，占位计数覆盖排队期，中间不放行新任务。
+ */
+export function isLibraryPathSwitching(): boolean {
+  return libraryPathSwitches > 0
+}
+
+export function withLibraryPathSwitch<T>(work: () => Promise<T>): Promise<T> {
+  libraryPathSwitches++
+  const run = libraryPathSwitchChain.then(work)
+  libraryPathSwitchChain = run.catch(() => {})
+  return run.finally(() => { libraryPathSwitches-- })
 }

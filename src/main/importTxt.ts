@@ -9,6 +9,7 @@ import {
   writeChaptersBatch,
 } from './library'
 import type { ChapterFile, ImportOptions, ImportPreview } from '../shared/types'
+import { assertImportFileSize } from './importLimits'
 
 /**
  * 章节标题行：`第1章` / `第 1 章` / `第1回`，以及楔子、番外这类非编号标题。
@@ -138,7 +139,8 @@ function normalizeNewlines(text: string): string {
 export async function importTxt(
   filePath: string,
   options: ImportOptions = {},
-): Promise<{ bookId: string; existing?: boolean; preview?: ImportPreview }> {
+): Promise<{ bookId: string; existing?: boolean; preview?: ImportPreview; droppedImages?: number }> {
+  await assertImportFileSize(filePath, 'TXT')
   const buf = await readFile(filePath)
   const bytes = new Uint8Array(buf)
   const bookId = bookIdFromBytes(bytes)

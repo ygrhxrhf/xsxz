@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { JSDOM } from './jsdomLazy'
 import type { FailCode, MirrorBookResult, MirrorPlanItem, MirrorProgress, MirrorStateView } from '../shared/types'
 import { canonicalizeUrl } from '../shared/urlHash'
+import { isLibraryPathSwitching } from './libraryMaintenance'
 
 /**
  * 整站镜像：把一个分类 / 作者 / 搜索结果列表页里的书批量下进书库。
@@ -219,6 +220,7 @@ export async function startMirror(options: MirrorStartOptions): Promise<{ ok: tr
   if (!deps) return { ok: false, message: '镜像模块未初始化' }
   if (current?.status === 'running') return { ok: false, message: '已有镜像任务在进行中，请等待完成或取消' }
   // 同步查忙并在下方同步登记 running：与下载入口的占位之间没有 await 空窗。
+  if (isLibraryPathSwitching()) return { ok: false, message: '书库路径正在切换，请等待完成后再镜像' }
   if (deps.isDownloadBusy?.()) return { ok: false, message: '下载任务进行中，等它结束再镜像' }
   const seedUrl = (options.seedUrl ?? '').trim()
   if (!/^https?:\/\//i.test(seedUrl)) return { ok: false, message: '请先打开一个分类页或作者页' }

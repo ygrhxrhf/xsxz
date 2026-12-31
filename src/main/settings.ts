@@ -1,7 +1,8 @@
 import { app, safeStorage } from 'electron'
-import { readFile, mkdir } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteText } from './atomicFile'
+import { readJsonWithQuarantine } from './corruptJson'
 import { normalizeClockText } from '../shared/readerSchedule'
 import type {
   AiPrefs,
@@ -520,10 +521,14 @@ function settingsPath(): string {
 }
 
 let cache: Record<string, unknown> | null = null
+let loadingRaw: Promise<Record<string, unknown>> | null = null
+let cacheGeneration = 0
 
 /** 仅供隔离的设置契约测试模拟应用重启。 */
 export function resetSettingsCacheForTests(): void {
   cache = null
+  loadingRaw = null
+  cacheGeneration++
 }
 
 /**
@@ -545,13 +550,30 @@ export async function getProxyPassword(): Promise<string> {
 
 async function loadRaw(): Promise<Record<string, unknown>> {
   if (cache) return cache
+  // 单飞：并发读只读一次盘、只跑一次迁移；generation 防旧快照
+  // 在新保存落盘后回头覆盖缓存。
+  if (loadingRaw) return loadingRaw
+  const generation = cacheGeneration
+  const promise = (async () => {
+    let raw: Record<string, unknown>
+    try {
+      // 损坏的 settings.json 先隔离改名保留，再按空设置运行；
+      // 否则下一次保存会把原文件（含密文 Key）永久覆盖掉。
+      const result = await readJsonWithQuarantine(settingsPath())
+      raw = result.status === 'ok' ? readRecord(result.value) : {}
+    } catch {
+      raw = {}
+    }
+    if (generation === cacheGeneration) cache = raw
+    await migrateLegacySubscriptionUrl(raw)
+    return raw
+  })()
+  loadingRaw = promise
   try {
-    cache = readRecord(JSON.parse(await readFile(settingsPath(), 'utf-8')))
-  } catch {
-    cache = {}
+    return await promise
+  } finally {
+    if (loadingRaw === promise) loadingRaw = null
   }
-  await migrateLegacySubscriptionUrl(cache)
-  return cache!
 }
 
 /**
@@ -572,7 +594,7 @@ async function migrateLegacySubscriptionUrl(raw: Record<string, unknown>): Promi
     if (!legacy) {
       // 非法地址本来就会被规范化丢弃，直接清掉。
       stripPlaintext()
-      await saveRaw(raw)
+      await saveRaw(raw, true)
       return
     }
     if (hasEncryptedKey(raw.proxySubscriptionUrlEnc)) {
@@ -585,22 +607,38 @@ async function migrateLegacySubscriptionUrl(raw: Record<string, unknown>): Promi
         raw.proxySubscriptionUrlEnc = (await safeStorage.encryptStringAsync(legacy)).toString('base64')
       }
       stripPlaintext()
-      await saveRaw(raw)
+      await saveRaw(raw, true)
       return
     }
     if (!(await encryptionAvailable())) return
     raw.proxySubscriptionUrlEnc = (await safeStorage.encryptStringAsync(legacy)).toString('base64')
     stripPlaintext()
-    await saveRaw(raw)
+    await saveRaw(raw, true)
   } catch {
     // 加密或写盘失败：内存里保持可读状态，下次启动重试迁移。
   }
 }
 
-async function saveRaw(raw: Record<string, unknown>): Promise<void> {
-  await mkdir(join(settingsPath(), '..'), { recursive: true }).catch(() => {})
-  await atomicWriteText(settingsPath(), JSON.stringify(raw, null, 2))
-  cache = raw
+let saveChain: Promise<unknown> = Promise.resolve()
+
+/**
+ * 所有整份写回（updateSettings 与读路径上的订阅迁移）走同一条写串行链，
+ * 不并发写同一文件。迁移回写不能排进 updateChain 等待：排在它前面的
+ * update 正等这次读完成，互等死锁；改走写链 + 过期跳过——迁移期间已有
+ * 新保存落盘（cache 已换成新对象）时，旧快照直接放弃，不覆盖新字段，
+ * 明文留待下次启动再迁。
+ */
+function saveRaw(raw: Record<string, unknown>, onlyIfCurrent = false): Promise<void> {
+  const run = saveChain.then(async () => {
+    if (onlyIfCurrent && cache !== raw) return
+    await mkdir(join(settingsPath(), '..'), { recursive: true }).catch(() => {})
+    await atomicWriteText(settingsPath(), JSON.stringify(raw, null, 2))
+    cache = raw
+    // 新保存使在途旧读的快照失效，它完成时不许覆盖这份新缓存。
+    cacheGeneration++
+  })
+  saveChain = run.catch(() => {})
+  return run
 }
 
 async function encryptionAvailable(): Promise<boolean> {
@@ -804,7 +842,20 @@ export function normalizeSettingsUpdatePayload(value: unknown): SettingsUpdate {
   return readRecord(value) as SettingsUpdate
 }
 
-export async function updateSettings(update: SettingsUpdate | null | undefined): Promise<Settings> {
+/**
+ * 设置更新串行队列：updateSettings 是「读整份 → 合并 → 整份写回」，
+ * 并发调用（设置页保存与自动备份记 lastError、同步写回等）会互相覆盖，
+ * 后写的把先写的字段抹掉。所有更新排队逐个执行，失败不堵队列。
+ */
+let updateChain: Promise<unknown> = Promise.resolve()
+
+export function updateSettings(update: SettingsUpdate | null | undefined): Promise<Settings> {
+  const run = updateChain.then(() => updateSettingsInner(update))
+  updateChain = run.catch(() => {})
+  return run
+}
+
+async function updateSettingsInner(update: SettingsUpdate | null | undefined): Promise<Settings> {
   const raw = { ...await loadRaw() }
   const patch = normalizeSettingsUpdatePayload(update) as Record<string, unknown>
   if (typeof patch.libraryPath === 'string') {

@@ -288,7 +288,7 @@ const api = {
       >,
     migrate: (targetPath: string) =>
       ipcRenderer.invoke('library.migrate', { targetPath }) as Promise<
-        { ok: true; oldPath: string; newPath: string; files: number } | { ok: false; message: string }
+        { ok: true; oldPath: string; newPath: string; files: number; skipped?: string[] } | { ok: false; message: string }
       >,
     export: (bookId: string, format: 'txt' | 'epub', destDir: string) =>
       ipcRenderer.invoke('library.export', { bookId, format, destDir }) as Promise<
@@ -501,7 +501,7 @@ const api = {
   backup: {
     create: (destDir: string) =>
       ipcRenderer.invoke('backup.create', { destDir }) as Promise<
-        { ok: true; path: string; files: number } | { ok: false; message: string }
+        { ok: true; path: string; files: number; skipped?: string[] } | { ok: false; message: string }
       >,
     restore: (zipPath: string) =>
       ipcRenderer.invoke('backup.restore', { zipPath }) as Promise<

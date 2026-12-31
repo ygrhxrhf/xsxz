@@ -1,5 +1,5 @@
 import { app, safeStorage } from 'electron'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
   RuleMarketEntry,
@@ -12,6 +12,7 @@ import type {
   SyncScopePrefs,
 } from '../shared/types'
 import { atomicWriteText } from './atomicFile'
+import { readJsonWithQuarantine } from './corruptJson'
 import { localRuleToMarketEntry, marketEntryToSiteRule, mergeMarketEntries, parseMarketListing } from './ruleMarket'
 import { normalizeSyncScopePrefs } from './settings'
 import {
@@ -118,7 +119,27 @@ export interface RuleMarketIpcDeps {
 const LEGACY_PLACEHOLDER_ENDPOINT = 'https://sync.spbf.app'
 
 /** 预览过的云端包按 token 暂存，应用时必须原样命中；避免预览与应用之间云端被换掉。 */
-const previewCache = new Map<string, { bundle: SyncBundle; diff: SyncDiff; endpoint: string }>()
+const previewCache = new Map<
+  string,
+  { bundle: SyncBundle; diff: SyncDiff; endpoint: string; localFingerprint: string; claimed?: boolean }
+>()
+
+/** 本地同步数据的稳定指纹：预览时记下，应用前重算比对，变了就要求重新预览。 */
+export function syncBundleFingerprint(bundle: SyncBundle): string {
+  const { updatedAt: _ignored, ...rest } = bundle
+  return stableStringify(rest)
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
+}
 let previewSequence = 0
 
 function summarizeDiff(remote: SyncBundle, local: SyncBundle): SyncDiff {
@@ -296,7 +317,9 @@ async function writeJson(path: string, data: unknown): Promise<void> {
 
 async function readAccountFile(): Promise<AccountFile> {
   try {
-    const raw = JSON.parse(await readFile(accountPath(), 'utf-8'))
+    const result = await readJsonWithQuarantine(accountPath())
+    if (result.status !== 'ok') return { version: FILE_VERSION, account: '', endpoint: '' }
+    const raw = result.value
     if (!raw || typeof raw !== 'object') throw new Error('bad')
     const source = raw as Record<string, unknown>
     return {
@@ -359,39 +382,102 @@ export function createAccountStore(): AccountStore {
   }
 }
 
-/** 内置 HTTP 传输：POST 数据包，拿回云端版本。 */
-const defaultSyncTransport: SyncTransport = async ({ endpoint, token, bundle }) => {
-  const base = endpoint.replace(/\/+$/, '')
-  let response: Response
-  try {
-    response = await fetch(`${base}/v1/sync`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(bundle),
-    })
-  } catch (error) {
-    return { bundle: null, message: `同步端点不可达：${error instanceof Error ? error.message : String(error)}` }
-  }
-  if (!response.ok) {
-    return { bundle: null, message: `同步端点返回 ${response.status}` }
-  }
-  try {
-    const raw = (await response.json()) as unknown
-    const candidate =
-      raw && typeof raw === 'object' && 'bundle' in (raw as Record<string, unknown>)
-        ? (raw as Record<string, unknown>).bundle
-        : raw
-    return { bundle: parseSyncBundle(candidate), message: '' }
-  } catch (error) {
-    return {
-      bundle: null,
-      message: `同步端点返回的不是合法数据包：${error instanceof Error ? error.message : String(error)}`,
+/** 同步请求超时与响应大小上限：端点是用户自备服务，不能无限等/无限读。 */
+export const SYNC_TIMEOUT_MS = 30_000
+export const SYNC_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+/**
+ * 内置 HTTP 传输：POST 数据包，拿回云端版本。
+ * fetchFn/timeout/maxBytes 可注入供测试；默认全局 fetch + 30 秒 + 16MB。
+ */
+export function createSyncTransport(
+  fetchFn: typeof fetch = fetch,
+  timeoutMs: number = SYNC_TIMEOUT_MS,
+  maxResponseBytes: number = SYNC_MAX_RESPONSE_BYTES,
+): SyncTransport {
+  return async ({ endpoint, token, bundle }) => {
+    const base = endpoint.replace(/\/+$/, '')
+    const controller = new AbortController()
+    // 定时器保留到响应体读完并解析完：头快体挂的端点同样算超时，
+    // 不能只等到响应头就撤掉超时、让 body 无限挂住。
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const timeoutMessage = `同步超时（${Math.round(timeoutMs / 1000)} 秒无响应），请检查同步服务后重试`
+    try {
+      let response: Response
+      try {
+        response = await fetchFn(`${base}/v1/sync`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(bundle),
+          signal: controller.signal,
+        })
+      } catch (error) {
+        if (controller.signal.aborted) return { bundle: null, message: timeoutMessage }
+        return { bundle: null, message: `同步端点不可达：${error instanceof Error ? error.message : String(error)}` }
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
+        return { bundle: null, message: `同步端点返回 ${response.status}` }
+      }
+      const declared = Number(response.headers.get('content-length'))
+      if (Number.isFinite(declared) && declared > maxResponseBytes) {
+        await response.body?.cancel().catch(() => {})
+        return { bundle: null, message: '同步端点返回的数据过大，已拒绝接收' }
+      }
+      try {
+        const text = await readResponseTextCapped(response, maxResponseBytes)
+        if (text === null) return { bundle: null, message: '同步端点返回的数据过大，已拒绝接收' }
+        const raw = JSON.parse(text) as unknown
+        const candidate =
+          raw && typeof raw === 'object' && 'bundle' in (raw as Record<string, unknown>)
+            ? (raw as Record<string, unknown>).bundle
+            : raw
+        return { bundle: parseSyncBundle(candidate), message: '' }
+      } catch (error) {
+        if (controller.signal.aborted) return { bundle: null, message: timeoutMessage }
+        return {
+          bundle: null,
+          message: `同步端点返回的不是合法数据包：${error instanceof Error ? error.message : String(error)}`,
+        }
+      }
+    } finally {
+      clearTimeout(timer)
     }
   }
 }
+
+/** 流式读响应体并封顶字节数；超限返回 null，不把超大响应整份读进内存。 */
+async function readResponseTextCapped(response: Response, maxBytes: number): Promise<string | null> {
+  if (!response.body) {
+    const text = await response.text()
+    return new TextEncoder().encode(text).length > maxBytes ? null : text
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.length
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {})
+      return null
+    }
+    chunks.push(value)
+  }
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.length
+  }
+  return new TextDecoder().decode(merged)
+}
+
+const defaultSyncTransport: SyncTransport = createSyncTransport()
 
 /** 清单地址必须是 http(s) 绝对地址。 */
 export function assertMarketUrl(url: unknown): string {
@@ -541,7 +627,12 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
       if (!response.bundle) return { ok: false, message: response.message || '同步失败' }
       const diff = summarizeDiff(response.bundle, context.safeBundle)
       const token = `${Date.now()}-${++previewSequence}`
-      previewCache.set(token, { bundle: response.bundle, diff, endpoint: context.target })
+      previewCache.set(token, {
+        bundle: response.bundle,
+        diff,
+        endpoint: context.target,
+        localFingerprint: syncBundleFingerprint(context.safeBundle),
+      })
       if (previewCache.size > 8) {
         const oldest = previewCache.keys().next().value
         if (oldest) previewCache.delete(oldest)
@@ -552,19 +643,44 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
     }
   })
 
+  /**
+   * 应用一份已预览的云端包。令牌同步认领：并发同令牌 apply 只有一个
+   * 能进写回，另一个直接拒绝，不双写。部分写回失败时把指纹更新为
+   * 写回后的本地状态并保留令牌——否则重试会被自己的写回判成
+   * 「预览后本地已变化」而删令牌，用户只能重新预览。
+   */
+  async function applyPreviewToken(token: string) {
+    const entry = previewCache.get(token)
+    if (!entry) return { ok: false as const, message: '预览已过期，请重新预览后再应用' }
+    if (entry.claimed) return { ok: false as const, message: '这份预览正在应用中，请等待完成' }
+    entry.claimed = true
+    try {
+      const context = await readSyncContext(deps)
+      if (!context.ok) return context
+      if (context.target !== entry.endpoint) return { ok: false as const, message: '同步端点已变化，请重新预览' }
+      if (syncBundleFingerprint(context.safeBundle) !== entry.localFingerprint) {
+        previewCache.delete(token)
+        return { ok: false as const, message: '本地设置或规则在预览后已变化，请重新预览后再应用，避免旧云端包覆盖新改动' }
+      }
+      const result = await applyRemoteBundle(deps, entry.bundle, context.scope, context.safeBundle)
+      if (result.ok) {
+        previewCache.delete(token)
+      } else {
+        const after = await readSyncContext(deps).catch(() => null)
+        if (after?.ok) entry.localFingerprint = syncBundleFingerprint(after.safeBundle)
+      }
+      return result
+    } finally {
+      entry.claimed = false
+    }
+  }
+
   register('sync.apply', async (_e, payload: { token?: string; apply?: boolean }) => {
     try {
       if (deps.isLibraryRestoring?.()) return { ok: false, message: '书库正在恢复，请稍后再试' }
       if (payload?.apply === false) return { ok: true, result: null }
-      const entry = typeof payload?.token === 'string' ? previewCache.get(payload.token) : undefined
-      if (!entry) return { ok: false, message: '预览已过期，请重新预览后再应用' }
-      const context = await readSyncContext(deps)
-      if (!context.ok) return context
-      if (context.target !== entry.endpoint) return { ok: false, message: '同步端点已变化，请重新预览' }
-      const result = await applyRemoteBundle(deps, entry.bundle, context.scope, context.safeBundle)
-      // 写回不完整时保留预览令牌，让用户修正后能直接重试同一份差异。
-      if (result.ok) previewCache.delete(payload.token!)
-      return result
+      if (typeof payload?.token !== 'string') return { ok: false, message: '预览已过期，请重新预览后再应用' }
+      return await applyPreviewToken(payload.token)
     } catch (error) {
       return { ok: false, message: errorMessage(error) }
     }
@@ -573,16 +689,7 @@ export function registerRuleMarketIpc(register: IpcRegistrar, deps: RuleMarketIp
   // 兼容旧调用方：未显式预览时直接走一次传输并应用，但不假装有差异预览。
   register('sync.run', async (_e, payload?: { token?: string }) => {
     try {
-      if (payload?.token) {
-        const entry = previewCache.get(payload.token)
-        if (!entry) return { ok: false, message: '预览已过期，请重新预览后再应用' }
-        const context = await readSyncContext(deps)
-        if (!context.ok) return context
-        if (context.target !== entry.endpoint) return { ok: false, message: '同步端点已变化，请重新预览' }
-        const result = await applyRemoteBundle(deps, entry.bundle, context.scope, context.safeBundle)
-        if (result.ok) previewCache.delete(payload.token)
-        return result
-      }
+      if (payload?.token) return await applyPreviewToken(payload.token)
       const context = await readSyncContext(deps)
       if (!context.ok) return context
       const response = await transport({ endpoint: context.target, token: context.token, bundle: context.safeBundle })

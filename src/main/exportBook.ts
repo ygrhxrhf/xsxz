@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { extname, join } from 'node:path'
 import JSZip from 'jszip'
 import { getLibraryPath, loadBook, readChapter } from './library'
@@ -106,6 +107,18 @@ ${blocks.join('\n') || '<p></p>'}
 </html>`
 }
 
+/** 原子导出：先写同目录临时文件再改名，失败不留半截文件、也不毁掉旧导出。 */
+async function writeExportAtomic(dest: string, data: string | Buffer): Promise<void> {
+  const staged = `${dest}.${randomUUID()}.tmp`
+  try {
+    await writeFile(staged, data)
+    await rename(staged, dest)
+  } catch (error) {
+    await rm(staged, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
 export async function exportBook(
   bookId: string,
   format: ExportFormat,
@@ -126,12 +139,24 @@ export async function exportBook(
   if (ready.length === 0) return { ok: false, message: '没有可导出的章节' }
 
   const chunks: Array<{ title: string; body: string }> = []
+  const missing: string[] = []
   for (const ch of ready) {
     try {
       const file = await readChapter(bookId, ch.id)
       if (file.body && file.body.trim()) chunks.push({ title: file.title || ch.title, body: file.body })
+      else missing.push(ch.title)
     } catch {
-      /* skip unreadable */
+      missing.push(ch.title)
+    }
+  }
+  // 已就绪章节读不到/正文为空是数据损坏：明确报错点名，不静默缺章报成功，
+  // 也不写出一个看似完整的导出文件误导用户。
+  if (missing.length > 0) {
+    const named = missing.slice(0, 5).join('、')
+    const more = missing.length > 5 ? ` 等 ${missing.length} 章` : ''
+    return {
+      ok: false,
+      message: `导出中止：${missing.length} 章正文缺失或损坏（${named}${more}），请先修复或重新下载这些章节`,
     }
   }
   if (chunks.length === 0) return { ok: false, message: '没有可导出的章节' }
@@ -159,7 +184,7 @@ export async function exportBook(
     }
     const dest = join(dir, `${base}.txt`)
     try {
-      await writeFile(dest, parts.join('\n'), 'utf-8')
+      await writeExportAtomic(dest, parts.join('\n'))
     } catch {
       return { ok: false, message: '导出文件写入失败，请确认目标目录可写后重试' }
     }
@@ -228,6 +253,10 @@ export async function exportBook(
   )
 
   const buf = await zip.generateAsync({ type: 'nodebuffer', mimeType: 'application/epub+zip' })
-  await writeFile(dest, buf)
+  try {
+    await writeExportAtomic(dest, buf)
+  } catch {
+    return { ok: false, message: '导出文件写入失败，请确认目标目录可写后重试' }
+  }
   return { ok: true, path: dest }
 }

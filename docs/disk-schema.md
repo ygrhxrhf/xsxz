@@ -526,7 +526,7 @@
 
 ## 设置
 
-路径：`%APPDATA%/spbf/settings.json`。主进程在读取设置 / `userData` 之前调用 `app.setName('spbf')`，因此 `app.getPath('userData')` 即此目录。不从 `%APPDATA%/小说浏览器` 迁移。
+路径：`%APPDATA%/spbf/settings.json`。损坏的 JSON 状态文件（`settings.json`、每书 `annotations.json`、`site-rules.json`、书库根 `web-annotations.json`、`sync-account.json`）解析失败时改名隔离为 `<原名>.corrupt-<时间>-<随机>` 保留原内容，应用按空数据继续运行，后续保存写新文件、不覆盖隔离副本。主进程在读取设置 / `userData` 之前调用 `app.setName('spbf')`，因此 `app.getPath('userData')` 即此目录。不从 `%APPDATA%/小说浏览器` 迁移。
 
 ```json
 {

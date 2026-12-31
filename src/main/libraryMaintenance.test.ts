@@ -7,6 +7,8 @@ import {
   runAsLibraryRestore,
   tryBeginBookMutation,
   withBookMutationClaim,
+  isLibraryPathSwitching,
+  withLibraryPathSwitch,
   withLibraryWrite,
 } from './libraryMaintenance'
 
@@ -90,5 +92,25 @@ describe('book mutation claim（删除/还原/清空原子占位）', () => {
     } finally {
       release()
     }
+  })
+})
+
+describe('library path switch claim（改路径同步占位）', () => {
+  it('占位同步登记、排队期不放行，切换中删除/备份入口被拒', async () => {
+    let finish!: () => void
+    const switching = withLibraryPathSwitch(() => new Promise<void>((resolve) => { finish = resolve }))
+    expect(isLibraryPathSwitching()).toBe(true)
+    expect(tryBeginBookMutation(() => null)).toEqual({
+      ok: false,
+      message: '书库路径正在切换，请等待完成后再操作',
+    })
+    expect(beginLibraryRestore).toThrow('书库路径正在切换')
+    const second = withLibraryPathSwitch(async () => 'second')
+    expect(isLibraryPathSwitching()).toBe(true)
+    await Promise.resolve()
+    finish()
+    await switching
+    await expect(second).resolves.toBe('second')
+    expect(isLibraryPathSwitching()).toBe(false)
   })
 })
