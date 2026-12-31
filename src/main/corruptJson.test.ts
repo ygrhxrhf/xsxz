@@ -1,9 +1,10 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { quarantineCorruptFile, readJsonWithQuarantine } from './corruptJson'
+import { assertSaveAllowedOverCorrupt, quarantineCorruptFile, readJsonWithQuarantine } from './corruptJson'
+import { atomicWriteText } from './atomicFile'
 
 describe('readJsonWithQuarantine（损坏 JSON 隔离）', () => {
   let dir: string
@@ -37,7 +38,7 @@ describe('readJsonWithQuarantine（损坏 JSON 隔离）', () => {
     // 原内容完整保留在隔离副本里
     expect(await readFile(result.quarantinedTo!, 'utf-8')).toBe('{"apiKeyEnc":"secret-cipher",')
     // 原路径已腾空：下一次保存写新文件，不覆盖坏文件
-    expect(await readdir(dir)).toEqual([result.quarantinedTo!.split('/').pop()])
+    expect(await readdir(dir)).toEqual([basename(result.quarantinedTo!)])
     await writeFile(path, '{"fresh":true}')
     expect(await readFile(result.quarantinedTo!, 'utf-8')).toContain('secret-cipher')
   })
@@ -76,5 +77,27 @@ describe('quarantineCorruptFile 审查修复', () => {
     expect(dest).toBeTruthy()
     expect(await readFile(dest!, 'utf-8')).toBe('{"broken",')
     expect(await readFile(path, 'utf-8')).toBe('{"broken",')
+  })
+
+  it('改名+复制双失败后保存被拒绝，原内容不被覆盖', async () => {
+    const path = join(dir, 'settings.json')
+    await writeFile(path, '{"apiKeyEnc":"secret-cipher",')
+    const dest = await quarantineCorruptFile(path, undefined, {
+      renameFn: async () => {
+        throw new Error('EPERM')
+      },
+      copyFn: async () => {
+        throw new Error('ENOSPC')
+      },
+    })
+    expect(dest).toBeNull()
+    expect(() => assertSaveAllowedOverCorrupt(path)).toThrow('拒绝保存')
+    await expect(atomicWriteText(path, '{"fresh":true}')).rejects.toThrow('拒绝保存')
+    expect(await readFile(path, 'utf-8')).toBe('{"apiKeyEnc":"secret-cipher",')
+    // 文件被修好后重新读到合法 JSON，拦截解除、保存恢复。
+    await writeFile(path, '{"fixed":true}')
+    await expect(readJsonWithQuarantine(path)).resolves.toMatchObject({ status: 'ok' })
+    expect(() => assertSaveAllowedOverCorrupt(path)).not.toThrow()
+    await expect(atomicWriteText(path, '{"fresh":true}')).resolves.toBeUndefined()
   })
 })

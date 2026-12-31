@@ -73,3 +73,138 @@ export function assertZipWithinLimits(
     }
   }
 }
+
+/** JSZip 条目的最小结构面：只用 nodeStream 流式解压，不整份 async 进内存。 */
+export interface StreamableZipEntry {
+  name: string
+  nodeStream(type?: 'nodebuffer'): NodeJS.ReadableStream
+}
+
+export interface ZipReadLimits {
+  maxEntryBytes: number
+  /** 跨条目累计预算（同一 zip 的多次读取共用一份，见 ZipByteBudget）。 */
+  budget?: ZipByteBudget
+  label: string
+}
+
+/**
+ * 解压总量预算：声明大小可伪造，实际字节在流式解压过程中逐块累计，
+ * 超限立刻中止该条目的解压，而不是整份解进内存后才发现。
+ */
+export class ZipByteBudget {
+  private usedBytes = 0
+
+  constructor(
+    private readonly maxTotalBytes: number,
+    private readonly label: string,
+  ) {}
+
+  charge(bytes: number): void {
+    this.usedBytes += bytes
+    if (this.usedBytes > this.maxTotalBytes) {
+      throw new Error(`${this.label}解压总量过大（超过 ${formatMiB(this.maxTotalBytes)}），拒绝解压`)
+    }
+  }
+
+  get used(): number {
+    return this.usedBytes
+  }
+}
+
+/**
+ * 事件驱动消费解压流（JSZip 的 nodeStream 是旧版 readable-stream，
+ * 不支持异步迭代）：逐块累计实际字节，超限立刻 destroy 掐断解压，
+ * onChunk 异步时暂停流做背压，不把剩余字节解出来占内存/磁盘。
+ */
+async function consumeBounded(
+  entry: StreamableZipEntry,
+  limits: ZipReadLimits,
+  onChunk: (chunk: Buffer) => Promise<void> | void,
+): Promise<void> {
+  let entryBytes = 0
+  const stream = entry.nodeStream('nodebuffer') as NodeJS.ReadableStream & {
+    destroy?: (error?: Error) => void
+    pause?: () => void
+    resume?: () => void
+  }
+  await new Promise<void>((resolve, reject) => {
+    let settled = false
+    const fail = (error: unknown): void => {
+      if (settled) return
+      settled = true
+      stream.destroy?.()
+      reject(error instanceof Error ? error : new Error(String(error)))
+    }
+    stream.on('data', (chunk: Buffer | string) => {
+      if (settled) return
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      entryBytes += buf.length
+      if (entryBytes > limits.maxEntryBytes) {
+        fail(
+          new Error(
+            `${limits.label}内文件 ${entry.name} 解压后过大（上限 ${formatMiB(limits.maxEntryBytes)}），拒绝解压`,
+          ),
+        )
+        return
+      }
+      try {
+        limits.budget?.charge(buf.length)
+      } catch (error) {
+        fail(error)
+        return
+      }
+      stream.pause?.()
+      Promise.resolve()
+        .then(() => onChunk(buf))
+        .then(
+          () => {
+            if (!settled) stream.resume?.()
+          },
+          (error: unknown) => fail(error),
+        )
+    })
+    stream.on('end', () => {
+      if (!settled) {
+        settled = true
+        resolve()
+      }
+    })
+    stream.on('error', (error: unknown) => fail(error))
+  })
+}
+
+/** 流式读一个 zip 条目进内存：实际字节逐块累计，超限中途中止。 */
+export async function readZipEntryBounded(entry: StreamableZipEntry, limits: ZipReadLimits): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  await consumeBounded(entry, limits, (chunk) => {
+    chunks.push(chunk)
+  })
+  return Buffer.concat(chunks)
+}
+
+/** 流式把 zip 条目解到磁盘：不整份进内存，超限中止并删掉半截文件。 */
+export async function extractZipEntryBounded(
+  entry: StreamableZipEntry,
+  dest: string,
+  limits: ZipReadLimits,
+): Promise<number> {
+  const { createWriteStream } = await import('node:fs')
+  const { rm } = await import('node:fs/promises')
+  const out = createWriteStream(dest)
+  let written = 0
+  try {
+    await consumeBounded(entry, limits, async (chunk) => {
+      written += chunk.length
+      if (!out.write(chunk)) await new Promise<void>((resolve) => out.once('drain', resolve))
+    })
+    await new Promise<void>((resolve, reject) => {
+      out.once('error', reject)
+      out.end(() => resolve())
+    })
+    return written
+  } catch (error) {
+    out.destroy()
+    await rm(dest, { force: true }).catch(() => {})
+    throw error
+  }
+}

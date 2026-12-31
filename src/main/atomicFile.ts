@@ -2,6 +2,7 @@ import { open, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { withLibraryWrite } from './libraryMaintenance'
+import { assertSaveAllowedOverCorrupt } from './corruptJson'
 
 export interface AtomicWriteOptions {
   signal?: AbortSignal
@@ -53,6 +54,8 @@ export async function atomicWriteText(
   options: AtomicWriteOptions = {},
 ): Promise<void> {
   return withLibraryWrite(async () => {
+    // 损坏文件隔离双失败时拒绝覆盖原内容（见 corruptJson 登记表）。
+    assertSaveAllowedOverCorrupt(filePath)
     const temporaryPath = join(dirname(filePath), `.${basename(filePath)}.${randomUUID()}.tmp`)
     let handle: Awaited<ReturnType<typeof open>> | undefined
     try {

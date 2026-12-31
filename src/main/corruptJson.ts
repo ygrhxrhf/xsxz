@@ -1,4 +1,5 @@
 import { copyFile, readFile, rename, stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 
 /**
@@ -7,6 +8,27 @@ import { createHash, randomUUID } from 'node:crypto'
  * 继续运行，用户（或支持排查）还能从隔离副本里找回原内容。
  * 改名失败只记录不抛错——隔离是兜底，不能让读路径因此整体失败。
  */
+/**
+ * 隔离双失败（改名与复制都失败）的原文件登记表：内容还没保住，
+ * 后续保存绝不许覆盖它。atomicWriteText 写前查这张表并拒绝报错，
+ * 等用户处理（腾空间/解除占用后重启，隔离会重试）或文件被修好。
+ * 键用 resolve 后的绝对路径，Windows 大小写差异由 resolve 规范化盘符。
+ */
+const unquarantinedCorruptPaths = new Set<string>()
+
+function registryKey(path: string): string {
+  const resolved = resolve(path)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+export function assertSaveAllowedOverCorrupt(path: string): void {
+  if (unquarantinedCorruptPaths.has(registryKey(path))) {
+    throw new Error(
+      `文件已损坏且隔离保留失败，为避免覆盖原内容已拒绝保存：${path}。请腾出磁盘空间或解除文件占用后重启应用再试`,
+    )
+  }
+}
+
 interface FileFingerprint {
   hash: string
   ino: number
@@ -48,6 +70,7 @@ export async function quarantineCorruptFile(
   const dest = `${path}.corrupt-${stamp}-${randomUUID().slice(0, 8)}`
   try {
     await (options.renameFn ?? rename)(path, dest)
+    unquarantinedCorruptPaths.delete(registryKey(path))
     console.warn(`损坏的 JSON 文件已隔离保留：${path} -> ${dest}`)
     return dest
   } catch (error) {
@@ -55,9 +78,12 @@ export async function quarantineCorruptFile(
     // 坏内容至少还有一份副本，不静默丢失。
     try {
       await (options.copyFn ?? copyFile)(path, dest)
+      unquarantinedCorruptPaths.delete(registryKey(path))
       console.warn(`损坏的 JSON 文件改名失败，已复制保留：${path} -> ${dest}`)
       return dest
     } catch {
+      // 双失败：原内容还没保住，登记拦截后续保存，绝不让新保存覆盖它。
+      unquarantinedCorruptPaths.add(registryKey(path))
       console.warn(`损坏的 JSON 文件隔离失败（原文件保留不动）：${path}`, error)
       return null
     }
@@ -77,11 +103,16 @@ export async function readJsonWithQuarantine(path: string): Promise<JsonReadResu
   try {
     text = await readFile(path, 'utf-8')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return { status: 'missing' }
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      unquarantinedCorruptPaths.delete(registryKey(path))
+      return { status: 'missing' }
+    }
     throw error
   }
   try {
-    return { status: 'ok', value: JSON.parse(text) as unknown }
+    const value = JSON.parse(text) as unknown
+    unquarantinedCorruptPaths.delete(registryKey(path))
+    return { status: 'ok', value }
   } catch {
     const expected = await fingerprint(path, text)
     const quarantinedTo = await quarantineCorruptFile(path, expected)

@@ -8,6 +8,9 @@ import { getSettings, updateSettings } from './settings'
 import {
   assertZipWithinLimits,
   declaredUncompressedSize,
+  extractZipEntryBounded,
+  readZipEntryBounded,
+  ZipByteBudget,
   MAX_BACKUP_ENTRIES,
   MAX_BACKUP_ENTRY_BYTES,
   MAX_BACKUP_UNCOMPRESSED_BYTES,
@@ -207,7 +210,11 @@ async function verifyArchive(staged: string, files: string[]): Promise<void> {
   await validateContents([...folders], async (key) => {
     const entry = archive.file(key)
     if (!entry) throw Error('备份缺少文件：' + key)
-    return entry.async('string')
+    const data = await readZipEntryBounded(entry, {
+      maxEntryBytes: MAX_BACKUP_ENTRY_BYTES,
+      label: '备份文件',
+    })
+    return data.toString('utf-8')
   }, false)
 }
 
@@ -555,7 +562,8 @@ export async function restoreBackup(
     await mkdir(parent, { recursive: true })
     staged = await mkdtemp(join(parent, '.spbf-restore-'))
     const entries = Object.values(zip.files).filter((file) => !file.dir)
-    let extractedBytes = 0
+    // 实际解压字节流式累计：声明大小可伪造，超限在解压中途中止整单回滚。
+    const budget = new ZipByteBudget(limits.maxTotalBytes, limits.label)
     for (const file of entries) {
       const originalName = 'unsafeOriginalName' in file && typeof file.unsafeOriginalName === 'string'
         ? file.unsafeOriginalName : file.name
@@ -568,16 +576,11 @@ export async function restoreBackup(
       const dest = join(staged, rel)
       await options.beforeExtractWrite?.(rel)
       await mkdir(dirname(dest), { recursive: true })
-      const data = await file.async('nodebuffer')
-      // 声明大小可伪造：按实际解压字节再核单文件与总量，超限整单回滚。
-      if (data.length > limits.maxEntryBytes) {
-        throw new Error(`备份文件内 ${rel} 解压后过大，拒绝恢复`)
-      }
-      extractedBytes += data.length
-      if (extractedBytes > limits.maxTotalBytes) {
-        throw new Error('备份文件解压总量过大，拒绝恢复')
-      }
-      await writeFile(dest, data)
+      await extractZipEntryBounded(file, dest, {
+        maxEntryBytes: limits.maxEntryBytes,
+        budget,
+        label: limits.label,
+      })
     }
     const count = await validateStagedLibrary(staged)
     await mkdir(join(staged, '__tmp__'), { recursive: true })
