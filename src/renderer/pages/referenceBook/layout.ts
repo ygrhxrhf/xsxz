@@ -30,6 +30,8 @@ export interface LayoutConfig {
   family: string
   /** Absent means source quotations inherit the body font. */
   quoteFamily?: string
+  /** False suppresses title/blank front matter for a continuation batch. */
+  frontMatter?: boolean
 }
 
 const CJK_FAMILIES =
@@ -618,8 +620,10 @@ export async function paginate(
     index: pages.length, chapter: 0, chapterTitle: '', lines: [], images: [], rules: [], start: 0, end: 0,
     chapterStart: false, label: '', special,
   })
-  pages.push(front('title'))
-  if (!cfg.singlePage) pages.push(front('blank'))
+  if (cfg.frontMatter !== false) {
+    pages.push(front('title'))
+    if (!cfg.singlePage) pages.push(front('blank'))
+  }
   const contentStart = pages.length
 
   const placeNote = (a: Annotation) => {

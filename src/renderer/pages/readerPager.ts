@@ -235,3 +235,26 @@ export function windowBoundsFor(target: number, total: number, size: number): { 
   start = Math.min(start, total - win)
   return { start, end: start + win }
 }
+
+/**
+ * 从升序的可见段落下标里切出落在 [start, end) 的部分。
+ * 超长章滚动时只处理窗口内下标，不再对整章可见列表做 filter。
+ */
+export function visibleIndexesInRange(
+  indexes: readonly number[],
+  start: number,
+  end: number,
+): number[] {
+  if (!indexes.length || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return []
+  const lowerBound = (target: number): number => {
+    let low = 0
+    let high = indexes.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (indexes[middle]! < target) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+  return indexes.slice(lowerBound(start), lowerBound(end))
+}

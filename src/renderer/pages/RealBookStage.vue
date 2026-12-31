@@ -254,6 +254,8 @@ const emit = defineEmits<{
   (event: 'update:zoom', zoom: number): void
   /** WebGL 开合状态：Reader 底栏据此切换“合上/打开书籍”图标。 */
   (event: 'update:open', open: boolean): void
+  /** WebGL 运行时是否已回退 CSS：Reader 的分批判定要跟实际渲染器走。 */
+  (event: 'update:webgl-failed', failed: boolean): void
   (event: 'update:show-notes', show: boolean): void
   (event: 'edit-note', noteId: string): void
   /** WebGL 跨页选择完成：两端是段落原始下标 + 段内偏移。 */
@@ -811,6 +813,8 @@ function measuredNoteBlocks(): RealBookNoteBlock[] {
 
 /** 参考站分页是异步的：字体分片、图片尺寸和笔记排版都可能等待。 */
 let referencePageToken = 0
+/** 参考分页进行中时旧页表仍在屏上：跨批事件与批注 reveal 都要等新页表落定。 */
+let referenceRebuildPending = false
 
 async function rebuildReferencePages(): Promise<void> {
   if (!fontsPrimed.value) {
@@ -818,11 +822,14 @@ async function rebuildReferencePages(): Promise<void> {
     return
   }
   const token = ++referencePageToken
+  referenceRebuildPending = true
   const previousAnchor = pendingRestore ? null : positionAnchor ?? anchorOf(pages.value[currentPage.value])
   try {
     const { pages: nextPages } = await paginateReferenceChapter({
       chapterTitle: continuousWindow.value ? props.bookTitle || props.chapterTitle : props.chapterTitle,
       chapterOpenings: chapterOpenings.value,
+      // 超长章非首批只是同一章的续排：不再重复书名页、空白页与章题。
+      frontMatter: props.chapterHeading,
       paragraphs: props.paragraphs,
       paragraphIndexes: props.paragraphIndexes,
       notes: props.showNotes ? props.notes : [],
@@ -854,16 +861,23 @@ async function rebuildReferencePages(): Promise<void> {
     }))
     if (pendingRestore) {
       applyRestore()
-    } else if (previousAnchor) {
-      goToAnchor(previousAnchor)
-    } else if (currentPage.value >= pages.value.length) {
-      currentPage.value = Math.max(0, pages.value.length - 1)
+    } else {
+      // 分页是异步的：等待期间读者可能已经翻页，落位要用最新锚点，不能回到起排时那一页。
+      const latestAnchor = positionAnchor ?? previousAnchor
+      if (latestAnchor && (continuousWindow.value || inputIndexOf(latestAnchor.paragraph) >= 0)) {
+        goToAnchor(latestAnchor)
+      } else if (currentPage.value >= pages.value.length) {
+        currentPage.value = Math.max(0, pages.value.length - 1)
+      }
     }
+    referenceRebuildPending = false
     applyReveal()
     emit('update:page-count', pages.value.length)
     emit('update:page', currentPage.value)
   } catch (error) {
     console.error('[realbook] reference pagination failed', error)
+  } finally {
+    if (token === referencePageToken) referenceRebuildPending = false
   }
 }
 
@@ -873,6 +887,7 @@ function rebuildVerticalPages(): void {
     return
   }
   ++referencePageToken
+  referenceRebuildPending = false
   const oldAnchor = pendingRestore ? null : positionAnchor ?? anchorOf(pages.value[currentPage.value])
   try {
     const ctx = document.createElement('canvas').getContext('2d')
@@ -967,6 +982,7 @@ function rebuildPages(): void {
     return
   }
   ++referencePageToken
+  referenceRebuildPending = false
   const previousAnchor = pendingRestore ? null : positionAnchor ?? anchorOf(pages.value[currentPage.value])
   verticalLayout.value = null
   const { contentHeight } = layout.value
@@ -1244,11 +1260,14 @@ function stopFlipAnimation(): void {
  * 分批窗口的末页不是章末，直接发 `next-chapter` 会让读者在章中间跳到下一章。
  */
 function forwardPastLastPage(): void {
+  // 新批还在异步分页时旧页表末页会重复发事件；放行会连跳两批、跳过整段正文。
+  if (pendingRestore || referenceRebuildPending) return
   emit(props.batchTail ? 'batch-forward' : 'next-chapter')
 }
 
 /** 页表翻到首页：分批窗口里往回换一批；第一批到头就什么都不做。 */
 function backwardPastFirstPage(): void {
+  if (pendingRestore || referenceRebuildPending) return
   if (props.batchHead) emit('batch-backward')
 }
 
@@ -1257,6 +1276,7 @@ function backwardPastFirstPage(): void {
  * 否则照旧交给父级换上一章（WebGL 本来就有这个行为，不能顺手删掉）。
  */
 function onWebglPrevChapter(): void {
+  if (pendingRestore || referenceRebuildPending) return
   if (props.batchHead) {
     emit('batch-backward')
     return
@@ -1305,7 +1325,7 @@ function prevPage(): void {
     // 分批窗口的批首不是章首：参考站书体在第一叶往回翻会「合上书」，
     // 而这里后面还有上一批正文，必须换批而不是合书。
     if (props.batchHead && currentPage.value <= 0) {
-      emit('batch-backward')
+      backwardPastFirstPage()
       return
     }
     webglRef.value?.prevPage()
@@ -1389,14 +1409,15 @@ function goToAnchor(anchor: RealBookAnchor | null): void {
 function applyReveal(): void {
   const token = props.revealNoteToken
   if (token <= 0 || token === lastRevealToken) return
-  lastRevealToken = token
   if (!props.showNotes) return
   const note = (verticalBook.value ? props.verticalNotes ?? props.notes : props.notes).find((item) => item.id === props.revealNoteId)
-  if (!note) return
+  // 跨批时新批注 props / 页表可能晚一拍：先不消费 token，等重排完成后 applyReveal 再定位卡片页。
+  if (!note || referenceRebuildPending) return
   const inputIndex = continuousWindow.value
     ? mergedIndexForOriginal(note.paragraph, props.currentChapterId)
     : inputIndexOf(note.paragraph)
   if (inputIndex < 0) return
+  lastRevealToken = token
   const created = paginator.value
   if (created) {
     created.ensureThroughParagraph(inputIndex)
@@ -1601,6 +1622,7 @@ function settlePeelBack(runId: number): void {
 
 function handleWebglUnsupported(): void {
   webglFailed.value = true
+  emit('update:webgl-failed', true)
   stopFlipAnimation()
   if (verticalBook.value) return
   void nextTick(() => {
@@ -1906,6 +1928,7 @@ function texturePageOf(index: number, header = props.chapterTitle): RealBookText
  * 单章一本时只有第 0 段；整本连排时每章各一个（窗口章的 start）。
  */
 const chapterOpenings = computed<Array<{ paragraph: number; title: string }>>(() => {
+  if (!props.chapterHeading) return []
   const win = continuousWindow.value
   if (!win) {
     return props.chapterTitle.trim() ? [{ paragraph: 0, title: props.chapterTitle }] : []
@@ -2122,6 +2145,8 @@ const pageCount = computed(() => pages.value.length)
 const contentPageCount = computed(() => pages.value.filter((page) => !page.special).length)
 const currentLabel = computed(() => {
   const page = pages.value[currentPage.value]
+  // 分批窗口的页数只是当前批的页数，不能冒充整章总页数。
+  if (props.batchHead || props.batchTail) return `第 ${currentPage.value + 1} 页`
   if (page?.label && contentPageCount.value > 0) return `第 ${page.label} / ${contentPageCount.value} 页`
   return `第 ${Math.min(currentPage.value + 1, pageCount.value || 1)} / ${Math.max(1, pageCount.value)} 页`
 })
@@ -2363,6 +2388,7 @@ watch(
 
 watch(() => props.renderer, (renderer) => {
   webglFailed.value = false
+  emit('update:webgl-failed', false)
   webglOpen.value = true
   zoom.value = renderer === 'webgl' ? WEBGL_DEFAULT_ZOOM : 1
   localPitch.value = clampPitch(localPitch.value, pitchLimit.value)
@@ -2479,6 +2505,7 @@ onBeforeUnmount(() => {
   fontReloadTimer = 0
   if (rebuildAfterTurn !== undefined) clearTimeout(rebuildAfterTurn)
   ++referencePageToken
+  referenceRebuildPending = false
   stopFlipAnimation()
   for (const id of [...runTimers.keys()]) clearRunTimer(id)
   if (keydownListener) {
@@ -2648,6 +2675,7 @@ defineExpose({
         :left-page="webglLeftPage"
         :right-page="webglRightPage"
         :right-bound="verticalBook"
+        :batch-head="batchHead"
         :paragraph-text="(index: number) => paragraphs[index]"
         :font-size="layoutFontSize"
         :line-height="lineHeight"

@@ -1,9 +1,10 @@
-// 超长章分批窗口的真机回归（竖排真实书籍）。
+// 超长章分批窗口的真机回归（真实书籍，默认竖排）。
 //
 // 为什么必须有这条：分批窗口是「Reader 只喂一批段落 + 舞台把批首/批尾交回父级」两段代码
 // 拼起来的，单测只能钉住各自的算术与事件，钉不住「真跑起来能不能读到批外、能不能往回翻」。
 //
 // 用法：先 `npm run build`，再 `node scripts/realbook-long-book-e2e.mjs`。
+// 横排 WebGL：`node scripts/realbook-long-book-e2e.mjs --horizontal`。
 // 会在桌面上开一个应用窗口（约一分钟），结束后自动关闭。脚本不读写任何密钥。
 //
 // 覆盖的回归点：
@@ -33,6 +34,8 @@ const check = (label, ok, detail = '') => {
 
 /** 一批的段数，与 `realBookBatchWindow.ts` 的 REALBOOK_BATCH_SIZE 一致。 */
 const BATCH_SIZE = 320
+const ORIENTATION = process.argv.includes('--horizontal') ? 'horizontal' : 'vertical'
+const HORIZONTAL = ORIENTATION === 'horizontal'
 const lib = await mkdtemp(join(tmpdir(), 'spbf-rblong-e2e-lib-'))
 const userData = await mkdtemp(join(tmpdir(), 'spbf-rblong-e2e-user-'))
 const shotDir = join(tmpdir(), 'spbf-rblong-e2e-shots')
@@ -46,7 +49,7 @@ const LONG_PARAS = 900
 const longBody = Array.from(
   { length: LONG_PARAS },
   (_, i) =>
-    `第${i + 1}段：这一章专门用来验超长章的分批窗口。每段写成一句半到两句，让竖排一页落十来段，翻到批尾才看得出换批。`,
+    `第${i + 1}段：这一章专门用来验超长章的分批窗口。每段写成一句半到两句，让一页落十来段，翻到批尾才看得出换批。`,
 ).join('\n\n')
 const shortBody = '短章第一段。\n\n短章第二段。'
 
@@ -120,7 +123,7 @@ await writeFile(
         focusMode: 'off',
         readingMode: 'screen',
         bookView: 'realbook',
-        realBookTextOrientation: 'vertical',
+        realBookTextOrientation: ORIENTATION,
       },
     },
     null,
@@ -252,8 +255,22 @@ try {
     await writeFile(path, Buffer.from(png.data, 'base64'))
     return path
   }
-  /** 舞台的竖排页表探针：这一批覆盖哪些原始段、排了多少页。 */
-  const probe = () => ev(`return window.__rbVertProbe ?? null;`)
+  /** 舞台页表探针：这一批覆盖哪些原始段、排了多少页。 */
+  const probe = () =>
+    HORIZONTAL
+      ? ev(`const batch = window.__rbBatchProbe ?? null;
+          const pages = window.__rbRefPages ?? [];
+          return batch ? {
+            pages: pages.length,
+            paragraphs: batch.end - batch.start,
+            first: batch.start,
+            last: batch.end - 1,
+            anchor: batch.anchor,
+            specials: pages.map((page) => page.special).filter(Boolean),
+            firstSpecial: pages[0]?.special || '',
+            textItems: pages.reduce((sum, page) => sum + page.textItems.reduce((a, b) => a + b, 0), 0),
+          } : null;`)
+      : ev(`return window.__rbVertProbe ?? null;`)
   const label = () => ev(`return document.querySelector('.real-book-page-label')?.textContent || '';`)
 
   await waitFor(`[...document.querySelectorAll('.nav-label')].some((x) => x.textContent === '书库')`, 25000)
@@ -262,12 +279,17 @@ try {
   )
   await waitFor(`document.querySelector('.shelf-recent-card, .book-open-area')`, 12000)
   await click(`document.querySelector('.shelf-recent-card') || document.querySelector('.book-open-area')`)
-  await waitFor(`document.querySelector('.real-book-stage.is-vertical-book')`, 30000)
+  await waitFor(
+    HORIZONTAL
+      ? `document.querySelector('.real-book-stage.is-webgl') && window.__rbBatchProbe?.batched`
+      : `document.querySelector('.real-book-stage.is-vertical-book')`,
+    30000,
+  )
   await sleep(2000)
   await shot('longbook-initial.png')
 
   const first = await probe()
-  check('超长章按竖排页表打开', !!first && first.pages > 0, JSON.stringify(first))
+  check(`超长章按${HORIZONTAL ? '横排 WebGL' : '竖排'}页表打开`, !!first && first.pages > 0, JSON.stringify(first))
   check(
     `只喂一批段落（${BATCH_SIZE} 段），不是整章 ${LONG_PARAS} 段`,
     !!first && first.paragraphs === BATCH_SIZE && first.first === 0,
@@ -278,9 +300,9 @@ try {
   const firstLabel = await label()
   check('分批窗口页码只报当前页，不印总数', /^第\s*\d+\s*页$/.test(firstLabel), firstLabel)
 
-  // 竖排从右往左读：Reader 的竖排快捷键是「← 往后读、→ 往回翻」。
-  const forwardKey = 'ArrowLeft'
-  const backKey = 'ArrowRight'
+  // 竖排从右往左读（← 往后、→ 往回）；横排相反。
+  const forwardKey = HORIZONTAL ? 'ArrowRight' : 'ArrowLeft'
+  const backKey = HORIZONTAL ? 'ArrowLeft' : 'ArrowRight'
   const bookProbe = () => ev(`return window.__rbBookProbe?.() ?? null;`)
   /**
    * 连按几下再等书体整串落定。
@@ -295,14 +317,27 @@ try {
       )
       await sleep(700)
     }
-    await waitFor(`window.__rbBookProbe?.()?.busy !== true`, 30000)
+    // busy 只表示当前纸在飞，舞台小队列里可能还压着反向翻页；必须等队列也空，
+    // 否则上一阶段的回翻会在搜索跳转后继续执行，把新批次又翻回去。
+    let stable = 0
+    for (let waited = 0; waited < 90000 && stable < 2; waited += 1000) {
+      const book = await bookProbe()
+      stable = book && !book.busy && (book.queuedTurns ?? 0) === 0 ? stable + 1 : 0
+      if (stable < 2) await sleep(1000)
+    }
     await sleep(600)
     // 纸面正文层：换批后重排完，当前摊开的两页必须真有字（不能只剩空纸）。
-    // 竖排的正文层是 `.rb-vertical-source-run`，`data-source-paragraph` 是这一段的原始段号。
-    const text = await ev(`return {
-      runs: document.querySelectorAll('.rb-vertical-source-run').length,
-      first: Number(document.querySelector('.rb-vertical-source-run')?.dataset.sourceParagraph ?? -1),
-    };`)
+    // 竖排读 DOM 正文层；横排 WebGL 读参考分页探针与 Reader 的批次锚点。
+    const text = HORIZONTAL
+      ? await ev(`return {
+          runs: (window.__rbRefPages ?? []).reduce(
+            (sum, page) => sum + page.textItems.reduce((a, b) => a + b, 0), 0),
+          first: window.__rbBatchProbe?.anchor ?? -1,
+        };`)
+      : await ev(`return {
+          runs: document.querySelectorAll('.rb-vertical-source-run').length,
+          first: Number(document.querySelector('.rb-vertical-source-run')?.dataset.sourceParagraph ?? -1),
+        };`)
     return { probe: await probe(), book: await bookProbe(), label: await label(), text }
   }
 
@@ -330,6 +365,15 @@ try {
   const afterLabel = forwardRun?.label ?? ''
   check('换批后页码只报当前页', /^第\s*\d+\s*页$/.test(afterLabel), afterLabel)
   check('换批后当前摊开页仍有正文（不是空纸）', (forwardRun?.text?.runs ?? 0) > 0, JSON.stringify(forwardRun?.text))
+  if (HORIZONTAL) {
+    check(
+      '横排非首批不重复书名页/空白前置页',
+      !!forwardRun?.probe &&
+        !forwardRun.probe.specials.includes('title') &&
+        forwardRun.probe.firstSpecial === '',
+      JSON.stringify(forwardRun?.probe),
+    )
+  }
   // 摊开页上的字必须落在这一批的段号区间里：读到批外就是窗口和页表脱节了。
   const inBatch =
     !!forwardRun &&
@@ -379,7 +423,12 @@ try {
   await waitFor(`!!(${drawer})?.querySelector('.n-list-item')`, 20000)
   await click(`(${drawer})?.querySelector('.n-list-item')`)
   // 跳到命中段：批次必须迁到包含第 890 段的窗口（不是整章重排，也不是停在第一批）。
-  const jumped = await waitFor(`(window.__rbVertProbe?.()?.first ?? 0) > 500`, 30000).then(async () => probe())
+  const jumped = await waitFor(
+    HORIZONTAL
+      ? `(window.__rbBatchProbe?.start ?? 0) > 500`
+      : `(window.__rbVertProbe?.first ?? 0) > 500`,
+    30000,
+  ).then(async () => probe())
   check(
     '搜索跳章末：批次迁到包含目标段的窗口',
     !!jumped && jumped.first > 500 && jumped.last === LONG_PARAS - 1,
@@ -387,6 +436,14 @@ try {
   )
   await sleep(1500)
   await shot('longbook-jump.png')
+  // 搜索抽屉开着时方向键归抽屉/输入框所有；先关抽屉并失焦，后面的翻页才走阅读器。
+  await ev(`
+    document.activeElement?.blur?.();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return true;
+  `)
+  await waitFor(`!(${drawer})`, 8000)
+  await sleep(600)
 
   // 最后一窗的末页再往后翻：批尾就是章末，这里必须换章（第二章只有两段）。
   // 判据看章名：换章后舞台进连排窗口，段落数是合并的，用段数判会误判。

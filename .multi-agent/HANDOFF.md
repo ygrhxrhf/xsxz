@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 超长章性能：横排 WebGL 分批 + 经典窗口去全章装饰（2027-01-01，分支 perf/long-chapter-horizontal-batch-20270101）
+
+- 做了：①横排 WebGL 真实书籍超长章（可见段数 > 320）复用竖排 320 段分批窗口，舞台单次最多拿到一批；CSS 横排保持惰性整章分页，WebGL 运行时失败回退 CSS 后自动解除分批；②非首批抑制书名页、空白前置页与注入章题，首批/小章版式不变；③切渲染器/方向刚开启分批时按当前锚点迁批，横排异步分页期间不提前迁窗、旧页表重复跨批事件被闸门挡住，跨批批注 reveal 等新页表落定再定位卡片页；④翻页键收归 Reader 统一处理，WebGL 书体不再重复听键（此前一次按键翻两叶），批首回翻队列不再合书；⑤经典模式去掉整章 `plainDecoratedParas` 预装饰，只装饰渲染窗口，可见下标用二分边界切片；⑥长章 e2e 脚本参数化横排（`npm run e2e:realbook-long-book-horizontal`），等待书体队列真正落定，搜索跳转后先关抽屉再翻页。
+- 已验证证据：`npm run typecheck` 通过；`npm test -- --maxWorkers=2` 297 文件 / 2989 项全过；`npm run lint` 0 error / 146 存量 warning；`npm run format:changed` 通过（12 个改动文件）；`npm run build` 通过；Linux Xvfb 软渲染真实 Electron：横排 `e2e:realbook-long-book-horizontal` 18/18（900 段只喂 320 段、56 页、批尾换批、非首批无书名页/空白前置页、批首换批、搜索跳章末、章末换章、短章不分批、无渲染异常），竖排 `e2e:realbook-long-book` 17/17。
+- 未验证项：Windows 真机 GPU、字体与拖页延迟；分批页码/页脚仍按批内计数（顶栏只报当前页，不报总数），跨批后页码会回退，这是与竖排分批一致的已知口径。
+- 已知边界：Reader 仍整章持有 `chapterBody` 与段落数组，本轮封顶的是舞台分页/页表/纹理源与经典装饰成本；分块读取 IPC 替换整章加载、纯正文纸页流/有限页缓存接线仍未做（源坐标映射、章题、图片、批注、跨批页奇偶问题不变）。
+- 计划见 `.multi-agent/plan/long-chapter-horizontal-batch-20270101.md`（6 项全勾）。历史遗留未勾计划仍会让全局 `npm run plan:status` 非 0，本轮计划本身无未勾项。
+- 下一步第一条命令：`git push -u origin perf/long-chapter-horizontal-batch-20270101`
+
 ## 产品体检剩余项收口续修（2026-12-29，分支 fix/product-review-remainder-20261229）
 
 - 做了：①自动任务全库预算 `settle` 改为“预约时已计入 tokens，结算时替换为实际用量”，未知用量保留估算，`settle`/`release` 幂等，避免重复累加或把失败路径的估算放掉；②自动概览、自动整理、自动语义索引的失败/中断路径统一 `settle` 保守计费；③手动单本生成封面不再受“一键暂停自动 AI 任务”影响，自动补封面仍受暂停与月张数上限约束，设置文案同步；④`sync.apply` / `sync.run` 返回逐项 `items`（设置 / 每条规则 / 阅读数据），写回不完整时保留预览令牌可直接重试；⑤`SyncPanel` 展示成功与失败逐项结果，应用失败时保留预览和重试入口，失败原因单独高亮；⑥文档修正旧设置 `autoBookOverview` 默认值为 `true`，同步接口契约与 agent 能力清单补齐 `items`。
