@@ -529,9 +529,11 @@ export function resetSettingsCacheForTests(): void {
 /**
  * 读代理配置。`passwordConfigured` 只由密文实际可解与否决定——
  * 让渲染层提交的布尔值直接落盘，等于允许伪造「已配密码」。
+ * `subscriptionUrl` 由调用方解密后注入：落盘的 proxy 对象里永远留空，
+ * 明文只经 getSettings 回到可信的渲染端 UI（agent 脱敏与云同步都不带它）。
  */
-function readProxyPrefs(value: unknown, passwordStored: boolean): ProxyPrefs {
-  return { ...normalizeProxyPrefs(value), passwordConfigured: passwordStored }
+function readProxyPrefs(value: unknown, passwordStored: boolean, subscriptionUrl: string): ProxyPrefs {
+  return { ...normalizeProxyPrefs(value), passwordConfigured: passwordStored, subscriptionUrl }
 }
 
 /** 取已保存的代理密码明文，供 session 的认证回调使用；没有则空串。 */
@@ -548,7 +550,51 @@ async function loadRaw(): Promise<Record<string, unknown>> {
   } catch {
     cache = {}
   }
+  await migrateLegacySubscriptionUrl(cache)
   return cache!
+}
+
+/**
+ * 旧版订阅地址明文存在 proxy.subscriptionUrl 里（含节点凭据 token）。
+ * 读到就加密成顶层 proxySubscriptionUrlEnc 并回写，proxy 对象里清掉明文。
+ * 密钥库不可用或写盘失败时保留明文、下次启动再迁——迁移失败不许让设置读不出来，
+ * 也不许把用户填的地址弄丢。
+ */
+async function migrateLegacySubscriptionUrl(raw: Record<string, unknown>): Promise<void> {
+  const proxy = readRecord(raw.proxy)
+  if (typeof proxy.subscriptionUrl !== 'string' || !proxy.subscriptionUrl) return
+  const legacy = normalizeProxyPrefs(proxy).subscriptionUrl
+  const stripPlaintext = (): void => {
+    const { subscriptionUrl: _dropped, ...rest } = proxy
+    raw.proxy = rest
+  }
+  try {
+    if (!legacy) {
+      // 非法地址本来就会被规范化丢弃，直接清掉。
+      stripPlaintext()
+      await saveRaw(raw)
+      return
+    }
+    if (hasEncryptedKey(raw.proxySubscriptionUrlEnc)) {
+      // 已有密文先试解密：解得开明文只是残留，清掉；解不开（换机/密钥库
+      // 重置后旧密文作废）绝不能把唯一可用的明文一起清掉——用明文重新
+      // 加密覆盖坏密文，加密不可用时保留明文等下次启动。
+      const decrypted = await decryptCipher(raw.proxySubscriptionUrlEnc as string)
+      if (!decrypted && !(await encryptionAvailable())) return
+      if (!decrypted) {
+        raw.proxySubscriptionUrlEnc = (await safeStorage.encryptStringAsync(legacy)).toString('base64')
+      }
+      stripPlaintext()
+      await saveRaw(raw)
+      return
+    }
+    if (!(await encryptionAvailable())) return
+    raw.proxySubscriptionUrlEnc = (await safeStorage.encryptStringAsync(legacy)).toString('base64')
+    stripPlaintext()
+    await saveRaw(raw)
+  } catch {
+    // 加密或写盘失败：内存里保持可读状态，下次启动重试迁移。
+  }
 }
 
 async function saveRaw(raw: Record<string, unknown>): Promise<void> {
@@ -557,15 +603,17 @@ async function saveRaw(raw: Record<string, unknown>): Promise<void> {
   cache = raw
 }
 
+async function encryptionAvailable(): Promise<boolean> {
+  try {
+    return await safeStorage.isAsyncEncryptionAvailable()
+  } catch {
+    return false
+  }
+}
+
 /** 密钥库不可用时 Electron 只给一句英文内部错误，这里换成能照做的提示。 */
 async function requireEncryptionAvailable(): Promise<void> {
-  let available = false
-  try {
-    available = await safeStorage.isAsyncEncryptionAvailable()
-  } catch {
-    available = false
-  }
-  if (!available) {
+  if (!(await encryptionAvailable())) {
     throw new Error('无法加密保存 API Key：系统密钥库不可用。Windows 请确认已登录当前账户且凭据管理器可用；Linux 请先安装并解锁 libsecret 钥匙串。')
   }
 }
@@ -613,7 +661,7 @@ export async function getSettings(): Promise<Settings> {
   const appearance = (raw.appearance as Partial<AppearancePrefs>) || {}
   const backup = readRecord(raw.autoBackup)
   // 每把 Key 只解一次：getSettings 在主进程里被高频调用，重复解密会把 DPAPI 往返翻倍。
-  const [apiKeyUsable, embeddingKeyUsable, tierSenseKeyUsable, ttsKeyUsable, tencentMapKeyUsable, coverGenKeyUsable, craftMcpUrlUsable, imaClientUsable, imaKeyUsable] =
+  const [apiKeyUsable, embeddingKeyUsable, tierSenseKeyUsable, ttsKeyUsable, tencentMapKeyUsable, coverGenKeyUsable, craftMcpUrlUsable, imaClientUsable, imaKeyUsable, subscriptionUrl] =
     await Promise.all([
       hasUsableEncryptedKey(raw.apiKeyEnc),
       hasUsableEncryptedKey(raw.embeddingApiKeyEnc),
@@ -624,6 +672,15 @@ export async function getSettings(): Promise<Settings> {
       hasUsableEncryptedKey(raw.craftMcpUrlEnc),
       hasUsableEncryptedKey(raw.imaClientIdEnc),
       hasUsableEncryptedKey(raw.imaApiKeyEnc),
+      // 订阅地址解密回明文只给渲染端 UI 看自己填的地址；旧明文尚未迁移
+      // （密钥库不可用）时兜底读明文，功能不中断。
+      hasEncryptedKey(raw.proxySubscriptionUrlEnc)
+        ? decryptCipher(raw.proxySubscriptionUrlEnc as string).then(
+            // 密文解不开但明文还在（迁移因密钥库不可用未做成）：兜底读明文，
+            // 功能不中断，也不能让用户以为地址被清了。
+            (decrypted) => decrypted || normalizeProxyPrefs(raw.proxy).subscriptionUrl,
+          )
+        : Promise.resolve(normalizeProxyPrefs(raw.proxy).subscriptionUrl),
     ])
   return {
     libraryPath:
@@ -662,7 +719,7 @@ export async function getSettings(): Promise<Settings> {
     browseFavorites: normalizeBrowseFavorites(raw.browseFavorites),    ai: normalizeAiPrefs(raw.ai),
     sync: normalizeSyncScopePrefs(raw.sync),
     downloadPace: readDownloadPace(raw.downloadPace),
-    proxy: readProxyPrefs(raw.proxy, hasEncryptedKey(raw.proxyPasswordEnc)),
+    proxy: readProxyPrefs(raw.proxy, hasEncryptedKey(raw.proxyPasswordEnc), subscriptionUrl),
     autoBackup: {
       destDir: typeof backup.destDir === 'string' ? backup.destDir.trim() : '',
       lastSuccessAt: typeof backup.lastSuccessAt === 'string' ? backup.lastSuccessAt : '',
@@ -868,13 +925,39 @@ export async function updateSettings(update: SettingsUpdate | null | undefined):
   }
   if ('downloadPace' in patch) raw.downloadPace = readDownloadPace(patch.downloadPace)
   if (patch.proxy) {
+    const incoming = readRecord(patch.proxy)
+    const previous = readRecord(raw.proxy)
     const merged = normalizeProxyPrefs({
-      ...readRecord(raw.proxy),
-      ...readRecord(patch.proxy),
+      ...previous,
+      ...incoming,
       // passwordConfigured 由主进程根据密文实际存在与否决定，不接受渲染层伪造
       passwordConfigured: false,
+      // 订阅地址只以顶层密文落盘，proxy 对象里永远留空
+      subscriptionUrl: '',
     })
     raw.proxy = merged
+    if ('subscriptionUrl' in incoming && typeof incoming.subscriptionUrl === 'string') {
+      // 显式提交才动订阅地址：只改 nodeIndex 等字段的保存不许把地址清掉。
+      // 非法地址规范化为空串，与旧行为一致按清除处理。
+      const url = normalizeProxyPrefs({ subscriptionUrl: incoming.subscriptionUrl }).subscriptionUrl
+      if (url) {
+        await requireEncryptionAvailable()
+        raw.proxySubscriptionUrlEnc = (await safeStorage.encryptStringAsync(url)).toString('base64')
+      } else {
+        delete raw.proxySubscriptionUrlEnc
+      }
+    } else {
+      // 旧明文还没迁走（密钥库当时不可用，或已有密文解不开）：本次保存顺手
+      // 用明文（重新）加密，别把地址弄丢；仍加密不了就把明文放回去。
+      const legacy = normalizeProxyPrefs(previous).subscriptionUrl
+      if (legacy && !(await hasUsableEncryptedKey(raw.proxySubscriptionUrlEnc))) {
+        if (await encryptionAvailable()) {
+          raw.proxySubscriptionUrlEnc = (await safeStorage.encryptStringAsync(legacy)).toString('base64')
+        } else {
+          raw.proxy = { ...merged, subscriptionUrl: legacy }
+        }
+      }
+    }
   }
   if (typeof patch.proxyPassword === 'string') {
     if (patch.proxyPassword) {

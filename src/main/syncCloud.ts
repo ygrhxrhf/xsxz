@@ -14,6 +14,7 @@ import type {
 } from '../shared/types'
 import { canonicalizeUrl } from '../shared/urlHash'
 import { isCredentialShapedKey, sanitizeSiteRule } from './ruleMarket'
+import { stripSensitiveSettingPaths } from './sensitiveSettings'
 
 /**
  * 账号与云同步的纯函数层。
@@ -29,6 +30,9 @@ import { isCredentialShapedKey, sanitizeSiteRule } from './ruleMarket'
  * 白名单而不是黑名单：设置文件将来加字段时默认不上云，得显式写进这里。
  * 刻意不含 `libraryPath`（本机路径无同步意义）、`apiKeyConfigured` 一类的
  * 布尔位、`autoBackup`（本机路径）与 `sync`（同步范围是本机隐私选择）。
+ * `proxy` 整字段不进同步：mode/host/订阅地址任一被云端改写都能把全部
+ * 浏览与 AI 流量改道，云端写回不得静默改代理；旧同步包里残留的 proxy
+ * 在 parseSyncBundle 时同样被这里挡掉，不会应用到本机。
  */
 export const SYNC_SETTINGS_WHITELIST = [
   'reader',
@@ -37,7 +41,6 @@ export const SYNC_SETTINGS_WHITELIST = [
   'webReading',
   'downloadPace',
   'browseFavorites',
-  'proxy',
   'ai',
 ] as const
 
@@ -64,7 +67,11 @@ export function stripCredentialFields<T>(value: T): T {
   return out as unknown as T
 }
 
-/** 取设置里属于白名单的字段，再逐个剔凭据。 */
+/**
+ * 取设置里属于白名单的字段，再逐个剔凭据与敏感端点/信任字段。
+ * 上传构造与云端解析共用这一道：旧包里的 proxy / onlineEndpoint /
+ * trustedCustomOrigins 在写回本机之前就被剥掉。
+ */
 export function pickSyncSettings(settings: unknown): Record<string, unknown> {
   const source = settings && typeof settings === 'object' ? (settings as Record<string, unknown>) : {}
   const out: Record<string, unknown> = {}
@@ -74,7 +81,9 @@ export function pickSyncSettings(settings: unknown): Record<string, unknown> {
     if (value === undefined || value === null) continue
     out[field] = stripCredentialFields(value)
   }
-  return out
+  // 端点/信任字段与 agent 桥共用同一份敏感清单（sensitiveSettings），
+  // 上传构造与云端解析都走这里，旧包残留字段写回前被剥掉。
+  return stripSensitiveSettingPaths(out)
 }
 
 /** 站点规则按 host 去重：同 host 只留一条。 */

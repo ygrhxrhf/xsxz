@@ -34,7 +34,11 @@ export interface ProxyPrefs {
   passwordConfigured: boolean
   /** 每行一条不走代理的地址，逗号或换行分隔；支持 `*` 通配与 CIDR。 */
   bypass: string
-  /** 订阅地址；`subscription` 模式必填。 */
+  /**
+   * 订阅地址；`subscription` 模式必填。含节点凭据 token：落盘经 safeStorage
+   * 加密为顶层 `proxySubscriptionUrlEnc`，`settings.json` 的 proxy 对象里留空；
+   * 明文只经 getSettings 回渲染端 UI，agent 返回与云同步包都不带它。
+   */
   subscriptionUrl: string
   /** 上次拉到的订阅正文是否还在（缓存命中与否只影响界面提示）。 */
   subscriptionCached: boolean

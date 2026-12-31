@@ -347,6 +347,50 @@ describe('RealBookWebGLStage', () => {
     app.unmount()
   })
 
+  it('跨书同名图不串缓存：换书后同名图重新按新书加载，失败标记也不跨书', async () => {
+    const requested: FakeImage[] = []
+    class FakeImage {
+      crossOrigin = ''
+      decoding = ''
+      src = ''
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      constructor() { requested.push(this) }
+      removeAttribute() { this.src = '' }
+    }
+    vi.stubGlobal('Image', FakeImage)
+    const page: RealBookTexturePage = {
+      pageNumber: 2,
+      chapterTitle: '第一章',
+      items: [{ kind: 'image', file: 'c0001-1.png', width: 100, height: 50, caption: '插图', displayHeight: 120 }],
+    }
+    const bookId = ref('book-1')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(RealBookWebGLStage, { leftPage: page, rightPage: null, bookId: bookId.value }),
+    })
+    app.mount(host)
+    await nextTick()
+    expect(requested.map((image) => image.src)).toEqual(['spbf-image://i/book-1/c0001-1.png'])
+    // 甲书的图加载失败；换到乙书，同名图不能被甲书的失败标记挡住。
+    requested[0]!.onerror?.()
+    bookId.value = 'book-2'
+    await nextTick()
+    expect(requested.map((image) => image.src)).toEqual([
+      'spbf-image://i/book-1/c0001-1.png',
+      'spbf-image://i/book-2/c0001-1.png',
+    ])
+    // 乙书的图加载成功后切回甲书：甲书仍是失败态，不重复请求；再切乙书命中缓存也不请求。
+    requested[1]!.onload?.()
+    bookId.value = 'book-1'
+    await nextTick()
+    bookId.value = 'book-2'
+    await nextTick()
+    expect(requested).toHaveLength(2)
+    app.unmount()
+  })
+
   it('段内划线底色与「注」点也走 DOM：底色在正文下、注点在正文上', async () => {
     const page: RealBookTexturePage = {
       pageNumber: 3,

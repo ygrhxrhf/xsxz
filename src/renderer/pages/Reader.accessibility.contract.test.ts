@@ -272,8 +272,11 @@ describe('Reader U1.1 re-entry', () => {
     expect(source).toContain('ref="readerRootRef"')
     expect(source).toContain('collapseToolsForEntry')
     expect(source).toContain('shouldResetReaderToolsOnEntry')
-    // 换书也算进入：loadBook 必须在新书上复位，不能沿用上一本展开着的工具层。
-    expect(source).toContain('if (book.value?.id !== bookId) collapseToolsForEntry()')
+    // 换书也算进入：loadBook 必须在新书上复位，不能沿用上一本展开着的工具层；
+    // 全书搜索也随书作废（递增序号，迟到结果不赋值/不跳转）。
+    expect(source).toContain('if (book.value?.id !== bookId) {')
+    expect(source).toContain('collapseToolsForEntry()')
+    expect(source).toContain('searchRunSeq += 1')
     // 不得用定时器或强制重载冒充复位。
     expect(source).not.toContain('location.reload')
   })

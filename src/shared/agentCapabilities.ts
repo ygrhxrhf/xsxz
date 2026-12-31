@@ -1469,8 +1469,10 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key'],
     params: obj(),
     result: 'string（已配置的腾讯地图 Key，未配置为空）',
-    description: '读取设置里保存的腾讯地图 Key。地理编码与地点搜索都依赖它。',
+    description:
+      '不暴露：直接返回 Key 明文，agent 没有读明文凭据的正当用途。替代：settings_get 的 tencentMapKeyConfigured 布尔标记判断是否已配置；地理编码与地点搜索在主进程内用 Key，不需要 agent 拿到。',
     coreToolset: false,
+    exposed: false,
   },
   {
     channel: 'map.getImage',
@@ -1627,7 +1629,8 @@ const SPECS: readonly CapabilitySpec[] = [
     deps: ['key', 'disk'],
     params: obj(),
     result: 'Settings（不含 apiKey 明文，只给 apiKeyConfigured 等布尔标记）',
-    description: '读取应用设置。返回值已由桥接层白名单化：没有明文 Key，也没有任何 *Enc 密文字段。',
+    description:
+      '读取应用设置。返回值已由桥接层脱敏：没有明文 Key、没有任何 *Enc 密文字段，也不含代理订阅地址（subscriptionUrl）。',
     coreToolset: true,
   },
   {
@@ -1636,9 +1639,10 @@ const SPECS: readonly CapabilitySpec[] = [
     tier: 'destructive',
     confirm: 'token',
     deps: ['key', 'disk'],
-    params: openObj('SettingsUpdate 对象；字段同 settings.get（appearance / reader / ai / proxy / downloadPace 等）'),
+    params: openObj('SettingsUpdate 对象；字段同 settings.get（appearance / reader / ai / downloadPace 等），端点/信任/代理字段会被拒绝'),
     result: 'Settings',
-    description: '修改应用设置。可改变 AI 端点、代理与备份配置，影响后续全部行为，必须持 dryRun 令牌；不接受明文 Key。',
+    description:
+      '修改应用设置。可改变备份与下载档位等非敏感配置，影响后续行为，必须持 dryRun 令牌；不接受任何凭据字段（各类 Key、代理密码、Craft MCP 端点等），也不接受端点/信任/代理字段（baseUrl、trustedCustomOrigins、proxy 等只能由用户在界面里改，防两步绕过把已存 Key 发往任意地址）。',
     coreToolset: true,
   },
   {
@@ -2398,13 +2402,14 @@ const SPECS: readonly CapabilitySpec[] = [
     confirm: 'none',
     deps: ['key'],
     params: obj({
-      baseUrl: strOpt('覆盖端点'),
+      baseUrl: strOpt('覆盖端点（仅限已保存端点或用户已信任的 origin，未信任地址会被桥接层拒绝）'),
       model: strOpt('覆盖模型'),
       provider: pickOpt(['deepseek', 'custom'], '覆盖服务商'),
       thinkingEnabled: boolOpt('是否深度思考'),
     }),
     result: '{ ok: true; text: string } 或 { ok: false, message }',
-    description: '发一条最小探活请求验证端点与 Key。设计上由桥接层拒绝调用方传入 apiKey，agent 始终使用已保存的凭据。',
+    description:
+      '发一条最小探活请求验证端点与 Key。桥接层拒绝调用方传入 apiKey，也拒绝未信任的 baseUrl：agent 始终使用已保存的凭据，且只能发往已保存端点或用户已信任的 origin。',
     coreToolset: false,
   },
   {
@@ -2413,10 +2418,10 @@ const SPECS: readonly CapabilitySpec[] = [
     tier: 'read',
     confirm: 'none',
     deps: ['key'],
-    params: obj({ baseUrl: strOpt('临时覆盖模型服务地址；缺省用设置里的') }),
+    params: obj({ baseUrl: strOpt('临时覆盖模型服务地址；缺省用设置里的，未信任的自定义地址会被拒绝') }),
     result: 'AiModelsResult',
     description:
-      '向当前（或临时指定的）OpenAI 兼容端点查询模型列表，供设置页选模型；可用 baseUrl 在保存前先探一个候选地址。',
+      '向当前（或临时指定的）OpenAI 兼容端点查询模型列表，供设置页选模型。端点走与正式请求相同的信任校验：未被用户信任的自定义地址不会收到已保存的 Key。',
     coreToolset: false,
   },
   {

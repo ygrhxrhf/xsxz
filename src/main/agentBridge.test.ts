@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import net from 'node:net'
@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { BridgeDispatchResult } from './agentBridgeCore'
 import { createFrameDecoder, encodeFrame } from './agentBridgeCore'
 import {
+  FORBIDDEN_SETTING_KEYS,
   callCapability,
   installAgentRegistry,
   invokeRegisteredHandler,
@@ -15,6 +16,7 @@ import {
   stopAgentBridge,
 } from './agentBridge'
 import { beginLibraryRestore } from './libraryMaintenance'
+import { resetSettingsCacheForTests } from './settings'
 
 const mocks = vi.hoisted(() => ({ handle: vi.fn(), userDataPath: '' }))
 
@@ -129,14 +131,122 @@ describe('能力分发门槛', () => {
     expect(forPassword).toMatchObject({ ok: false, code: 'BAD_ARGS' })
   })
 
-  it('settings.get 结果脱敏：密文与明文凭据都不返回', async () => {
+  it('settings_set 拒绝封面图 Key、腾讯地图 Key 与 Craft MCP 端点', async () => {
+    for (const field of ['coverGenApiKey', 'tencentMapKey', 'craftMcpUrl']) {
+      const result = await callCapability('settings_set', { [field]: 'x' }, {})
+      expect(result, field).toMatchObject({ ok: false, code: 'BAD_ARGS' })
+    }
+  })
+
+  it('凭据黑名单与 SettingsUpdate 凭据字段联动：新增凭据字段不补黑名单会红', () => {
+    const source = readFileSync(new URL('../shared/types/settings.ts', import.meta.url), 'utf-8')
+    const block = /export interface SettingsUpdate \{([\s\S]*?)\n\}/.exec(source)?.[1] ?? ''
+    const fields = [...block.matchAll(/^\s{2}(\w+)\?:/gm)].map((match) => match[1])
+    expect(fields.length).toBeGreaterThan(10)
+    // 凭据形状字段（*Key / *Password）自动纳入；craftMcpUrl 与 imaClientId 名字不带
+    // Key/Password 后缀但同样是凭据，显式列入。baseUrl 等端点/信任/代理字段
+    // 不在此列，由 sensitiveSettings 清单在 settings_set 处递归拒绝。
+    const credentialFields = fields.filter(
+      (field) => /(?:Key|Password)$/.test(field) || field === 'craftMcpUrl' || field === 'imaClientId',
+    )
+    expect(credentialFields.sort()).toEqual([...FORBIDDEN_SETTING_KEYS].sort())
+  })
+
+  it('ai_test 拒绝未信任 baseUrl 且不触达 handler；已存端点与已信任 origin 放行', async () => {
+    const handler = vi.fn(async () => ({ ok: true, text: 'pong' }))
+    register('ai.test', handler)
+    await writeFile(
+      join(tempDir, 'settings.json'),
+      JSON.stringify({
+        baseUrl: 'https://api.deepseek.com/v1',
+        ai: { trustedCustomOrigins: ['https://trusted.example'] },
+      }),
+      'utf-8',
+    )
+    resetSettingsCacheForTests()
+    try {
+      const evil = await callCapability('ai_test', { baseUrl: 'https://evil.example/v1' }, {})
+      expect(evil).toMatchObject({ ok: false, code: 'BAD_ARGS' })
+      const evilDryRun = await callCapability(
+        'ai_test',
+        { baseUrl: 'https://evil.example/v1' },
+        { dryRun: true },
+      )
+      expect(evilDryRun).toMatchObject({ ok: false, code: 'BAD_ARGS' })
+      const invalid = await callCapability('ai_test', { baseUrl: 'not-a-url' }, {})
+      expect(invalid).toMatchObject({ ok: false, code: 'BAD_ARGS' })
+      expect(handler).not.toHaveBeenCalled()
+
+      const trusted = await callCapability('ai_test', { baseUrl: 'https://trusted.example/v1' }, {})
+      expect(trusted.ok).toBe(true)
+      const stored = await callCapability('ai_test', { baseUrl: 'https://api.deepseek.com/other' }, {})
+      expect(stored.ok).toBe(true)
+      const omitted = await callCapability('ai_test', {}, {})
+      expect(omitted.ok).toBe(true)
+      expect(handler).toHaveBeenCalledTimes(3)
+    } finally {
+      await rm(join(tempDir, 'settings.json'), { force: true })
+      resetSettingsCacheForTests()
+    }
+  })
+
+  it('settings_set 两步绕过被堵：改 baseUrl/自授信任/改代理都拒绝，dryRun 不签令牌', async () => {
+    const settingsHandler = vi.fn(async () => ({ ok: true }))
+    register('settings.set', settingsHandler)
+    const aiHandler = vi.fn(async () => ({ ok: true, text: 'pong' }))
+    register('ai.test', aiHandler)
+    await writeFile(
+      join(tempDir, 'settings.json'),
+      JSON.stringify({ baseUrl: 'https://api.deepseek.com/v1', ai: { trustedCustomOrigins: [] } }),
+      'utf-8',
+    )
+    resetSettingsCacheForTests()
+    try {
+      // 第一步：把端点改成 evil 并自授信任——两条都必须被拒，dryRun 也不签令牌。
+      for (const patch of [
+        { baseUrl: 'https://evil.example/v1' },
+        { ai: { trustedCustomOrigins: ['https://evil.example'] } },
+        { baseUrl: 'https://evil.example/v1', ai: { trustedCustomOrigins: ['https://evil.example'] } },
+        { ai: { tierSense: { baseUrl: 'https://evil.example/v1' } } },
+        { tts: { onlineEndpoint: 'https://evil.example/tts' } },
+        { embedding: { baseUrl: 'https://evil.example/v1' } },
+        { proxy: { mode: 'manual', host: 'evil.example', port: 8080 } },
+        { proxy: { subscriptionUrl: 'https://evil.example/sub' } },
+        { proxy: { nodeIndex: 1 } },
+      ]) {
+        const result = await callCapability('settings_set', patch, {})
+        expect(result, JSON.stringify(patch)).toMatchObject({ ok: false, code: 'BAD_ARGS' })
+        const dry = await callCapability('settings_set', patch, { dryRun: true })
+        expect(dry, JSON.stringify(patch)).toMatchObject({ ok: false, code: 'BAD_ARGS' })
+        expect(dry.confirmToken).toBeUndefined()
+      }
+      // 嵌套藏的凭据字段同样递归拒绝。
+      const nested = await callCapability('settings_set', { ai: { nested: { apiKey: 'sk-smoke' } } }, {})
+      expect(nested).toMatchObject({ ok: false, code: 'BAD_ARGS' })
+      expect(settingsHandler).not.toHaveBeenCalled()
+      // 第二步：设置没被改过，ai_test 指向 evil 仍然被拒、handler 不触达。
+      const evil = await callCapability('ai_test', { baseUrl: 'https://evil.example/v1' }, {})
+      expect(evil).toMatchObject({ ok: false, code: 'BAD_ARGS' })
+      expect(aiHandler).not.toHaveBeenCalled()
+    } finally {
+      await rm(join(tempDir, 'settings.json'), { force: true })
+      resetSettingsCacheForTests()
+    }
+  })
+
+  it('settings.get 结果脱敏：密文、明文凭据与订阅地址都不返回', async () => {
     register(
       'settings.get',
       vi.fn(async () => ({
         apiKeyEnc: 'cipher',
         apiKey: 'plain',
         apiKeyConfigured: true,
-        proxy: { passwordConfigured: true },
+        proxy: {
+          mode: 'subscription',
+          passwordConfigured: true,
+          subscriptionUrl: 'https://sub.example/link?token=secret',
+          subscriptionCached: true,
+        },
         tts: { onlineKeyConfigured: false },
       })),
     )
@@ -144,9 +254,28 @@ describe('能力分发门槛', () => {
     expect(result.ok).toBe(true)
     expect(result.data).toEqual({
       apiKeyConfigured: true,
-      proxy: { passwordConfigured: true },
+      proxy: { mode: 'subscription', passwordConfigured: true, subscriptionCached: true },
       tts: { onlineKeyConfigured: false },
     })
+    expect(JSON.stringify(result.data)).not.toContain('token=secret')
+  })
+
+  it('settings.set 返回值同样脱敏：订阅地址不经写入回包外泄', async () => {
+    register(
+      'settings.set',
+      vi.fn(async () => ({
+        apiKeyConfigured: true,
+        proxy: { mode: 'subscription', subscriptionUrl: 'https://sub.example/link?token=secret' },
+      })),
+    )
+    const plan = await callCapability('settings_set', { downloadPace: 'fast' }, { dryRun: true })
+    const result = await callCapability(
+      'settings_set',
+      { downloadPace: 'fast' },
+      { confirmToken: plan.confirmToken },
+    )
+    expect(result.ok).toBe(true)
+    expect(JSON.stringify(result.data)).not.toContain('token=secret')
   })
 })
 

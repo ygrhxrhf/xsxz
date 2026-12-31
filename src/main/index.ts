@@ -401,6 +401,7 @@ async function configureMirrorRuntime(): Promise<void> {
     // 任务结束后拆掉预取视图，别让一个隐藏渲染进程一直挂着。
     onFinish: () => disposeMirrorPrefetch(),
     startBook: (html, url) => startDownloadFromPage(html, url),
+    isDownloadBusy: () => isDownloadBusy(),
     waitIdle: (sliceMs) => waitForIdleSlice(sliceMs),
     blockedReason: () => getPausedForHuman()?.failCode ?? null,
     cancelBook: (bookId) => cancelDownload(bookId),
@@ -523,6 +524,14 @@ function registerIpc(): void {
       end: () => { activeImports-- },
     },
     getParentWindow: () => mainWindow,
+    // 删除/还原/清空回收站与 AI、导入互斥：复用既有忙判定（aiQueue 在飞 + 导入计数），
+    // 下载忙由书库层 mutation 闸门判定。
+    mutationBusyReason: () =>
+      aiQueue.hasInFlight()
+        ? 'AI 任务进行中，请等待完成后再操作'
+        : activeImports > 0
+          ? '导入进行中，请等待完成后再操作'
+          : null,
   })
 
   // 订阅自动更新与多节点测速（src/main/proxyIpc.ts）：四个频道的形状与

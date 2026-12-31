@@ -395,7 +395,7 @@ export interface AgentCapability {
 |---|---|---|---|---|---|
 | `agentAudit.list` | `agent_audit_list` | 读 | — | disk | 仅返回调用元数据与参数哈希，不含参数值、正文、Key、密文或令牌 |
 | `settings.get` | `settings_get` | 读 | — | key | **永不返回明文 Key**，只给 `apiKeyConfigured`/`apiKeyUnreadable`/`passwordConfigured` |
-| `settings.set` | `settings_set` | 破 | tok | key | 可改 AI 端点、代理、备份与下载档位：影响后续全部行为，故需令牌 |
+| `settings.set` | `settings_set` | 破 | tok | key | 可改备份与下载档位等非敏感设置：影响后续行为，故需令牌；端点/信任/代理字段桥接层拒绝（见 §5.4） |
 | `tts.getPosition` | `tts_get_position` | 读 | — | disk | |
 | `tts.setPosition` | `tts_set_position` | 写 | — | disk | |
 | `tts.synthesize` | `tts_synthesize` | 网 | — | key | 输入 ≤ 500 字；返回本地 MP3 缓存路径，不返回字节流 |
@@ -424,7 +424,7 @@ export interface AgentCapability {
 | 频道 | MCP tool | 类 | 确认 | 依赖 | 说明 |
 |---|---|---|---|---|---|
 | `ai.clean` | `ai_clean` | 费 | dry | key | 返回可应用结果，不直接落盘；确认门禁见 `confirmOverBudget` |
-| `ai.test` | `ai_test` | 费 | — | key | 探活；**桥接层必须剥掉 `apiKey` 参数**（见 §5.4） |
+| `ai.test` | `ai_test` | 费 | — | key | 探活；**桥接层拒绝 `apiKey` 参数与未信任 `baseUrl`**（见 §5.4） |
 | `ai.listModels` | `ai_list_models` | 读 | — | key | 查询端点可用模型；可选 `baseUrl` 在保存前先探候选地址 |
 | `ai.summarizeChapter` | `ai_summarize_chapter` | 费 | dry | key | 需读完本章；写 `ai/summaries.json` |
 | `ai.chapterNote` | `ai_chapter_note` | 费 | dry | key | 可能覆盖手写笔记 → 需 `overwriteUserNote` |
@@ -476,7 +476,7 @@ export interface AgentCapability {
 
 | 频道 | MCP tool | 类 | 确认 | 依赖 | 说明 |
 |---|---|---|---|---|---|
-| `map.getKey` | `map_get_key` | 读 | — | key | 返回已配置的腾讯地图 Key |
+| `map.getKey` | — | 读 | — | key | **不暴露**：直接返回腾讯地图 Key 明文；IPC 保留给渲染端，agent 用 `settings_get` 的 `tencentMapKeyConfigured` 判断是否已配置 |
 | `map.getImage` | `map_get_image` | 读 | — | disk | 读取书籍地图底图的本地地址 |
 | `map.setImage` | `map_set_image` | 写 | dry | disk | 覆盖书籍地图底图，需先 dryRun |
 | `map.searchPlaceCandidates` | `map_search_place_candidates` | 读 | — | key | 同名地点的候选坐标搜索，消耗配额，不落盘 |
@@ -508,7 +508,7 @@ export interface AgentCapability {
 | `ima.testConnection` | `ima_test_connection` | 读 | — | key | 用设置里的凭据做一次不会命中的检索，证明可用 |
 | `ima.listKnowledgeBases` | `ima_list_knowledge_bases` | 读 | — | key | 列出可添加的知识库；凭据不回传 |
 
-**统计**：173 个 handler = 165 个 MCP tool + 8 个不暴露（3 个 `dialog.*`、`library.pickCoverFile`、`library.pickReaderAsset`、`browse.setBounds`、`browse.setVisible`、`browse.zoom`）。
+**统计**：190 个 handler = 180 个 MCP tool + 10 个不暴露（3 个 `dialog.*`、`library.pickCoverFile`、`library.pickReaderAsset`、`browse.setBounds`、`browse.setVisible`、`browse.zoom`、`map.getKey`）。
 
 **本节完整性复核**（对 §4 正文表格，不含 §5.3 与 §7 的交叉引用表）：
 
@@ -580,17 +580,17 @@ per-section: 4.1=19 4.2=7 4.3=3 4.4=25 4.5=4 4.6=8 4.7=10 4.8=3 4.9=4 4.9.1=10 4
 | `ai_clear_chat` | 清空问答历史，不可恢复 |
 | `ai_rebuild_memory` / `ai_rebuild_memory_from` | 覆盖记忆文件，只保留用户手工修正 |
 | `ai_chapter_note`（带 `overwriteUserNote`） | 覆盖读者手写笔记 |
-| `settings_set` | 改 AI 端点/代理会把后续流量导向新目标 |
+| `settings_set` | 改设置会影响后续全部行为（端点/信任/代理字段已在桥接层拒绝，见 §5.4） |
 | `proxy_subscribe` / `proxy_select_node` | 改变全部浏览与下载的出口 |
 | `browse_hide` | 改动页面呈现，需可 `undo` |
 | `annotations_remove` / `web_annotations_remove` / `shelf_remove` / `site_rules_upsert` / `site_rules_remove` | 删除或整条替换用户数据 |
 
 ### 5.4 Key 与凭据
 
-1. `settings_get` 的返回值在桥接层**脱敏**：`sanitizeSettingsPayload` 递归剥掉任何 `*Enc` 密文字段（`apiKeyEnc`、`embeddingApiKeyEnc`、`ttsApiKeyEnc`、`tierSenseApiKeyEnc`、`proxyPasswordEnc`）与明文凭据字段（`apiKey`、`embeddingApiKey`、`ttsApiKey`、`tierSenseApiKey`、`proxyPassword`），其余设置项照常返回，`apiKeyConfigured` / `apiKeyUnreadable` / `tts.onlineKeyConfigured` / `proxy.passwordConfigured` 这类布尔标记用于让 agent 判断"配没配"。密文虽不可直接使用，但没有理由给 agent。
-2. `ai_test` 的 `apiKey` 参数在桥接层**拒绝**（传了就 `BAD_ARGS`）。agent 永远用已保存的 Key。
-3. 代理密码、订阅地址（含节点凭据）不在任何工具返回值里出现，也不写审计日志。
-4. 不提供任何"读明文 Key"的工具，也不提供绕过 `safeStorage` 的路径。
+1. `settings_get` / `settings_set` 的返回值在桥接层**脱敏**：`sanitizeSettingsPayload` 递归剥掉任何 `*Enc` 密文字段与明文凭据字段（`apiKey`、`embeddingApiKey`、`ttsApiKey`、`tierSenseApiKey`、`coverGenApiKey`、`tencentMapKey`、`craftMcpUrl`、`imaClientId`、`imaApiKey`、`proxyPassword`），以及代理订阅地址 `subscriptionUrl`；其余设置项照常返回，`apiKeyConfigured` / `apiKeyUnreadable` / `tts.onlineKeyConfigured` / `proxy.passwordConfigured` 这类布尔标记用于让 agent 判断"配没配"。密文虽不可直接使用，但没有理由给 agent。`settings_set` 同样递归拒绝递交上述凭据字段，黑名单与 `SettingsUpdate` 凭据字段由契约测试联动；端点/信任/代理字段（`baseUrl`、`ai.trustedCustomOrigins`、`ai.tierSense.baseUrl`、`tts.onlineEndpoint`、`embedding.baseUrl`、`coverGen.baseUrl`、`atlasVision.baseUrl` 与整个 `proxy`）同样递归拒绝（dryRun 也不签令牌），清单与云同步剥离共用 `src/main/sensitiveSettings.ts`——否则先改 `baseUrl` 并自授信任、再 `ai_test` 的两步绕过能把已存 Key 发往任意地址。`proxy` 整体拒绝的取舍：agent 不能切代理节点/模式，那是用户在设置页做的事；读当前代理状态仍可经 `settings_get`（订阅地址除外）。
+2. `ai_test` 的 `apiKey` 参数在桥接层**拒绝**（传了就 `BAD_ARGS`），agent 永远用已保存的 Key；`baseUrl` 只接受已保存端点（`settings.baseUrl` 的 origin）或用户已信任的 `ai.trustedCustomOrigins`，未信任地址直接 `BAD_ARGS` 且不发请求——渲染端「测试连接」的临时授权语义不适用于 agent。`ai_list_models` 的 `baseUrl` 走 handler 内的同一信任校验。
+3. 代理密码、订阅地址（含节点凭据）不在任何工具返回值里出现，也不写审计日志。订阅地址落盘经 `safeStorage` 加密（`proxySubscriptionUrlEnc`），只回渲染端可信 UI。
+4. 不提供任何"读明文 Key"的工具（`map.getKey` 不暴露给 agent，IPC 仅供渲染端），也不提供绕过 `safeStorage` 的路径。
 
 ### 5.5 路径参数（已实现）
 

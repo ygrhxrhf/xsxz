@@ -44,6 +44,8 @@ export interface MirrorDeps {
   /** 当前下载是否停在站点墙上等人工处理；有则给出墙的类型。 */
   blockedReason?(): FailCode | null
   cancelBook(bookId: string): void
+  /** 下载侧是否正忙（占位/在跑）：镜像与下载共用隐藏视图，开跑前必须让位。 */
+  isDownloadBusy?(): boolean
   /** 书库里的真值：这本书是否已存在、是否已完整。返回 null 表示没有。 */
   lookupExisting(url: string): Promise<{ bookId: string; complete: boolean } | null>
   /** 预取下一本的书目页；与下载并行，失败不影响主流程。 */
@@ -216,6 +218,8 @@ async function readExisting(url: string, fallback: { bookId: string; complete: b
 export async function startMirror(options: MirrorStartOptions): Promise<{ ok: true; jobId: string } | { ok: false; message: string }> {
   if (!deps) return { ok: false, message: '镜像模块未初始化' }
   if (current?.status === 'running') return { ok: false, message: '已有镜像任务在进行中，请等待完成或取消' }
+  // 同步查忙并在下方同步登记 running：与下载入口的占位之间没有 await 空窗。
+  if (deps.isDownloadBusy?.()) return { ok: false, message: '下载任务进行中，等它结束再镜像' }
   const seedUrl = (options.seedUrl ?? '').trim()
   if (!/^https?:\/\//i.test(seedUrl)) return { ok: false, message: '请先打开一个分类页或作者页' }
   const { maxBooks, maxPages } = clampMirrorOptions(options)

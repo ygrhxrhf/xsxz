@@ -6,6 +6,7 @@ import {
   CORE_CAPABILITIES,
   EXPOSED_CAPABILITIES,
   HIDDEN_CAPABILITIES,
+  capabilityForTool,
   toToolName,
 } from '../shared/agentCapabilities'
 
@@ -97,7 +98,7 @@ describe('agent capability manifest', () => {
     expect(EXPOSED_CAPABILITIES.length + HIDDEN_CAPABILITIES.length).toBe(CAPABILITIES.length)
   })
 
-  it('只有原生对话框与纯呈现频道不暴露', () => {
+  it('只有原生对话框、纯呈现与凭据读取频道不暴露', () => {
     expect(HIDDEN_CAPABILITIES.map((capability) => capability.channel).sort()).toEqual([
       'browse.setBounds',
       'browse.setVisible',
@@ -108,8 +109,12 @@ describe('agent capability manifest', () => {
       'dialog.saveImage',
       'library.pickCoverFile',
       'library.pickReaderAsset',
+      // map.getKey 直接返回腾讯地图 Key 明文：IPC 保留给渲染端，agent 不暴露。
+      'map.getKey',
     ])
-    expect(HIDDEN_CAPABILITIES.length).toBe(9)
+    expect(HIDDEN_CAPABILITIES.length).toBe(10)
+    expect(capabilityForTool('map_get_key')).toBeUndefined()
+    expect(EXPOSED_CAPABILITIES.some((capability) => capability.channel === 'map.getKey')).toBe(false)
   })
 
   it('分级、确认与默认工具集自洽', () => {

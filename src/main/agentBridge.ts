@@ -7,8 +7,12 @@
  *   同一管道名连续 5 次鉴权失败就轮换令牌并重建管道，防暴力猜。
  * - 分发复用既有 ipcMain handler：安装期包一层注册表，handler 体不动，
  *   因此 agent 与界面跑的是同一段业务逻辑。
- * - Key 边界：settings_get 的返回值剥掉所有 *Enc 密文；settings_set 与 ai_test
- *   拒绝携带任何 Key/密码字段。明文 Key 从不出主进程，也不经 MCP 返回。
+ * - Key 边界：settings_get / settings_set 的返回值剥掉所有 *Enc 密文、明文凭据
+ *   与代理订阅地址；settings_set 与 ai_test 递归拒绝携带任何 Key/密码字段，
+ *   settings_set 还拒绝端点/信任/代理字段（sensitiveSettings 清单，与云同步
+ *   共用）——否则先改 baseUrl 并自授信任、再 ai_test 的两步绕过成立；
+ *   ai_test 携带的 baseUrl 必须是已保存端点或用户已信任的 origin，
+ *   已存 Key 不得被调用方发往任意地址。明文 Key 从不出主进程，也不经 MCP 返回。
  */
 
 import { app, ipcMain } from 'electron'
@@ -36,6 +40,8 @@ import { AGENT_JOB_TOOLS, agentJobCancel, agentJobStatus, agentJobTool, agentJob
 import { recordAgentAudit } from './agentAudit'
 import { validateAgentPaths } from './agentPaths'
 import { isLibraryRestoring } from './libraryMaintenance'
+import { getSettings, normalizeCustomOrigin } from './settings'
+import { findSensitiveSettingPath } from './sensitiveSettings'
 
 const AUTH_FAILURE_LIMIT = 5
 const CONFIRM_TOKEN_TTL_MS_DEFAULT = 10 * 60 * 1000
@@ -53,18 +59,31 @@ export function setAgentBridgeTimeoutsForTests(options: {
   if (options.writeQueueWaitMs !== undefined) writeQueueWaitMs = options.writeQueueWaitMs
 }
 
-/** 调用方不得提交的设置字段：Key 与代理密码只能由用户在界面里改。 */
-const FORBIDDEN_SETTING_KEYS = [
+/**
+ * 调用方不得提交的设置字段：一切凭据只能由用户在界面里改。
+ * 与 `SettingsUpdate` 的凭据字段清单由契约测试联动（agentBridge.test.ts）：
+ * 新增 *Key / *Password 字段时不补这里，测试会红。
+ */
+export const FORBIDDEN_SETTING_KEYS = [
   'apiKey',
   'embeddingApiKey',
   'ttsApiKey',
   'tierSenseApiKey',
   'proxyPassword',
-  // 外部服务凭据（Crafty 写入令牌、ima 客户端 ID 与 Key）：设置页保存的口径是
-  // 「UI 里配」，与上面几条一样不允许 agent 通过 settings_set 递交或清除。
+  // 外部服务凭据（封面图 Key、腾讯地图 Key、Craft MCP 端点、ima 客户端 ID 与 Key）：
+  // 设置页保存的口径是「UI 里配」，与上面几条一样不允许 agent 通过 settings_set 递交或清除。
+  'coverGenApiKey',
+  'tencentMapKey',
+  'craftMcpUrl',
   'imaClientId',
   'imaApiKey',
 ]
+
+/**
+ * 返回值脱敏时额外剥掉的字段：订阅地址含节点凭据 token，
+ * 渲染端是可信 UI 可以看自己填的地址，agent 不是。
+ */
+const SENSITIVE_SETTING_KEYS = [...FORBIDDEN_SETTING_KEYS, 'subscriptionUrl']
 
 const handlerRegistry = new Map<string, unknown>()
 const confirmTokens = new Map<string, { tool: string; argsHash: string; expires: number }>()
@@ -137,13 +156,13 @@ function consumeConfirmToken(tool: string, token: string, args: unknown): Confir
   return 'ok'
 }
 
-/** settings.get 的返回值进白名单：密文字段与任何明文凭据字段一律剥掉。 */
+/** settings.get / settings.set 的返回值进白名单：密文、明文凭据与订阅地址一律剥掉。 */
 function sanitizeSettingsPayload(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sanitizeSettingsPayload)
   if (value !== null && typeof value === 'object') {
     const output: Record<string, unknown> = {}
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      if (/Enc$/.test(key) || FORBIDDEN_SETTING_KEYS.includes(key)) continue
+      if (/Enc$/.test(key) || SENSITIVE_SETTING_KEYS.includes(key)) continue
       output[key] = sanitizeSettingsPayload(item)
     }
     return output
@@ -151,11 +170,44 @@ function sanitizeSettingsPayload(value: unknown): unknown {
   return value
 }
 
-function carriesForbiddenCredential(args: Record<string, unknown>): string | null {
-  for (const key of Object.keys(args)) {
+/** 递归找凭据字段：嵌套对象里藏的 Key 同样拒绝，不只看顶层。 */
+function carriesForbiddenCredential(args: unknown): string | null {
+  if (Array.isArray(args)) {
+    for (const item of args) {
+      const hit = carriesForbiddenCredential(item)
+      if (hit) return hit
+    }
+    return null
+  }
+  if (args === null || typeof args !== 'object') return null
+  for (const [key, item] of Object.entries(args as Record<string, unknown>)) {
     if (FORBIDDEN_SETTING_KEYS.includes(key)) return key
+    const hit = carriesForbiddenCredential(item)
+    if (hit) return hit
   }
   return null
+}
+
+/**
+ * ai_test 的 baseUrl 信任校验。
+ *
+ * 渲染端「测试连接」把本次地址当作用户临时授权（aiIpc 里临时加入信任集），
+ * 但 agent 不是用户本人：它只能测已保存端点（settings.baseUrl 的 origin）
+ * 或用户已在设置里信任过的 origin，否则已存 Key 会被发往调用方任意地址盗刷。
+ * 读不到设置时按未信任处理（fail-closed），宁可拒绝也不放行。
+ */
+async function carriesUntrustedAiTestBaseUrl(args: Record<string, unknown>): Promise<boolean> {
+  const baseUrl = typeof args.baseUrl === 'string' ? args.baseUrl.trim() : ''
+  if (!baseUrl) return false
+  const origin = normalizeCustomOrigin(baseUrl)
+  if (!origin) return true
+  try {
+    const settings = await getSettings()
+    if (origin === normalizeCustomOrigin(settings.baseUrl)) return false
+    return !(settings.ai?.trustedCustomOrigins ?? []).includes(origin)
+  } catch {
+    return true
+  }
 }
 
 async function invokeHandler(channel: string, args: unknown): Promise<BridgeDispatchResult> {
@@ -163,7 +215,8 @@ async function invokeHandler(channel: string, args: unknown): Promise<BridgeDisp
   if (!handler) return { ok: false, code: 'NOT_REGISTERED', message: `频道未注册：${channel}` }
   try {
     const data = await (handler as (event: unknown, payload: unknown) => unknown)(STUB_EVENT, args)
-    const payload = channel === 'settings.get' ? sanitizeSettingsPayload(data) : data
+    const payload =
+      channel === 'settings.get' || channel === 'settings.set' ? sanitizeSettingsPayload(data) : data
     return upstreamFailure(payload) ?? { ok: true, data: payload }
   } catch (error) {
     return {
@@ -294,6 +347,14 @@ async function dispatchCapability(
         hint: '去掉 apiKey 字段后重试，将使用已保存的 Key',
       }
     }
+    if (await carriesUntrustedAiTestBaseUrl(argsObject)) {
+      return {
+        ok: false,
+        code: 'BAD_ARGS',
+        message: '不允许通过 agent 把已保存的 Key 发往未信任的 baseUrl；请先在应用设置里配置并信任该地址',
+        hint: '去掉 baseUrl 将使用已保存的端点；新地址请先由用户在设置页测试连接并信任',
+      }
+    }
   }
   if (tool === 'settings_set') {
     const forbidden = carriesForbiddenCredential(argsObject)
@@ -302,6 +363,20 @@ async function dispatchCapability(
         ok: false,
         code: 'BAD_ARGS',
         message: `不允许通过 agent 修改 ${forbidden}；请在应用设置里操作`,
+      }
+    }
+    // 端点/信任/代理字段只能由用户在设置页改：agent 先改 baseUrl 并把
+    // evil origin 写进 trustedCustomOrigins，再 ai_test 就能把已存 Key
+    // 发往 evil（两步绕过）。proxy 整体拒绝的代价是 agent 不能切代理
+    // 节点/模式——那本来就是用户在设置页做的事。dryRun 同样拒绝，
+    // 不给绕过路径签发令牌。
+    const sensitive = findSensitiveSettingPath(argsObject)
+    if (sensitive) {
+      return {
+        ok: false,
+        code: 'BAD_ARGS',
+        message: `不允许通过 agent 修改 ${sensitive}；端点、信任与代理只能在应用设置里操作`,
+        hint: '去掉该字段后重试；新端点请先由用户在设置页配置并信任',
       }
     }
   }

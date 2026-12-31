@@ -604,6 +604,7 @@
 - `browse-state.json` 另存 `readingByUrl`：按 `canonicalizeUrl` 归一后的网页地址映射到阅读模式的 `{ paragraphIndex, scrollRatio, updatedAt }`，最多 200 条（超出按 `updatedAt` 淘汰最旧）。缺这个字段或条目非法时按无位置读取，不影响 `last` 与 `zoomByHost`。
 - 同级 `mirror-state.json` 保存最近一次整站镜像任务（`MirrorProgress`：种子地址、状态、已下/跳过/失败/总数、已扫描页数、发现阶段的书目计划 `plan` 与逐本结果），不属于书库备份。`plan` 让取消或进程中断后能从同一列表页继续；书是否已入库以书库为准，文件里不存「已下过」快照。缺失或损坏时按无历史任务读取，不影响镜像功能；读到遗留的 `running` 时启动阶段降级为 `cancelled` 并标 `interrupted`（界面据 `plan` 与逐本 `results` 决定是否给「继续上次」，该字段只作展示）。写入走原子写：这个文件的唯一用途就是崩溃后续跑，截断的 JSON 等于丢掉整份 `plan`。
 - `settings.json` 的 `webReading` 保存网页阅读模式偏好：`autoSpeed` 为 1–5 的整数（默认 3，越界夹紧、非数值回退默认），`autoPage` 为布尔值（默认 `true`），`columns` 为翻页模式的栏数（`1` 单栏 / `2` 双栏，默认 1；其它值回退 1）。缺失或损坏时补默认，不丢弃其他设置。 `pageMargin` 为页边距档位（`narrow` / `normal` / `wide`，默认 `normal`；非法回退 `normal`），只作用阅读覆层的非分栏排版。
+- 代理订阅地址含节点凭据 token，加密保存在顶层 `proxySubscriptionUrlEnc`（safeStorage base64，未配置则省略）；`proxy` 对象里的 `subscriptionUrl` 落盘留空。旧版明文 `proxy.subscriptionUrl` 读到即迁移加密并回写，密钥库不可用时保留明文等下次启动。订阅地址不进云同步包，agent 返回脱敏剥除，明文只回渲染端 UI。
 - `settings.json` 的 `sync` 保存额外同步范围 `{ progress, bookmarks, annotations }`，三项缺省均为 `true`，逐项只认布尔值、非法回退当前有效值；该字段只留在本机，不进同步包。
 - `autoBackup.destDir` 为空表示关闭；主进程启动时距上次成功满七天则创建 `spbf-auto-*.zip`，仅保留最近五份自动备份。旧设置缺失时按关闭读取。备份包不含设置与 API Key。
 - `autoUpdateCheck` 保存自动追更偏好：`enabled` 默认 `true`，`intervalHours` 为 1–720 的整数小时（默认 24，越界夹紧、非数值回退）。`lastCheckedAt` 为空或时间戳损坏都视为到期，不会永久不再检查；`lastSummary` 是上次检查的中文摘要，供书库页展示。下载任务在跑、书库正在恢复或已有批量检查时不写时间戳，留给下次启动重试。只检查 `importType === 'download'` 且带 `sourceUrl` 的书；检查会把新章直接补下来。

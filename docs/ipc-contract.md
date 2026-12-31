@@ -312,7 +312,7 @@
 | `passwordConfigured` | `boolean` | **只读**，由主进程按密文实际可解与否给出；渲染层提交该字段无效 |
 | `bypass` | `string` | 不走代理的地址，换行 / 逗号 / 分号分隔；主进程恒在前面补 `<local>` |
 
-`SettingsUpdate.proxyPassword` 单独提交明文密码，落盘经 `safeStorage`；空串清除。`settings.get` 永不返回代理密码明文，只给 `passwordConfigured`。
+`SettingsUpdate.proxyPassword` 单独提交明文密码，落盘经 `safeStorage`；空串清除。`settings.get` 永不返回代理密码明文，只给 `passwordConfigured`。`proxy.subscriptionUrl` 同样加密落盘（见下「订阅模式」），显式提交空串清除，只改其它 proxy 字段不清地址。
 
 作用范围是浏览与下载共用的 `persist:novel` 分区（`src/main/proxy.ts` 的 `applyProxyToSession`）：一处设置，浏览能打开的页面下载就走得通。同一份设置也应用到 `defaultSession`：AI / 向量 / TTS / 封面图在主进程用 `net.fetch`（`src/main/aiFetch.ts`）发出，跟随这个会话的代理，因此需要代理才能访问的模型服务与浏览共用同一条出口。应用代理后会调 `closeAllConnections()` 断开在途连接——Chromium 的 `setProxy` 只影响**之后**建立的连接，不断旧连接会出现「改了设置但还要开系统代理才生效」。
 
@@ -350,7 +350,7 @@
 - `src/main/subscription.ts`：纯转换。`decodeSubscriptionBody` 识别 base64 / 明文 / JSON 三种正文；`parseNodeUri` 支持 `vless`（含 REALITY 的 `pbk`/`sid`）、`hysteria2`、`tuic`、`anytls`，其余协议跳过并计数；REALITY **强制**带 `utls`（缺 `fp` 时默认 `chrome`）——sing-box 对 REALITY 客户端要求 uTLS，缺这段会 `FATAL "uTLS is required by reality client"` 拒绝启动（已用 `sing-box check` 实测）；`buildSingBoxConfig` 生成「mixed 入口 + 单节点出站 + direct 兜底」的配置。机场把「剩余流量 / 到期 / 通知」塞成节点的公告行按节点名过滤掉。
 - `src/main/proxyKernel.ts`：内核进程管理。配置写 `userData/proxy-kernel/config.json` 后以 `sing-box run -c` 拉起；只监听 `127.0.0.1`；用「端口是否开始监听」判启动成功，失败时把内核最后几行输出带进错误信息。端口从 20801–20899 里挑空闲的。
 - `src/main/proxyRuntime.ts`：生命周期所有者。解析 → 挑端口 → 拉起 → 把 `persist:novel` 会话指到内核端口（`http://127.0.0.1:<port>` + `<local>` bypass）→ 断旧连接。换节点走「重启内核」，不做热重载。应用退出时必须 `stopSubscriptionProxy()`，否则留下孤儿进程。
-- `ProxyPrefs` 增加 `subscriptionUrl` / `subscriptionCached` / `nodeIndex`。订阅地址只收 `http`/`https`（订阅含节点凭据，允许 `file://` 等于让改 settings.json 的人读本机文件）。
+- `ProxyPrefs` 增加 `subscriptionUrl` / `subscriptionCached` / `nodeIndex`。订阅地址只收 `http`/`https`（订阅含节点凭据，允许 `file://` 等于让改 settings.json 的人读本机文件）。落盘经 `safeStorage` 加密为顶层 `proxySubscriptionUrlEnc`，`settings.json` 的 `proxy` 对象里 `subscriptionUrl` 留空；旧版明文地址读到即自动迁移加密（密钥库不可用时保留明文等下次启动，不丢地址）。明文只经 `settings.get` 回渲染端 UI 看自己填的地址；agent 返回脱敏剥除，云同步包不含。
 
 内核可执行文件**不随安装包分发**。首次连接订阅前，在「网络代理 → 订阅（内置内核）」里点「下载内核」：`proxy.installKernel` 会从官方 GitHub Release 下载对应平台的包，解压出 `sing-box.exe` 放到 `userData/proxy-kernel/`（约 32MB，Windows 为 zip；其它平台目前返回手动安装提示）。之所以只认官方源：代理内核是整条链路的信任根，从第三方镜像拿等于把凭据交给镜像方。内核运行中时安装会被拒绝（Windows 上运行中的 exe 不能替换），需先 `proxy.stopKernel`。`proxy.kernelState` 的 `installed` 表示可执行文件是否已就位，手动放进去的也算。
 
@@ -481,7 +481,7 @@
 - 未登录也能用全部功能；`signedIn` 为 false 时 `sync.run` 返回「未登录」的中文提示，不做静默上传。
 - 项目没有自营同步服务：`endpoint` 必填，必须是 http(s) 绝对地址且不带账号密码；旧版本写入的占位地址 `https://sync.spbf.app` 视为未配置，`sync.run` 返回「同步端点未配置」并提示重新登录。
 - 令牌只存在本机（`safeStorage` 加密，与 `apiKeyEnc` 同一条路径），**不写入同步数据包，也不返回给渲染层**。
-- 同步数据包 `SyncBundle` 必含设置白名单字段与站点规则；任一字段含凭据形状（Key / token / password）时在主进程被剔除。云端返回的设置同样按白名单过滤，`baseUrl` / `model` / `libraryPath` 等白名单外字段不会写回本机。
+- 同步数据包 `SyncBundle` 必含设置白名单字段与站点规则；任一字段含凭据形状（Key / token / password）时在主进程被剔除。云端返回的设置同样按白名单过滤，`baseUrl` / `model` / `libraryPath` 等白名单外字段不会写回本机。`proxy` 整字段不进同步包（订阅地址、代理地址与模式都只留本机，云端写回不得静默改代理；旧包残留的 `proxy` 在解析时剥掉不应用）；白名单内部的 `tts.onlineEndpoint`、`ai.trustedCustomOrigins`、`ai.tierSense.baseUrl` 同样双向剥除——它们与本机 Key 成对，Key 不上云时同步无收益，云端改写却能把 Key 与正文改道。
 - 额外同步范围由 `Settings.sync` 控制：`progress`（本地书阅读进度 + 网页阅读位置）、`bookmarks`（书签）、`annotations`（划线与批注），三项默认开启，可在同步面板逐项关闭；该设置本身是本机隐私选择，不进同步包。关闭的范围既不上传也不写回。
 - `SyncBundle` 额外字段均可选：`progress`（`{ bookId, progress }[]`）、`webProgress`（`{ url, paragraphIndex, scrollRatio, updatedAt }[]`）、`annotations`（`{ bookId, item: Annotation }[]`）、`webAnnotations`（`WebAnnotation[]`）。云端返回的额外数据逐条校验，形状不对的丢弃；合并按 `updatedAt`（旧数据回退 `createdAt`）取较新的一份。
 - 额外数据写回只作用本机已有的书与章节（不凭空造书），标注按 id 合并进各书 `annotations.json`，网页标注合并进 `web-annotations.json`，网页阅读位置合并进 `browse-state.json`。

@@ -33,7 +33,12 @@ import { loadCatalog } from '../readingSession'
 import { exportBook } from '../exportBook'
 import { readReadingStats } from '../readingStats'
 import { getSettings } from '../settings'
-import { isLibraryRestoring } from '../libraryMaintenance'
+import {
+  isBookMutationInProgress,
+  isLibraryRestoring,
+  runAsBookMutation,
+  tryBeginBookMutation,
+} from '../libraryMaintenance'
 import { importReaderAsset, type ReaderAssetKind } from '../library'
 import { wakeSemanticIndex } from '../semanticSearch'
 import { wakeEvidenceIndex } from '../aiEvidenceIndex'
@@ -58,6 +63,8 @@ export interface LibraryIpcDeps {
   }
   /** `library.pickCoverFile` 需要父窗口；无窗口时返回 null。 */
   getParentWindow(): BrowserWindow | null
+  /** AI/导入忙时拒绝删除/还原/清空回收站的中文原因；下载忙由书库层闸门判定。 */
+  mutationBusyReason?(): string | null
 }
 
 /**
@@ -66,7 +73,7 @@ export interface LibraryIpcDeps {
  * `src/preload/ipcContract.test.ts` 同时约束）。
  */
 export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps): void {
-  const { bookOverview, imports, getParentWindow } = deps
+  const { bookOverview, imports, getParentWindow, mutationBusyReason } = deps
 
   register('library.list', async () => {
     const books = await listBooks()
@@ -162,9 +169,20 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
     }
     catch (e: unknown) { return { ok: false, message: String(e) } }
   })
+  // 删除/还原/清空：占位与 AI/导入忙判定在同一同步段完成，AI/导入入口
+  // 查到占位就拒绝启动——不再有「查完忙、await 期间对方启动」的缝隙。
+  async function runBookMutation<T>(work: () => Promise<T>): Promise<T> {
+    const claim = tryBeginBookMutation(mutationBusyReason)
+    if (!claim.ok) throw new Error(claim.message)
+    try {
+      return await runAsBookMutation(work)
+    } finally {
+      claim.release()
+    }
+  }
   register('library.delete', async (_e, { bookId }: { bookId: string }) => {
     try {
-      await deleteBook(bookId)
+      await runBookMutation(() => deleteBook(bookId))
       return { ok: true }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
@@ -180,7 +198,7 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
   })
   register('library.restoreTrash', async (_e, { name }: { name: string }) => {
     try {
-      await restoreFromTrash(name)
+      await runBookMutation(() => restoreFromTrash(name))
       return { ok: true }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
@@ -188,7 +206,7 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
   })
   register('library.purgeTrash', async (_e, payload?: { name?: string }) => {
     try {
-      const purged = await purgeTrash(payload?.name)
+      const purged = await runBookMutation(() => purgeTrash(payload?.name))
       return { ok: true, purged }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
@@ -203,6 +221,11 @@ export function registerLibraryIpc(register: IpcRegistrar, deps: LibraryIpcDeps)
         ? (payload.options as ImportOptions)
         : undefined
       if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
+      // 删除/还原占位与导入登记同同步段互斥：删除先占位时导入拒绝启动，
+      // 不会把刚删的书在导入尾段复活；导入先登记时删除的忙判定会拒绝。
+      if (isBookMutationInProgress()) {
+        return { ok: false, message: '书籍删除/还原进行中，请等待完成后再导入' }
+      }
       // 导入是长任务：重复点击会同时开两个导入，写同一份索引
       if (imports.current() > 0) return { ok: false, message: '已经有一个导入在进行，请等它完成' }
       imports.begin()

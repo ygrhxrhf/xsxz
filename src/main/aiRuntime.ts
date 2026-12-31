@@ -8,6 +8,7 @@
 
 import { configureSemanticQueue } from './semanticSearch'
 import { isDownloadBusy } from './download'
+import { isBookMutationInProgress } from './libraryMaintenance'
 import { assertTrustedAiEndpoint, resolveEffectiveAiProvider } from './settings'
 import { DEFAULT_AI_PREFS, type ExternalSource, type Settings } from '../shared/types'
 import { resolveAiTaskInstruction } from '../shared/aiPrompts'
@@ -85,6 +86,11 @@ export function sendAiQueueCancel(jobId: string): void {
  * 额外带上排队位次，并在排队时立刻补一个 `queued` 阶段，界面才知道该显示「排队中」而不是「卡住」。
  */
 export function aiStart(policy: AiJobPolicy, run: (jobId: string, signal: AbortSignal) => Promise<void>): AiJobStart {
+  // 删除/还原占位与 AI 登记同同步段互斥：删除先占位时 AI 拒绝启动，
+  // 不会写回已删的书；AI 先登记时删除的忙判定会拒绝。
+  if (isBookMutationInProgress()) {
+    return { ok: false, message: '书籍删除/还原进行中，请等待完成后再操作' }
+  }
   const started = aiQueue.start(run, { ...policy, onCancelled: sendAiQueueCancel })
   if (started.queued) sendAiStage(started.jobId, 'queued', queueWaitingText(started.position))
   return { ok: true, jobId: started.jobId, queued: started.queued, position: started.position }
@@ -95,6 +101,9 @@ export function aiExclusive<T>(
   policy: AiJobPolicy,
   run: (signal: AbortSignal, jobId: string) => Promise<T>,
 ): Promise<AiExclusiveResult<T>> {
+  if (isBookMutationInProgress()) {
+    return Promise.resolve({ ok: false, message: '书籍删除/还原进行中，请等待完成后再操作' })
+  }
   return aiQueue.runExclusive(run, policy)
 }
 
