@@ -98,10 +98,16 @@ export function useReaderMarks(deps: ReaderMarksDeps) {
   const wordbookTerms = computed(() => wordbookHighlights.value.slice(0, WORDBOOK_TERM_LIMIT))
   const wordbookTrimmed = computed(() => wordbookHighlights.value.length > wordbookTerms.value.length)
 
+  let reloadSeq = 0
+
   async function reload(): Promise<void> {
     const bookId = deps.bookId()
     if (!bookId) return
+    const seq = ++reloadSeq
     const res = await window.api.annotations.list(bookId)
+    // 竞态守卫：快速连开两本书时，旧书的迟到结果不得覆盖新书批注
+    // （序号防同书多次 reload 乱序，bookId 防换书后旧结果落进新书）。
+    if (seq !== reloadSeq || deps.bookId() !== bookId) return
     if (res.ok) annotations.value = res.items
   }
 

@@ -2,8 +2,9 @@ import { mkdir, readFile, readdir, rm, rename, stat, cp, writeFile } from 'node:
 import type { Dirent } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { atomicWriteText, type AtomicWriteOptions } from './atomicFile'
-import { withLibraryWrite } from './libraryMaintenance'
+import { withBookMutationClaim, withLibraryWrite } from './libraryMaintenance'
 import { runLimited } from './concurrency'
 export { atomicWriteText } from './atomicFile'
 import type {
@@ -204,6 +205,58 @@ function applyOverallStatus(book: Book): void {
 /** Serialize load-modify-save so setProgress cannot revert ready promotion. */
 const bookLocks = new Map<string, Promise<unknown>>()
 
+/**
+ * 删除墓碑：deleteBook 成功后记下 bookId，本进程内后续写（下载/AI/导入的迟到写）
+ * 一律失败，绝不靠 saveBookUnlocked 的 mkdir 把已删的书重建成僵尸书。
+ * 重新建书（createBookFromBootstrap）与回收站还原会清掉墓碑。
+ */
+const deletedBookIds = new Set<string>()
+/** 建书/删除/还原自身要绕过墓碑检查；用上下文标记而不是全局开关，避免并发串话。 */
+const bookMutationContext = new AsyncLocalStorage<boolean>()
+
+export function assertBookAlive(bookId: string): void {
+  if (deletedBookIds.has(bookId) && !bookMutationContext.getStore()) {
+    throw new Error('这本书已删除，操作已取消')
+  }
+}
+
+/**
+ * 删除/还原/清空回收站与下载的互斥闸门：由 download.ts 注册（library 不能反向
+ * import download，会成环）。tryAcquire 原子占位，删除期间下载入口一律被拒，
+ * 反之下载占位/在跑时删除被拒。未注册时（纯书库测试）只靠墓碑与书级锁。
+ */
+export interface BookMutationGate {
+  busyReason(): string | null
+  tryAcquire(): (() => void) | null
+}
+let bookMutationGate: BookMutationGate | null = null
+
+export function setBookMutationGate(gate: BookMutationGate | null): void {
+  bookMutationGate = gate
+}
+
+async function withBookMutation<T>(work: () => Promise<T>): Promise<T> {
+  // 占位与忙判定同同步段（withBookMutationClaim 入口即登记），AI/导入
+  // 入口查到占位就拒绝启动，不再有 check-then-act 缝隙。
+  // 内层 withLibraryWrite 把删除/还原/清空计入维护写：恢复/搬迁的
+  // beginLibraryRestore 在删除进行中会被挡下，恢复进行中删除也会被拒。
+  // 锁顺序：占位 → 下载闸门 → 维护写计数 → 书级锁（withBookLock 内再
+  // 嵌一层 withLibraryWrite 只是计数 +1，不等待，不自等）；rebuildIndex
+  // 在书级锁外跑、其 writeIndex 经 atomicWriteText 嵌套计数，同样不等待。
+  return withBookMutationClaim(undefined, async () => {
+    const gate = bookMutationGate
+    const release = gate?.tryAcquire()
+    if (gate && !release) {
+      throw new Error(gate.busyReason() ?? '下载任务进行中，请等待完成或取消后再操作')
+    }
+    try {
+      return await withLibraryWrite(work)
+    } finally {
+      release?.()
+    }
+  })
+}
+
 /** Per-book serial lock; shared with the annotations store in the same dir. */
 type BodyChangeHook = (bookId: string, chapterId: string, oldBody: string, newBody: string) => Promise<void>
 let bodyChangeHook: BodyChangeHook | null = null
@@ -227,6 +280,8 @@ export async function withBookLock<T>(bookId: string, fn: () => Promise<T>): Pro
     bookLocks.set(bookId, tail)
     await prev.catch(() => {})
     try {
+      // 排队期间书被删：迟到写在这里失败，不重建目录。
+      assertBookAlive(bookId)
       return await fn()
     } finally {
       release()
@@ -298,12 +353,14 @@ async function loadBookUnlocked(bookId: string): Promise<Book> {
 }
 
 async function saveBookUnlocked(book: Book): Promise<void> {
+  assertBookAlive(book.id)
   book.updatedAt = now()
   await mkdir(bookDir(book.id), { recursive: true })
   await atomicWriteText(join(bookDir(book.id), 'book.json'), JSON.stringify(book, null, 2))
 }
 
 async function persistChapterJson(bookId: string, relFile: string, data: ChapterFile): Promise<void> {
+  assertBookAlive(bookId)
   await mkdir(join(bookDir(bookId), 'chapters'), { recursive: true })
   await atomicWriteText(chapterPath(bookId, relFile), JSON.stringify(data, null, 2))
 }
@@ -738,19 +795,37 @@ export async function getBook(bookId: string): Promise<Book> {
 }
 
 export async function deleteBook(bookId: string): Promise<void> {
-  await withLibraryWrite(async () => {
-    const src = bookDir(bookId)
-    try {
-      await stat(join(src, 'book.json'))
-    } catch {
-      await rebuildIndex()
-      return
-    }
-    await mkdir(trashDir(), { recursive: true })
-    const dest = join(trashDir(), `${bookId}-${Date.now()}`)
-    await rename(src, dest)
-    // 增量更新索引：书已不在原目录，从索引里删一条即可，不必整库重扫（大书库省一次全量 loadBook）。
-    await removeIndexItem(bookId)
+  // 与下载互斥（闸门占位）+ 书级锁串行：下载/AI/导入忙时中文拒绝，
+  // 在飞的单次写先完成、排队中的迟到写被墓碑挡下，不生成僵尸书。
+  await withBookMutation(async () => {
+    const needRebuild = await bookMutationContext.run(true, () =>
+      withBookLock(bookId, async () => {
+        const src = bookDir(bookId)
+        try {
+          await stat(join(src, 'book.json'))
+        } catch {
+          deletedBookIds.add(bookId)
+          return true
+        }
+        deletedBookIds.add(bookId)
+        let renamed = false
+        try {
+          await mkdir(trashDir(), { recursive: true })
+          const dest = join(trashDir(), `${bookId}-${Date.now()}`)
+          await rename(src, dest)
+          renamed = true
+          // 增量更新索引：书已不在原目录，从索引里删一条即可，不必整库重扫（大书库省一次全量 loadBook）。
+          await removeIndexItem(bookId)
+        } catch (error) {
+          // 没搬走就别留墓碑：书还在原地，后续写不该被误杀。
+          if (!renamed) deletedBookIds.delete(bookId)
+          throw error
+        }
+        return false
+      }),
+    )
+    // rebuildIndex 会对账逐本拿书级锁，必须在本书锁外跑，否则自等死锁。
+    if (needRebuild) await rebuildIndex()
   })
 }
 
@@ -840,26 +915,38 @@ export async function purgeExpiredTrash(maxAgeDays = TRASH_MAX_AGE_DAYS): Promis
 }
 
 export async function restoreFromTrash(name: string): Promise<void> {
-  await withLibraryWrite(async () => {
-    const safe = safeTrashName(name)
-    if (!safe) throw new Error('回收站条目名不合法')
-    const parts = splitTrashName(safe)
-    if (!parts) throw new Error('回收站条目名不合法')
-    if (await bookExists(parts.bookId)) {
-      throw new Error('书库中已存在这本书，无法还原')
-    }
-    await rename(join(trashDir(), safe), bookDir(parts.bookId))
+  const safe = safeTrashName(name)
+  if (!safe) throw new Error('回收站条目名不合法')
+  const parts = splitTrashName(safe)
+  if (!parts) throw new Error('回收站条目名不合法')
+  await withBookMutation(async () => {
+    await bookMutationContext.run(true, () =>
+      withBookLock(parts.bookId, async () => {
+        if (await bookExists(parts.bookId)) {
+          throw new Error('书库中已存在这本书，无法还原')
+        }
+        await rename(join(trashDir(), safe), bookDir(parts.bookId))
+        deletedBookIds.delete(parts.bookId)
+      }),
+    )
     await rebuildIndex()
   })
 }
 
 export async function purgeTrash(name?: string): Promise<number> {
-  return withLibraryWrite(async () => {
+  return withBookMutation(async () => {
     if (name) {
       const safe = safeTrashName(name)
       if (!safe) throw new Error('回收站条目名不合法')
-      await rm(join(trashDir(), safe), { recursive: true, force: true })
-      return 1
+      const parts = splitTrashName(safe)
+      const purge = async (): Promise<number> => {
+        await rm(join(trashDir(), safe), { recursive: true, force: true })
+        return 1
+      }
+      // 与同 id 的在飞写串行；墓碑不动：书仍是已删除状态（或已重建、与回收站副本无关）。
+      return parts
+        ? bookMutationContext.run(true, () => withBookLock(parts.bookId, purge))
+        : purge()
     }
     let count = 0
     try {
@@ -2081,6 +2168,27 @@ export async function createBookFromBootstrap(opts: {
   chapterUrls?: (string | undefined)[]
   coverUrl?: string
 }): Promise<Book> {
+  // 建书与删除同锁串行：删除先完成则这是重新建书（清墓碑），
+  // 建书先完成则删除搬走的是新书，不会出现半删半建的僵尸目录。
+  return bookMutationContext.run(true, () =>
+    withBookLock(opts.bookId, async () => {
+      deletedBookIds.delete(opts.bookId)
+      return createBookFromBootstrapLocked(opts)
+    }),
+  )
+}
+
+async function createBookFromBootstrapLocked(opts: {
+  bookId: string
+  title: string
+  author: string
+  sourceUrl?: string
+  sourceHost?: string
+  importType: ImportType
+  chapterTitles: string[]
+  chapterUrls?: (string | undefined)[]
+  coverUrl?: string
+}): Promise<Book> {
   const dir = bookDir(opts.bookId)
   await mkdir(join(dir, 'chapters'), { recursive: true })
   await mkdir(join(dir, 'ai'), { recursive: true })
@@ -2112,7 +2220,7 @@ export async function createBookFromBootstrap(opts: {
     chapters,
     progress: null,
   }
-  await saveBook(book)
+  await saveBookUnlocked(book)
   return book
 }
 

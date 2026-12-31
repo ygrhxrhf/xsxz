@@ -23,6 +23,7 @@ import {
   readChapter,
   refreshBookStatus,
   saveBook,
+  setBookMutationGate,
   writeChapterFile,
 } from './library'
 import type {
@@ -58,6 +59,7 @@ import {
   resetHttpStatusObservationForTests,
 } from './httpStatus'
 import { getSettings } from './settings'
+import { createSerialQueue } from './serialQueue'
 import { isLibraryRestoring } from './libraryMaintenance'
 import { auditBook } from './quality'
 import { PAGE_PROBE_SCRIPT, mergePageProbe } from './pageProbe'
@@ -148,6 +150,8 @@ interface ActiveDownload {
   wallRequeues?: Map<string, number>
   /** 终态进度等 book.json 落盘后再发，避免界面收到 done 却刷新到 downloading。 */
   deferTerminal?: boolean
+  /** 本地 IO 错误等硬失败：终态必须是 error，哪怕 failed 计数还没来得及加。 */
+  terminalError?: boolean
 }
 
 type HtmlLoader = (url: string) => Promise<string>
@@ -163,6 +167,38 @@ const cancelWaiters = new Set<() => void>()
 const humanWaiters = new Map<string, Set<() => void>>()
 let checkAllCancelled = false
 let checkAllRunning = false
+let checkAllBookInFlight = false
+/**
+ * 下载入口的原子占位：preview/confirm/checkUpdate/retry/镜像内 startBook 等入口
+ * 在任何 await 之前同步登记，后来者一律中文拒绝。占位覆盖「查忙→登记 active」
+ * 之间的整段空窗（目录加载、合并落盘），任务登记进 active 后由 active 接棒，
+ * 入口 finally 释放占位；异常/取消同样走 finally，绝不留死占位。
+ */
+interface DownloadReservation {
+  kind: string
+  bookId?: string
+  cancelled: boolean
+}
+let reservation: DownloadReservation | null = null
+let externalBusyProbe: (() => boolean) | null = null
+const DOWNLOAD_BUSY_MESSAGE = '已有下载任务在进行中，请等待完成或取消后再试'
+
+function tryReserveDownload(
+  kind: string,
+  bookId?: string,
+  opts?: { allowExternalBusy?: boolean },
+): DownloadReservation | null {
+  if (reservation || active.size > 0 || runningJobs.size > 0) return null
+  // 镜像运行中也算忙（共用隐藏视图）；镜像自己调 startBook 时放行外部探针，
+  // 但仍要占位，挡住镜像与用户入口并发驱动同一 webContents。
+  if (!opts?.allowExternalBusy && externalBusyProbe?.() === true) return null
+  reservation = { kind, bookId, cancelled: false }
+  return reservation
+}
+
+function releaseReservation(held: DownloadReservation): void {
+  if (reservation === held) reservation = null
+}
 let pendingPreview: { token: string; pageUrl: string; createdAt: number; bootstrap: ExtractBootstrap } | null = null
 
 export function chapterNeedsDownload(status: ChapterStatus): boolean {
@@ -194,6 +230,33 @@ function blockedMessage(code: FailCode, unlockReason?: string): string {
 }
 
 const RATE_LIMIT_STOP_MESSAGE = '站点连续限流，已停止本次下载。稍后用「重试失败章」继续。'
+
+/**
+ * 本地 IO 错误分类：磁盘满/无权限这类错误重试多少次都不会好，
+ * 必须立即停任务并报中文原因，绝不能当网络失败重试、更不能写失败占位覆盖已有正文。
+ * 返回 null = 不是本地 IO 错误（网络类走原有重试语义）。
+ */
+export function localIoErrorMessage(error: unknown): string | null {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+    ?? ((error as { cause?: NodeJS.ErrnoException } | null)?.cause?.code)
+  if (!code) return null
+  if (code === 'ENOSPC' || code === 'EDQUOT') {
+    return '磁盘空间不足，已停止下载。请清理磁盘后用「重试失败章」继续，已下载正文未受影响。'
+  }
+  if (code === 'EPERM' || code === 'EACCES' || code === 'EROFS') {
+    return '书库目录无写入权限（或为只读），已停止下载。请检查书库路径权限后重试，已下载正文未受影响。'
+  }
+  if (code === 'ENOTDIR' || code === 'EISDIR' || code === 'EIO' || code === 'ENODEV' || code === 'ENAMETOOLONG') {
+    return `本地文件写入失败（${code}），已停止下载。请检查书库路径后重试，已下载正文未受影响。`
+  }
+  return null
+}
+
+function stopForLocalIo(dl: ActiveDownload, message: string): void {
+  dl.stopped = true
+  dl.terminalError = true
+  dl.lastError = message
+}
 
 /** 章与章之间的固定间隔。未知档位按 standard。 */
 export function chapterGapMs(pace: DownloadPace): number {
@@ -246,6 +309,7 @@ export function checkUpdateFailHint(
 }
 
 function anyActiveCancelled(): boolean {
+  if (reservation?.cancelled) return true
   for (const dl of active.values()) {
     if (dl.cancelled) return true
   }
@@ -296,6 +360,10 @@ export function resetDownloadStateForTests(): void {
   ownerWindow = null
   checkAllCancelled = false
   checkAllRunning = false
+  checkAllBookInFlight = false
+  reservation = null
+  enqueueHiddenLoad = createSerialQueue()
+  viewLoadQueues = new WeakMap()
   domReadyGraceMs = DOM_READY_GRACE_MS
   pendingPreview = null
   externalBusyProbe = null
@@ -334,15 +402,31 @@ export function getPausedForHuman(): DownloadBlocked | null {
  * 探针返回 true 时，下载侧的互斥判定一律当「忙」处理，否则两边会并发驱动同一个
  * webContents，`waitForNavigationSettle` 可能把对方的页面当自己的结果。
  */
-let externalBusyProbe: (() => boolean) | null = null
-
 export function setExternalBusyProbe(probe: (() => boolean) | null): void {
   externalBusyProbe = probe
 }
 
 export function isDownloadBusy(): boolean {
-  return active.size > 0 || runningJobs.size > 0 || checkAllRunning || externalBusyProbe?.() === true
+  return reservation !== null || active.size > 0 || runningJobs.size > 0 || checkAllRunning || externalBusyProbe?.() === true
 }
+
+/** 删除/还原/清空回收站的忙原因：下载占位或在跑任务期间一律拒绝，防僵尸书。 */
+export function downloadBusyReason(): string | null {
+  if (reservation || active.size > 0 || runningJobs.size > 0 || checkAllRunning) {
+    return '下载任务进行中，请等待完成或取消后再操作'
+  }
+  if (externalBusyProbe?.() === true) return '镜像任务进行中，请等待完成或取消后再操作'
+  return null
+}
+
+// 删除/还原/清空回收站走同一把占位：删除期间下载入口被拒，下载期间删除被拒。
+setBookMutationGate({
+  busyReason: downloadBusyReason,
+  tryAcquire: () => {
+    const held = tryReserveDownload('libraryMutation')
+    return held ? () => releaseReservation(held) : null
+  },
+})
 
 export function getHiddenView(): WebContentsView {
   if (!hiddenView || hiddenView.webContents.isDestroyed()) {
@@ -420,7 +504,7 @@ async function loadFailedChapters(bookId: string): Promise<DownloadProgress['fai
 async function emitProgress(bookId: string): Promise<void> {
   const dl = active.get(bookId)
   if (!dl || !ownerWindow) return
-  const finished = dl.cancelled || dl.stopped || dl.done + dl.failed >= dl.total
+  const finished = dl.cancelled || dl.stopped || dl.terminalError === true || dl.done + dl.failed >= dl.total
   const holdTerminal = finished && dl.deferTerminal === true && !dl.cancelled && !dl.pausedForHuman
   const status: DownloadProgress['status'] = dl.cancelled
     ? 'cancelled'
@@ -428,7 +512,7 @@ async function emitProgress(bookId: string): Promise<void> {
       ? 'awaitingHuman'
       : !finished || holdTerminal
         ? 'running'
-        : dl.failed > 0
+        : dl.failed > 0 || dl.terminalError
           ? 'error'
           : 'done'
   const progress: DownloadProgress = {
@@ -799,8 +883,14 @@ async function loadAndGetHtml(view: WebContentsView, url: string, forceView = fa
   const rule = await ruleForPage(url)
   // 挑战页没有正文：水合轮询会白等，所以每次都重新导航读一遍，比硬等更快。
   const loadOnce = async (): Promise<string> => {
+    const beforeUrl = wc.getURL()
     await waitForNavigationSettle(wc, url)
-    await guardHttpStatus(wc.getURL() || url)
+    const landedUrl = wc.getURL()
+    // 串页防线：导航没生效、还停在上一页时，绝不能把旧页 HTML 按目标章落盘。
+    if (!navigationLandedOnTarget(beforeUrl, url, landedUrl)) {
+      throw new Error('页面未导航到目标地址，请重试')
+    }
+    await guardHttpStatus(landedUrl || url)
     if (anyActiveCancelled()) throw new Error('已取消')
     return waitUntilHydrated(() => wc.executeJavaScript('document.documentElement.outerHTML') as Promise<string>, url, {
       rule,
@@ -840,19 +930,50 @@ export function loadAndGetHtmlForTests(view: WebContentsView, url: string): Prom
   return loadAndGetHtml(view, url, true)
 }
 
-/** 给镜像预取用：在调用方自己的隐藏视图里加载页面，复用同一套水合与探测。 */
-export function loadPageHtmlWithView(view: WebContentsView, url: string): Promise<string> {
-  return loadAndGetHtml(view, url)
+/**
+ * 导航落点校验：重定向（登录页、http→https、www 规范化、换域名）是合法落点，
+ * 墙页判定正靠它；只有落点为空白页、或与导航前旧页一模一样且不是目标地址时，
+ * 才判定这次导航没生效（被并发 loadURL 打断的串页正是这个形状）。
+ */
+export function navigationLandedOnTarget(beforeUrl: string, targetUrl: string, landedUrl: string): boolean {
+  if (!landedUrl || landedUrl === 'about:blank') return false
+  if (landedUrl === targetUrl) return true
+  return landedUrl !== beforeUrl
 }
 
-export async function loadPageHtml(url: string): Promise<string> {
-  if (testHtmlLoader) {
-    if (anyActiveCancelled()) throw new Error('已取消')
-    await guardHttpStatus(url)
-    // 夹具路径也要走挑战页重试：否则测试覆盖不到真实链路。
-    return retryIfChallengePage(() => testHtmlLoader!(url), url)
+/**
+ * 隐藏视图页面加载串行队列：一个 webContents 只有一条导航，
+ * 并发 loadURL 会让先发起的那次拿到后一个页面的 DOM 按自己的章落盘。
+ * 所有 loadPageHtml 调用（下载/预览/追更/镜像发现）在此排队，逐个完成。
+ */
+let enqueueHiddenLoad = createSerialQueue()
+let viewLoadQueues = new WeakMap<object, ReturnType<typeof createSerialQueue>>()
+
+/** 给镜像预取用：在调用方自己的隐藏视图里加载页面，复用同一套水合与探测；同一视图串行。 */
+export function loadPageHtmlWithView(view: WebContentsView, url: string): Promise<string> {
+  let enqueue = viewLoadQueues.get(view)
+  if (!enqueue) {
+    enqueue = createSerialQueue()
+    viewLoadQueues.set(view, enqueue)
   }
-  return loadAndGetHtml(getHiddenView(), url)
+  return enqueue(() => loadAndGetHtml(view, url))
+}
+
+export function loadPageHtml(url: string): Promise<string> {
+  return enqueueHiddenLoad(async () => {
+    let html: string
+    if (testHtmlLoader) {
+      if (anyActiveCancelled()) throw new Error('已取消')
+      await guardHttpStatus(url)
+      // 夹具路径也要走挑战页重试：否则测试覆盖不到真实链路。
+      html = await retryIfChallengePage(() => testHtmlLoader!(url), url)
+    } else {
+      html = await loadAndGetHtml(getHiddenView(), url)
+    }
+    // 加载期间被定向取消：HTML 再完整也不许按目标章落盘。
+    if (anyActiveCancelled()) throw new Error('已取消')
+    return html
+  })
 }
 
 const MAX_CHAPTER_IMAGE_BYTES = 8 * 1024 * 1024
@@ -996,35 +1117,37 @@ export async function startDownloadFromPage(
   pageHtml: string,
   pageUrl: string,
 ): Promise<{ ok: boolean; bookId?: string; code?: FailCode; message?: string }> {
-  if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
-  if (active.size > 0) {
-    return { ok: false, message: '已有下载任务在进行中，请等待完成或取消后再试' }
+  // 同步占位（镜像 startBook 也走这里：放行镜像自己的外部忙探针，但仍占位）。
+  const held = tryReserveDownload('startFromPage', undefined, { allowExternalBusy: true })
+  if (!held) return { ok: false, message: DOWNLOAD_BUSY_MESSAGE }
+  try {
+    if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
+    if (!pageUrl || pageUrl === 'about:blank') {
+      return { ok: false, code: 'UnknownPage', message: '请先打开一本书的目录页或章节页' }
+    }
+    return await startFromExtractedHtml(pageHtml, pageUrl)
+  } finally {
+    releaseReservation(held)
   }
-
-  if (!pageUrl || pageUrl === 'about:blank') {
-    return { ok: false, code: 'UnknownPage', message: '请先打开一本书的目录页或章节页' }
-  }
-
-  return startFromExtractedHtml(pageHtml, pageUrl)
 }
 
 export async function startDownload(): Promise<{ ok: boolean; bookId?: string; code?: FailCode; message?: string }> {
-  if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
-  if (active.size > 0) {
-    return { ok: false, message: '已有下载任务在进行中，请等待完成或取消后再试' }
+  const held = tryReserveDownload('start')
+  if (!held) return { ok: false, message: DOWNLOAD_BUSY_MESSAGE }
+  try {
+    if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
+    if (!browseView || browseView.webContents.isDestroyed()) {
+      return { ok: false, code: 'NavFailed', message: '无法获取当前页面' }
+    }
+    const pageUrl = browseView.webContents.getURL()
+    if (!pageUrl || pageUrl === 'about:blank') {
+      return { ok: false, code: 'UnknownPage', message: '请先打开一本书的目录页或章节页' }
+    }
+    const pageHtml = await browseView.webContents.executeJavaScript('document.documentElement.outerHTML')
+    return await startFromExtractedHtml(pageHtml, pageUrl)
+  } finally {
+    releaseReservation(held)
   }
-
-  if (!browseView || browseView.webContents.isDestroyed()) {
-    return { ok: false, code: 'NavFailed', message: '无法获取当前页面' }
-  }
-
-  const pageUrl = browseView.webContents.getURL()
-  if (!pageUrl || pageUrl === 'about:blank') {
-    return { ok: false, code: 'UnknownPage', message: '请先打开一本书的目录页或章节页' }
-  }
-
-  const pageHtml = await browseView.webContents.executeJavaScript('document.documentElement.outerHTML')
-  return startFromExtractedHtml(pageHtml, pageUrl)
 }
 
 /** 识别当前页和样本，不创建书籍。确认令牌只在当前浏览页有效。 */
@@ -1051,8 +1174,23 @@ function previewFailure(
 export async function previewDownload(): Promise<
   { ok: true; preview: DownloadPreview } | { ok: false; code?: FailCode; message: string; pageKind?: PreviewPageKind }
 > {
+  // 预览也要占位：它会驱动隐藏视图加载目录/样本章，不能与下载并发串页。
+  const held = tryReserveDownload('preview')
+  if (!held) return { ok: false, message: '书库或下载任务正忙，请稍后再试' }
+  try {
+    return await previewDownloadReserved(held)
+  } finally {
+    releaseReservation(held)
+  }
+}
+
+async function previewDownloadReserved(
+  held: DownloadReservation,
+): Promise<
+  { ok: true; preview: DownloadPreview } | { ok: false; code?: FailCode; message: string; pageKind?: PreviewPageKind }
+> {
   pendingPreview = null
-  if (isLibraryRestoring() || isDownloadBusy()) return { ok: false, message: '书库或下载任务正忙，请稍后再试' }
+  if (isLibraryRestoring()) return { ok: false, message: '书库或下载任务正忙，请稍后再试' }
   const wc = browseView?.webContents
   if (!wc || wc.isDestroyed()) return { ok: false, code: 'NavFailed', message: '无法获取当前页面' }
   const pageUrl = wc.getURL()
@@ -1101,6 +1239,7 @@ export async function previewDownload(): Promise<
       sampleError = error instanceof Error ? error.message : '样本正文加载失败'
     }
   }
+  if (held.cancelled) return { ok: false, message: '已取消' }
   if (wc.isDestroyed() || wc.getURL() !== pageUrl) return { ok: false, message: '网页已切换，请重新预览' }
   const token = randomUUID()
   pendingPreview = { token, pageUrl, createdAt: Date.now(), bootstrap }
@@ -1115,20 +1254,38 @@ export async function previewDownload(): Promise<
 export async function confirmDownload(token: string): Promise<
   { ok: true; bookId: string } | { ok: false; message: string }
 > {
-  const preview = pendingPreview
-  pendingPreview = null
-  if (!preview || preview.token !== token || Date.now() - preview.createdAt > 10 * 60_000) {
-    return { ok: false, message: '预览已过期，请重新预览' }
+  const held = tryReserveDownload('confirm')
+  if (!held) return { ok: false, message: DOWNLOAD_BUSY_MESSAGE }
+  try {
+    const preview = pendingPreview
+    pendingPreview = null
+    if (!preview || preview.token !== token || Date.now() - preview.createdAt > 10 * 60_000) {
+      return { ok: false, message: '预览已过期，请重新预览' }
+    }
+    if (browseView?.webContents.isDestroyed() || browseView?.webContents.getURL() !== preview.pageUrl) {
+      return { ok: false, message: '网页已切换，请重新预览' }
+    }
+    const started = await beginDownloadFromBootstrap(preview.bootstrap, preview.pageUrl)
+    return started.ok ? started : { ok: false, message: started.message || '下载失败，请重新预览' }
+  } finally {
+    releaseReservation(held)
   }
-  if (browseView?.webContents.isDestroyed() || browseView?.webContents.getURL() !== preview.pageUrl) {
-    return { ok: false, message: '网页已切换，请重新预览' }
-  }
-  const started = await beginDownloadFromBootstrap(preview.bootstrap, preview.pageUrl)
-  return started.ok ? started : { ok: false, message: started.message || '下载失败，请重新预览' }
 }
 
 /** 对未保存的选择器试运行；当前浏览页与样本章均不落盘。 */
 export async function previewCurrentSiteRule(rule: SiteRule): Promise<
+  { ok: true; preview: SiteRulePreview } | { ok: false; message: string }
+> {
+  const held = tryReserveDownload('previewSiteRule')
+  if (!held) return { ok: false, message: DOWNLOAD_BUSY_MESSAGE }
+  try {
+    return await previewCurrentSiteRuleReserved(rule)
+  } finally {
+    releaseReservation(held)
+  }
+}
+
+async function previewCurrentSiteRuleReserved(rule: SiteRule): Promise<
   { ok: true; preview: SiteRulePreview } | { ok: false; message: string }
 > {
   const wc = browseView?.webContents
@@ -1176,9 +1333,22 @@ async function beginDownloadFromBootstrap(
   bs: ExtractBootstrap,
   pageUrl: string,
 ): Promise<{ ok: true; bookId: string } | { ok: false; bookId?: string; code?: FailCode; message?: string }> {
+  try {
+    return await beginDownloadFromBootstrapInner(bs, pageUrl)
+  } catch (error) {
+    const io = localIoErrorMessage(error)
+    if (io) return { ok: false, message: io }
+    throw error
+  }
+}
+
+async function beginDownloadFromBootstrapInner(
+  bs: ExtractBootstrap,
+  pageUrl: string,
+): Promise<{ ok: true; bookId: string } | { ok: false; bookId?: string; code?: FailCode; message?: string }> {
   if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
   if (active.size > 0) {
-    return { ok: false, message: '已有下载任务在进行中，请等待完成或取消后再试' }
+    return { ok: false, message: DOWNLOAD_BUSY_MESSAGE }
   }
 
   const identity = identityFromPage(pageUrl, bs)
@@ -1216,6 +1386,10 @@ async function beginDownloadFromBootstrap(
     }
   }
 
+  if (reservation?.cancelled) {
+    await refreshBookStatus(bookId).catch(() => {})
+    return { ok: false, bookId, message: '已取消' }
+  }
   const dl: ActiveDownload = {
     bookId,
     title: book.title || bs.bookTitle,
@@ -1239,18 +1413,32 @@ async function downloadChapters(bookId: string): Promise<void> {
 
   try {
     await runChapterDownloads(bookId, dl)
+  } catch (error) {
+    // 未预期抛出（本地 IO、书被删等）也要落到 error 终态，不能静默吞掉。
+    if (!dl.cancelled) {
+      dl.stopped = true
+      dl.terminalError = true
+      dl.lastError ??= localIoErrorMessage(error)
+        ?? (error instanceof Error ? error.message : '下载失败，请重试')
+    }
   } finally {
     // 循环里的任何抛出（重试退避期间点「取消」就是其中一条）都必须走完收尾：
-    // 否则 active 永不清空，后续所有下载都会被 active.size > 0 的闸门挡到重启。
+    // 否则 active 永不清空，后续所有下载都会被占位闸门挡到重启。
     dl.currentTitle = undefined
+    dl.deferTerminal = false
     try {
       if (dl.cancelled || dl.stopped) {
         await refreshBookStatus(bookId, 'partial')
       } else {
         await refreshBookStatus(bookId)
       }
-      dl.deferTerminal = false
+    } catch {
+      // 状态刷新本身也可能 IO 失败：不挡终态进度，原始错误已在 lastError 里。
+    }
+    try {
       await emitProgress(bookId)
+    } catch {
+      // 终态发送失败不吞原始错误语义（lastError 已定），也不挡 active 清理。
     } finally {
       active.delete(bookId)
     }
@@ -1274,7 +1462,7 @@ async function runChapterDownloads(bookId: string, dl: ActiveDownload): Promise<
 
 async function downloadPass(bookId: string, chapters: ChapterMeta[], dl: ActiveDownload): Promise<void> {
   for (const ch of chapters) {
-    if (dl.cancelled) return
+    if (dl.cancelled || dl.stopped) return
     if (!chapterNeedsDownload(ch.status)) continue
 
     dl.currentTitle = ch.title
@@ -1302,6 +1490,7 @@ async function downloadPass(bookId: string, chapters: ChapterMeta[], dl: ActiveD
     }
 
     await emitProgress(bookId)
+    if (dl.stopped) return
 
     // 同类墙连撞够多才判定整站性质：停在这一章等用户本人在浏览页处理，不再逐章硬撞。
     if (wallCode && (dl.wallStreak ?? 0) >= WALL_PAUSE_STREAK && !dl.cancelled) {
@@ -1477,9 +1666,7 @@ async function attemptChapter(bookId: string, ch: ChapterMeta, dl: ActiveDownloa
   const chapterUrl = ch.url
   if (!chapterUrl) {
     const message = failMessage('CatalogNotFound', '章节没有地址')
-    dl.failed++
-    dl.lastError = message
-    await writeFailedPlaceholder(bookId, ch.id, ch.title, undefined, 'CatalogNotFound', message)
+    await failChapter(bookId, ch, '', 'CatalogNotFound', message, dl)
     await emitProgress(bookId)
     return 'CatalogNotFound'
   }
@@ -1592,6 +1779,13 @@ async function attemptChapter(bookId: string, ch: ChapterMeta, dl: ActiveDownloa
       await interruptibleDelay(chapterRetryDelayMs(attempt))
     } catch (e: unknown) {
       if (isCancelledError(e) || dl.cancelled) break
+      const io = localIoErrorMessage(e)
+      if (io) {
+        // 本地 IO 错误：立即停任务，绝不重试、绝不写失败占位覆盖已有正文。
+        dl.failed++
+        stopForLocalIo(dl, io)
+        return undefined
+      }
       lastCode = e instanceof HttpStatusError ? e.code : 'NavFailed'
       lastMsg = failMessage(lastCode, e instanceof Error ? e.message : String(e))
       if (!chapterWillRetry(lastCode, attempt, maxTries)) {
@@ -1625,7 +1819,14 @@ async function failChapter(
 ): Promise<void> {
   dl.failed++
   dl.lastError = failMessageText
-  await writeFailedPlaceholder(bookId, ch.id, ch.title, url, failCode, failMessageText)
+  try {
+    await writeFailedPlaceholder(bookId, ch.id, ch.title, url || undefined, failCode, failMessageText)
+  } catch (error) {
+    const io = localIoErrorMessage(error)
+    if (!io) throw error
+    // 占位都写不进去说明磁盘/权限已坏：停任务报中文原因，已有正文保持原样。
+    stopForLocalIo(dl, io)
+  }
 }
 
 async function writeFailedPlaceholder(
@@ -1650,9 +1851,16 @@ async function writeFailedPlaceholder(
 export function cancelDownload(bookId?: string): void {
   if (bookId) {
     const dl = active.get(bookId)
+    const held = reservation?.bookId === bookId ? reservation : null
+    // 定向取消：目标不在跑就什么都不做，绝不打断当前任务或镜像的页面加载。
+    if (!dl && !held) return
     if (dl) dl.cancelled = true
+    if (held) held.cancelled = true
   } else {
+    // 无 bookId 只取消当前唯一任务（占位保证至多一个）；无任务时仍打断
+    // 隐藏视图加载，供关窗/取消批量检查收尾镜像发现阶段。
     for (const dl of active.values()) dl.cancelled = true
+    if (reservation) reservation.cancelled = true
   }
   notifyLoadCancelled()
 }
@@ -1702,9 +1910,22 @@ export async function resumeUnblock(bookId: string): Promise<{ ok: boolean; mess
 export async function checkUpdate(
   bookId: string,
 ): Promise<{ ok: true; bookId: string; added: number; changed: number } | { ok: false; code?: FailCode; message: string }> {
+  const held = tryReserveDownload('checkUpdate', bookId)
+  if (!held) return { ok: false, message: DOWNLOAD_BUSY_MESSAGE }
+  try {
+    return await checkUpdateReserved(bookId)
+  } finally {
+    releaseReservation(held)
+  }
+}
+
+/** 调用方已持有占位（单本入口或批量检查/自动追更）时走这里，不再重复占位。 */
+async function checkUpdateReserved(
+  bookId: string,
+): Promise<{ ok: true; bookId: string; added: number; changed: number } | { ok: false; code?: FailCode; message: string }> {
   if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
   if (active.size > 0) {
-    return { ok: false, message: '已有下载任务在进行中，请等待完成或取消后再试' }
+    return { ok: false, message: DOWNLOAD_BUSY_MESSAGE }
   }
 
   try {
@@ -1741,6 +1962,10 @@ export async function checkUpdate(
       )
     }
 
+    if (reservation?.cancelled) {
+      await refreshBookStatus(bookId).catch(() => {})
+      return { ok: false, message: '已取消' }
+    }
     try {
       const dl: ActiveDownload = {
         bookId,
@@ -1764,7 +1989,7 @@ export async function checkUpdate(
     }
     return { ok: true, bookId, added, changed }
   } catch (e: unknown) {
-    const message = e instanceof Error ? e.message : String(e)
+    const message = localIoErrorMessage(e) ?? (e instanceof Error ? e.message : String(e))
     return { ok: false, message: message || '检查更新失败' }
   }
 }
@@ -1785,10 +2010,12 @@ export async function checkAllUpdates(): Promise<CheckAllResult> {
   if (checkAllRunning) {
     return { ok: false, message: '已有批量检查更新在进行中', total: 0, checked: 0, booksWithUpdates: 0, results: [] }
   }
-  if (active.size > 0) {
+  // 批量检查（含自动追更）整段占位：两本书之间的空窗也不许用户入口插进来串页。
+  const held = tryReserveDownload('checkAll')
+  if (!held) {
     return {
       ok: false,
-      message: '已有下载任务在进行中，请等待完成或取消后再试',
+      message: DOWNLOAD_BUSY_MESSAGE,
       total: 0,
       checked: 0,
       booksWithUpdates: 0,
@@ -1819,19 +2046,24 @@ export async function checkAllUpdates(): Promise<CheckAllResult> {
       if (checkAllCancelled) break
       const b = candidates[i]
       emitCheckAllProgress({ current: i + 1, total, bookId: b.id, title: b.title })
-      const res = await checkUpdate(b.id)
-      checked++
-      if (res.ok) {
-        if (res.added > 0) booksWithUpdates++
-        results.push({ ok: true, bookId: res.bookId, title: b.title, added: res.added, changed: res.changed })
-        try {
-          await waitForIdle()
-        } catch {
-          results.push({ ok: false, bookId: b.id, title: b.title, message: '等待该书章节下载完成超时，批量检查已停止' })
-          break
+      checkAllBookInFlight = true
+      try {
+        const res = await checkUpdateReserved(b.id)
+        checked++
+        if (res.ok) {
+          if (res.added > 0) booksWithUpdates++
+          results.push({ ok: true, bookId: res.bookId, title: b.title, added: res.added, changed: res.changed })
+          try {
+            await waitForIdle()
+          } catch {
+            results.push({ ok: false, bookId: b.id, title: b.title, message: '等待该书章节下载完成超时，批量检查已停止' })
+            break
+          }
+        } else {
+          results.push({ ok: false, bookId: b.id, title: b.title, message: res.message })
         }
-      } else {
-        results.push({ ok: false, bookId: b.id, title: b.title, message: res.message })
+      } finally {
+        checkAllBookInFlight = false
       }
       if (i < candidates.length - 1 && !checkAllCancelled && !testHtmlLoader) {
         await delay(CHECK_ALL_GAP_MS)
@@ -1840,13 +2072,18 @@ export async function checkAllUpdates(): Promise<CheckAllResult> {
     return { ok: true, total, checked, booksWithUpdates, results }
   } finally {
     checkAllRunning = false
+    checkAllBookInFlight = false
+    releaseReservation(held)
   }
 }
 
-/** 停止批量检查：不再检查剩余的书；当前正在补章的那本也会被取消。 */
+/**
+ * 停止批量检查：不再检查剩余的书；当前这本已经开跑（查目录/补章）时一并取消，
+ * 还没开跑时让它跑完再停（与既有 UX 一致，进度事件回调里点取消不误杀首本）。
+ */
 export function cancelCheckAll(): void {
   checkAllCancelled = true
-  cancelDownload()
+  if (checkAllBookInFlight) cancelDownload()
 }
 
 /**
@@ -1854,6 +2091,8 @@ export function cancelCheckAll(): void {
  * 不能一刀切 String(e)，否则渲染层会显示 `HttpStatusError: HTTP 404` 这类内部报错。
  */
 function retryFailureMessage(e: unknown): string {
+  const io = localIoErrorMessage(e)
+  if (io) return io
   if (e instanceof HttpStatusError) {
     if (e.status === 404) return '目录页或章节页返回 404，可能已下架或地址已变更'
     if (e.status === 403) return '站点拒绝访问（403），请先在浏览页登录或解锁'
@@ -1875,9 +2114,19 @@ function retryFailureMessage(e: unknown): string {
 }
 
 export async function retryFailed(bookId: string): Promise<{ ok: boolean; message?: string }> {
+  const held = tryReserveDownload('retryFailed', bookId)
+  if (!held) return { ok: false, message: DOWNLOAD_BUSY_MESSAGE }
+  try {
+    return await retryFailedReserved(bookId)
+  } finally {
+    releaseReservation(held)
+  }
+}
+
+async function retryFailedReserved(bookId: string): Promise<{ ok: boolean; message?: string }> {
   if (isLibraryRestoring()) return { ok: false, message: '书库正在恢复，请稍后再试' }
   if (active.size > 0) {
-    return { ok: false, message: '已有下载任务在进行中，请等待完成或取消后再试' }
+    return { ok: false, message: DOWNLOAD_BUSY_MESSAGE }
   }
 
   try {
@@ -1894,6 +2143,10 @@ export async function retryFailed(bookId: string): Promise<{ ok: boolean; messag
     }
 
     const merged = await mergeDownloadedCatalog(bookId, chapters, 'retry')
+    if (reservation?.cancelled) {
+      await refreshBookStatus(bookId).catch(() => {})
+      return { ok: false, message: '已取消' }
+    }
 
     try {
       const dl: ActiveDownload = {
@@ -1928,7 +2181,19 @@ export async function retryFailed(bookId: string): Promise<{ ok: boolean; messag
 export async function redownloadChapter(
   bookId: string, chapterId: string, rawUrl: string, options: RepairOptions = {},
 ): Promise<RepairResult> {
-  if (isLibraryRestoring() || isDownloadBusy()) return { ok: false, message: '已有书库或下载任务在进行中' }
+  const held = tryReserveDownload('redownloadChapter', bookId)
+  if (!held) return { ok: false, message: '已有书库或下载任务在进行中' }
+  try {
+    return await redownloadChapterReserved(bookId, chapterId, rawUrl, options)
+  } finally {
+    releaseReservation(held)
+  }
+}
+
+async function redownloadChapterReserved(
+  bookId: string, chapterId: string, rawUrl: string, options: RepairOptions = {},
+): Promise<RepairResult> {
+  if (isLibraryRestoring()) return { ok: false, message: '已有书库或下载任务在进行中' }
   let url: URL
   try { url = new URL(rawUrl.trim()) } catch { return { ok: false, message: '章节地址无效' } }
   if (!['http:', 'https:'].includes(url.protocol)) return { ok: false, message: '章节地址只支持 http(s)' }
@@ -1936,7 +2201,6 @@ export async function redownloadChapter(
     const book = await loadBook(bookId)
     const chapter = book.chapters.find((item) => item.id === chapterId)
     if (!chapter || book.importType !== 'download') return { ok: false, message: '下载章节不存在' }
-    if (isDownloadBusy()) return { ok: false, message: '已有下载任务在进行中' }
     const dl: ActiveDownload = {
       bookId, title: book.title, total: 1, done: 0, failed: 0,
       currentTitle: chapter.title, cancelled: false,
@@ -1977,16 +2241,23 @@ export async function redownloadChapter(
       dl.done = 1
       return { ok: true }
     } catch (error) {
-      message = error instanceof Error ? error.message : '重新提取失败'
+      message = localIoErrorMessage(error)
+        ?? (error instanceof Error ? error.message : '重新提取失败')
       return { ok: false, message }
     } finally {
       if (!dl.done && !dl.cancelled) {
         dl.failed = 1
+        dl.terminalError = true
         dl.lastError = `${message || '重新提取失败'}；旧正文已保留`
       }
       dl.currentTitle = undefined
-      if (!options.previewOnly) await emitProgress(bookId)
-      active.delete(bookId)
+      try {
+        if (!options.previewOnly) await emitProgress(bookId)
+      } catch {
+        // 终态发送失败不挡 active 清理
+      } finally {
+        active.delete(bookId)
+      }
     }
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) }

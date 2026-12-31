@@ -2,6 +2,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile, mkdir } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beginLibraryRestore } from './libraryMaintenance'
 import {
   assertImportable,
   atomicWriteText,
@@ -1218,6 +1219,29 @@ describe('trash（回收站）', () => {
     const purged = await purgeTrash()
     expect(purged).toBe(1)
     expect(await listTrash()).toHaveLength(0)
+  })
+
+  it('恢复/搬迁进行中删除、还原、清空都被维护锁拒绝，数据原样保留', async () => {
+    await seedBook('d_trash_keep', '别动我')
+    await seedBook('d_trash_gone', '已在回收站')
+    await deleteBook('d_trash_gone')
+    const items = await listTrash()
+    expect(items).toHaveLength(1)
+
+    const release = beginLibraryRestore()
+    try {
+      await expect(deleteBook('d_trash_keep')).rejects.toThrow('书库正在恢复')
+      await expect(restoreFromTrash(items[0].name)).rejects.toThrow('书库正在恢复')
+      await expect(purgeTrash(items[0].name)).rejects.toThrow('书库正在恢复')
+      await expect(purgeTrash()).rejects.toThrow('书库正在恢复')
+    } finally {
+      release()
+    }
+    expect(await bookExists('d_trash_keep')).toBe(true)
+    expect(await listTrash()).toHaveLength(1)
+    // 恢复结束后同一批操作恢复正常（占位没有泄漏）。
+    await restoreFromTrash(items[0].name)
+    expect(await bookExists('d_trash_gone')).toBe(true)
   })
 
   it('rejects illegal trash names (path traversal)', async () => {

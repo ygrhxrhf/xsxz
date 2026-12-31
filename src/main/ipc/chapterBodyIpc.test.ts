@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events'
 
 const state = vi.hoisted(() => ({ path: '', gate: undefined as Promise<void> | undefined }))
 vi.mock('electron', () => ({ dialog: {} }))
-vi.mock('../library', () => ({ chapterBodySourcePath: async () => { await state.gate; return state.path } }))
+vi.mock('../library', () => ({ chapterBodySourcePath: async () => { await state.gate; return state.path }, setBookMutationGate: () => {} }))
 vi.mock('../readFrontier', () => ({}))
 vi.mock('../search', () => ({}))
 vi.mock('../importTxt', () => ({}))

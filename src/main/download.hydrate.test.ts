@@ -18,8 +18,9 @@ vi.mock('electron', () => {
     isDestroyed(): boolean {
       return this.destroyed
     }
+    private currentUrl = 'about:blank'
     getURL(): string {
-      return 'about:blank'
+      return this.currentUrl
     }
     stop(): void {
       this.stopped++
@@ -42,6 +43,7 @@ vi.mock('electron', () => {
       for (const fn of [...(this.listeners.get(event) ?? [])]) fn(...args)
     }
     async loadURL(url: string): Promise<void> {
+      this.currentUrl = url
       return this.loadURLHandler(url)
     }
     async executeJavaScript(_script: string): Promise<string> {

@@ -139,6 +139,37 @@ describe('useReaderMarks（阅读器标记域）', () => {
     expect(notices.at(-1)).toBe('error:写盘失败')
   })
 
+  it('迟到的 reload 不覆盖新书批注，同书乱序也以最后一次为准', async () => {
+    let currentBookId = 'b1'
+    const marks = makeMarks({ bookId: () => currentBookId })
+    const pending: Array<{ bookId: string; resolve: (value: unknown) => void }> = []
+    api.annotations.list.mockImplementation((bookId: string) => new Promise((resolve) => {
+      pending.push({ bookId, resolve })
+    }))
+
+    // 快速连开两本书：b1 的请求还没回来就切到 b2 并发起 reload。
+    const firstReload = marks.reload()
+    currentBookId = 'b2'
+    const secondReload = marks.reload()
+    expect(pending.map((call) => call.bookId)).toEqual(['b1', 'b2'])
+    // 新书先回来，旧书迟到：迟到结果不得覆盖。
+    pending[1]!.resolve({ ok: true, items: [annotation({ id: 'b2-mark', bookId: 'b2' })] })
+    await secondReload
+    expect(marks.annotations.value.map((item) => item.id)).toEqual(['b2-mark'])
+    pending[0]!.resolve({ ok: true, items: [annotation({ id: 'b1-mark', bookId: 'b1' })] })
+    await firstReload
+    expect(marks.annotations.value.map((item) => item.id)).toEqual(['b2-mark'])
+
+    // 同一本书两次 reload 乱序：先发的迟到结果同样丢弃。
+    const staleReload = marks.reload()
+    const freshReload = marks.reload()
+    pending[3]!.resolve({ ok: true, items: [annotation({ id: 'fresh', bookId: 'b2' })] })
+    await freshReload
+    pending[2]!.resolve({ ok: true, items: [annotation({ id: 'stale', bookId: 'b2' })] })
+    await staleReload
+    expect(marks.annotations.value.map((item) => item.id)).toEqual(['fresh'])
+  })
+
   it('删除确认文案按类型区分', () => {
     const marks = makeMarks()
     expect(marks.deleteConfirmText(annotation({ kind: 'bookmark' }))).toContain('书签')

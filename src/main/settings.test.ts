@@ -833,6 +833,115 @@ describe('代理设置持久化', () => {
     resetSettingsCacheForTests()
     expect((await getSettings()).proxy?.passwordConfigured).toBe(false)
   })
+
+  it('订阅地址加密落盘：文件里无明文，getSettings 仍回给渲染端', async () => {
+    const url = 'https://sub.example/link?token=secret-token'
+    await updateSettings({ proxy: { mode: 'subscription', subscriptionUrl: url } })
+    const onDisk = await readFile(SETTINGS_FILE, 'utf8')
+    expect(onDisk).not.toContain('secret-token')
+    expect(onDisk).not.toContain(url)
+    const raw = JSON.parse(onDisk) as Record<string, unknown>
+    expect(typeof raw.proxySubscriptionUrlEnc).toBe('string')
+    expect((raw.proxy as Record<string, unknown>).subscriptionUrl).toBe('')
+    resetSettingsCacheForTests()
+    expect((await getSettings()).proxy?.subscriptionUrl).toBe(url)
+  })
+
+  it('只改 nodeIndex 的保存不清掉订阅地址；显式空串才清除', async () => {
+    const url = 'https://sub.example/link?token=keep-me'
+    await updateSettings({ proxy: { mode: 'subscription', subscriptionUrl: url } })
+    await updateSettings({ proxy: { nodeIndex: 2 } })
+    resetSettingsCacheForTests()
+    const kept = await getSettings()
+    expect(kept.proxy?.subscriptionUrl).toBe(url)
+    expect(kept.proxy?.nodeIndex).toBe(2)
+    await updateSettings({ proxy: { subscriptionUrl: '' } })
+    resetSettingsCacheForTests()
+    expect((await getSettings()).proxy?.subscriptionUrl).toBe('')
+    expect(await readFile(SETTINGS_FILE, 'utf8')).not.toContain('proxySubscriptionUrlEnc')
+  })
+
+  it('旧明文订阅地址读到即迁移：落盘变密文且能读回', async () => {
+    const url = 'https://sub.example/legacy?token=old-plain'
+    await mkdir(TEST_DIR, { recursive: true })
+    await writeFile(
+      SETTINGS_FILE,
+      JSON.stringify({ proxy: { mode: 'subscription', subscriptionUrl: url, nodeIndex: 1 } }),
+      'utf8',
+    )
+    resetSettingsCacheForTests()
+    const settings = await getSettings()
+    expect(settings.proxy?.subscriptionUrl).toBe(url)
+    expect(settings.proxy?.nodeIndex).toBe(1)
+    const onDisk = await readFile(SETTINGS_FILE, 'utf8')
+    expect(onDisk).not.toContain('old-plain')
+    expect(JSON.parse(onDisk).proxySubscriptionUrlEnc).toBeTruthy()
+    resetSettingsCacheForTests()
+    expect((await getSettings()).proxy?.subscriptionUrl).toBe(url)
+  })
+
+  it('密钥库不可用时旧明文不迁移也不丢：仍能读回地址', async () => {
+    const url = 'https://sub.example/legacy?token=still-plain'
+    await mkdir(TEST_DIR, { recursive: true })
+    await writeFile(
+      SETTINGS_FILE,
+      JSON.stringify({ proxy: { mode: 'subscription', subscriptionUrl: url } }),
+      'utf8',
+    )
+    ss.available = false
+    resetSettingsCacheForTests()
+    expect((await getSettings()).proxy?.subscriptionUrl).toBe(url)
+    // 迁移没做成就不许改文件：明文原样保留，等密钥库恢复后下次启动再迁
+    expect(await readFile(SETTINGS_FILE, 'utf8')).toContain('still-plain')
+    ss.available = true
+    resetSettingsCacheForTests()
+    expect((await getSettings()).proxy?.subscriptionUrl).toBe(url)
+    expect(await readFile(SETTINGS_FILE, 'utf8')).not.toContain('still-plain')
+  })
+})
+
+describe('订阅迁移遇坏密文', () => {
+  it('已有密文解不开时用明文重新加密，不丢地址', async () => {
+    const url = 'https://sub.example/legacy?k=onlycopy'
+    await mkdir(TEST_DIR, { recursive: true })
+    await writeFile(
+      SETTINGS_FILE,
+      JSON.stringify({
+        proxy: { mode: 'subscription', subscriptionUrl: url },
+        proxySubscriptionUrlEnc: Buffer.from('cipher-from-other-machine').toString('base64'),
+      }),
+      'utf8',
+    )
+    // 模拟换机/密钥库重置：旧密文解不开，但加密本身可用。
+    ss.decryptFails = true
+    resetSettingsCacheForTests()
+    await getSettings()
+    const onDisk = await readFile(SETTINGS_FILE, 'utf8')
+    expect(onDisk).not.toContain('onlycopy')
+    expect(JSON.parse(onDisk).proxy.subscriptionUrl).toBeUndefined()
+    // 密钥库恢复后能读回原地址：明文已被重新加密而不是被清掉。
+    ss.decryptFails = false
+    resetSettingsCacheForTests()
+    expect((await getSettings()).proxy?.subscriptionUrl).toBe(url)
+  })
+
+  it('已有密文解得开时明文只是残留：清明文、保留密文地址', async () => {
+    const kept = 'https://sub.example/current?k=current1'
+    await mkdir(TEST_DIR, { recursive: true })
+    await writeFile(
+      SETTINGS_FILE,
+      JSON.stringify({
+        proxy: { mode: 'subscription', subscriptionUrl: 'https://sub.example/stale?k=staleplain' },
+        proxySubscriptionUrlEnc: Buffer.from(kept).toString('base64'),
+      }),
+      'utf8',
+    )
+    resetSettingsCacheForTests()
+    expect((await getSettings()).proxy?.subscriptionUrl).toBe(kept)
+    const onDisk = await readFile(SETTINGS_FILE, 'utf8')
+    expect(onDisk).not.toContain('staleplain')
+    expect(JSON.parse(onDisk).proxySubscriptionUrlEnc).toBe(Buffer.from(kept).toString('base64'))
+  })
 })
 
 describe('cover generation prefs', () => {

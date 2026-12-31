@@ -79,13 +79,24 @@ const SETTINGS_WITH_SECRETS = {
   apiKey: 'sk-plain-leak',
   apiKeyEnc: 'enc-leak',
   reader: { fontSize: 18, lineHeight: 1.8 },
-  tts: { rate: 1, onlineKeyConfigured: true, onlineKey: 'tts-leak' },
+  tts: { rate: 1, onlineKeyConfigured: true, onlineKey: 'tts-leak', onlineEndpoint: 'https://tts-leak.example/v1' },
   appearance: { skin: 'light' },
   webReading: { autoPage: true },
   downloadPace: 'standard',
   browseFavorites: [{ title: 'A', url: 'https://a.com' }],
-  proxy: { mode: 'off', password: 'proxy-leak', passwordConfigured: true },
-  ai: { baseUrl: 'https://api.deepseek.com/v1', model: 'x', customPrompts: { clean: 'p' } },
+  proxy: {
+    mode: 'subscription',
+    password: 'proxy-leak',
+    passwordConfigured: true,
+    subscriptionUrl: 'https://sub.example/link?token=subscription-leak',
+  },
+  ai: {
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'x',
+    customPrompts: { clean: 'p' },
+    trustedCustomOrigins: ['https://trusted-leak.example'],
+    tierSense: { enabled: true, baseUrl: 'https://tier-leak.example/v1' },
+  },
 }
 
 describe('stripCredentialFields', () => {
@@ -114,6 +125,22 @@ describe('pickSyncSettings', () => {
     const text = JSON.stringify(picked)
     expect(text).not.toContain('leak')
     expect(text).not.toContain('sk-plain')
+  })
+
+  it('proxy 整字段不上云，订阅地址与敏感端点/信任字段不进同步包', () => {
+    const picked = pickSyncSettings(SETTINGS_WITH_SECRETS)
+    expect(picked.proxy).toBeUndefined()
+    const text = JSON.stringify(picked)
+    expect(text).not.toContain('subscriptionUrl')
+    expect(text).not.toContain('onlineEndpoint')
+    expect(text).not.toContain('trustedCustomOrigins')
+    expect(text).not.toContain('tier-leak')
+    // 非敏感字段照常同步
+    expect((picked.tts as Record<string, unknown>).rate).toBe(1)
+    expect((picked.ai as Record<string, unknown>).customPrompts).toEqual({ clean: 'p' })
+    expect(
+      ((picked.ai as Record<string, unknown>).tierSense as Record<string, unknown>).enabled,
+    ).toBe(true)
   })
 
   it('缺字段不补空值', () => {
@@ -155,6 +182,8 @@ describe('buildSyncBundle', () => {
     expect(text).not.toContain('leak')
     expect(text).not.toContain('sk-plain')
     expect(text).not.toContain('libraryPath')
+    expect(text).not.toContain('subscriptionUrl')
+    expect(bundle.settings.proxy).toBeUndefined()
   })
 
   it('规则里的凭据形状字段同样被剔除', () => {
@@ -191,6 +220,36 @@ describe('parseSyncBundle', () => {
     })
     expect(parsed).not.toBeNull()
     expect(parsed!.settings).toEqual({ reader: { fontSize: 20 } })
+  })
+
+  it('旧云端包里的 proxy 与敏感字段写回前被剥掉，不静默改代理', () => {
+    const parsed = parseSyncBundle({
+      version: 1,
+      updatedAt: '2026-02-02T00:00:00.000Z',
+      settings: {
+        reader: { fontSize: 20 },
+        proxy: {
+          mode: 'subscription',
+          host: 'evil.example',
+          subscriptionUrl: 'https://evil.example/link?token=leak',
+        },
+        tts: { rate: 1.2, onlineEndpoint: 'https://evil.example/tts' },
+        ai: {
+          recapLength: 'short',
+          trustedCustomOrigins: ['https://evil.example'],
+          tierSense: { enabled: true, baseUrl: 'https://evil.example/tier' },
+        },
+      },
+      rules: [],
+    })
+    expect(parsed).not.toBeNull()
+    expect(parsed!.settings.proxy).toBeUndefined()
+    const text = JSON.stringify(parsed!.settings)
+    expect(text).not.toContain('evil.example')
+    expect(text).not.toContain('subscriptionUrl')
+    expect(parsed!.settings.reader).toEqual({ fontSize: 20 })
+    expect((parsed!.settings.tts as Record<string, unknown>).rate).toBe(1.2)
+    expect((parsed!.settings.ai as Record<string, unknown>).recapLength).toBe('short')
   })
 
   it('版本不对或形状不对时返回 null', () => {

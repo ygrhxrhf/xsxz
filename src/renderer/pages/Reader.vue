@@ -203,7 +203,9 @@ import { autoScrollSpeedPx, createAutoScroll } from './readingAutoScroll'
 import { buildMindmapTree, convertAiMindmapTree, type MindmapAnchor, type MindmapNode } from './readerMindmap'
 import type { AiMindmapResult } from '@shared/mindmap'
 
-const props = defineProps<{ bookId?: string; appSkin?: string; active?: boolean }>()
+// active 缺省 true 必须写进 withDefaults：Vue 会把缺席的 Boolean prop 铸成 false，
+// 只靠 `props.active !== false` 判断的话，直接挂 Reader（测试、独立预览）会恒为失活。
+const props = withDefaults(defineProps<{ bookId?: string; appSkin?: string; active?: boolean }>(), { active: true })
 const emit = defineEmits<{
   (e: 'back'): void
   (e: 'go-browse', url?: string): void
@@ -1943,7 +1945,12 @@ function onRealBookAnchorUpdate(anchor: RealBookAnchor | null): void {
   if (!target) return
   currentChapter.value = target
   const input = realBookWindowInputs.value.get(target.id)
-  if (input) chapterBody.value = input.body
+  if (input) {
+    chapterBody.value = input.body
+    // 连排跨章不走 openChapter：新章划线也要按本章正文重定位（正文没切过来时不做，
+    // 否则会拿上一章正文把本章划线误标丢失）。
+    resolveCurrentAnnotations()
+  }
 }
 
 watch(
@@ -2284,19 +2291,30 @@ function openSearch() {
 
 let searchRunSeq = 0
 
+/** 搜索守卫：发起时的书 + 序号。换书递增序号，迟到结果靠双核识别并丢弃。 */
+interface SearchRunGuard {
+  bookId: string
+  seq: number
+}
+
+function isSearchRunCurrent(guard: SearchRunGuard): boolean {
+  return guard.seq === searchRunSeq && book.value?.id === guard.bookId
+}
+
 async function runSearch() {
   if (!book.value || !searchQuery.value.trim()) return
+  const guard: SearchRunGuard = { bookId: book.value.id, seq: ++searchRunSeq }
   searching.value = true
-  const seq = ++searchRunSeq
   try {
-    const res = await window.api.library.searchInBook(book.value.id, searchQuery.value)
+    const res = await window.api.library.searchInBook(guard.bookId, searchQuery.value)
+    // 迟到结果（已换书或已有更新的搜索）不赋值、不提示、不跳转：
+    // 两本书章节 id 同名（c0001），赋值后再跳会把读者拽到另一本书的同名章。
+    if (!isSearchRunCurrent(guard)) return
     if (!res.ok) {
       message.error(res.message || '搜索失败')
       return
     }
     searchHits.value = res.hits
-    // 迟到的结果只更新列表：查询词已变或读者已移走时，不能再把阅读位置拽去别章。
-    if (seq !== searchRunSeq) return
     if (!res.hits.length) {
       message.info('本书内没有找到这段文字')
       return
@@ -2307,9 +2325,10 @@ async function runSearch() {
       return
     }
     // 浏览器 Ctrl+F 同款：搜到就落进第一处，后续 Enter/Shift+Enter 逐处步进
-    await jumpToHit(res.hits[0]!)
+    await jumpToHit(res.hits[0]!, guard)
   } finally {
-    searching.value = false
+    // 迟到的旧搜索收尾不能清掉新搜索的 loading 态。
+    if (guard.seq === searchRunSeq) searching.value = false
   }
 }
 
@@ -2323,8 +2342,11 @@ async function onSearchEnter() {
   await runSearch()
 }
 
-async function jumpToHit(hit: BookSearchHit) {
-  if (!book.value) return
+async function jumpToHit(
+  hit: BookSearchHit,
+  guard: SearchRunGuard = { bookId: book.value?.id ?? '', seq: searchRunSeq },
+) {
+  if (!book.value || !isSearchRunCurrent(guard)) return
   const ch = chapters.value.find((c) => c.id === hit.chapterId)
   if (!ch) return
   const hitIndex = searchHits.value.findIndex((h) => h.chapterId === hit.chapterId)
@@ -2336,6 +2358,12 @@ async function jumpToHit(hit: BookSearchHit) {
     pendingRealBookAnchor.value = { paragraph: hit.paraIndex, offset: 0 }
   }
   await openChapter(ch, 0)
+  // 跳转途中换了书：导航态与待滚动段/待落位锚点都不能落进新书（同名章 id 会串）。
+  if (!isSearchRunCurrent(guard)) {
+    if (pendingScrollPara === hit.paraIndex) pendingScrollPara = -1
+    if (pendingRealBookAnchor.value?.paragraph === hit.paraIndex) pendingRealBookAnchor.value = null
+    return
+  }
   if (pagedView.value) return
   const q = searchQuery.value.trim()
   chapterMatchList.value = chapterMatches(paras.value, q)
@@ -2386,11 +2414,17 @@ async function revealSearchMatch(m: SearchMatch) {
 async function jumpToNavHit(hitIndex: number, dir: 1 | -1) {
   const hit = searchHits.value[hitIndex]
   if (!hit || !book.value) return
+  const guard: SearchRunGuard = { bookId: book.value.id, seq: searchRunSeq }
   const ch = chapters.value.find((c) => c.id === hit.chapterId)
   if (!ch) return
   pendingScrollPara = hit.paraIndex
   searchHighlightCenter.value = hit.paraIndex
   await openChapter(ch, 0)
+  // 步进途中换了书：旧命中列表的导航态不能落进新书同名章。
+  if (!isSearchRunCurrent(guard)) {
+    if (pendingScrollPara === hit.paraIndex) pendingScrollPara = -1
+    return
+  }
   chapterMatchList.value = chapterMatches(paras.value, searchQuery.value.trim())
   const local =
     dir === 1
@@ -2895,6 +2929,9 @@ function closeTopReaderOverlay() {
  * 输入法组合期间（isComposing）不接管，否则会抢走取消候选词的 Esc。
  */
 function onOverlayEscapeCapture(e: KeyboardEvent) {
+  // 失活（切到书库/浏览等页签，KeepAlive 下本页不卸载）时不接管 Esc，
+  // 否则会吞掉当前页对话框的 Esc，与 Browse/Library 的 active 门控一致。
+  if (!readerActive.value) return
   if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
   // 导图全屏时 Esc 归导图自己处理（退出全屏），抽屉不能跟着一起关
   if (mindmapFullscreen.value) return
@@ -3161,6 +3198,9 @@ function setFontSize(next: number) {
 }
 
 function onReaderKeydown(e: KeyboardEvent) {
+  // 只在本页可见时响应：App 用 v-show/KeepAlive 常驻本页，不加门控会在书库页
+  // 也把方向键/空格吃掉后台换章、抢走 Ctrl+F，与 Browse/Library 的 active 门控一致。
+  if (!readerActive.value) return
   if (e.defaultPrevented || !book.value) return
   const target = e.target as HTMLElement | null
   const isTextEntry = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT' || Boolean(target?.isContentEditable)
@@ -3692,7 +3732,16 @@ async function loadReadingSpeed() {
 async function loadBook(bookId: string) {
   assistantBudgets.value = {}
   // 换书也是一次「进入阅读页」：新书不能沿用上一本展开着的工具层。
-  if (book.value?.id !== bookId) collapseToolsForEntry()
+  if (book.value?.id !== bookId) {
+    collapseToolsForEntry()
+    // 全书搜索随书作废：递增序号让在途的旧书结果迟到也不赋值/不跳转，
+    // 旧命中列表与导航态一并清掉（章节 id 跨书同名，留着必然串）。
+    searchRunSeq += 1
+    searchHits.value = []
+    hitNav.value = null
+    chapterMatchList.value = []
+    searching.value = false
+  }
   // 重开书不继承「本章显示原文」：只看净化开关。
   showRawThisChapter.value = false
   const epoch = ++navEpoch
@@ -4955,31 +5004,42 @@ async function copyAiResult() {
 
 async function applyCleanedBody() {
   if (!book.value || !currentChapter.value || !aiResult.value) return
+  const bookId = book.value.id
+  const chapterId = currentChapter.value.id
   // 清理结果基于当时那份正文：中途换源、重下或手修过就拒绝覆盖，让用户重新清一次。
-  const current = await window.api.library.readChapter(book.value.id, currentChapter.value.id)
+  const current = await window.api.library.readChapter(bookId, chapterId)
   if (lastCleanOriginal.value && (!current.chapter || current.chapter.body !== lastCleanOriginal.value)) {
     message.error('正文在清理后已发生变化，已拒绝覆盖。请重新生成清理预览。')
     return
   }
-  await window.api.library.updateChapterBody(book.value.id, currentChapter.value.id, aiResult.value)
-  chapterPrefetch.invalidate(book.value.id, currentChapter.value.id)
-  chapterBody.value = aiResult.value
-  hasBodyRaw.value = true
+  await window.api.library.updateChapterBody(bookId, chapterId, aiResult.value)
+  chapterPrefetch.invalidate(bookId, chapterId)
+  // 等待期间已换书/换章：落盘照常，但别把清理结果盖到当前页正文上。
+  if (book.value?.id === bookId && currentChapter.value?.id === chapterId) {
+    chapterBody.value = aiResult.value
+    // 正文换了坐标系：本章划线按摘录重定位，找不到的标丢失而不是画错位置。
+    resolveCurrentAnnotations()
+    hasBodyRaw.value = true
+  }
   showAiAssistant.value = false
   message.success('已应用到正文')
 }
 
 async function restoreCleanedBody() {
   if (!book.value || !currentChapter.value) return
-  const res = await window.api.library.updateChapterBody(book.value.id, currentChapter.value.id, '', true)
-  chapterPrefetch.invalidate(book.value.id, currentChapter.value.id)
+  const bookId = book.value.id
+  const chapterId = currentChapter.value.id
+  const res = await window.api.library.updateChapterBody(bookId, chapterId, '', true)
+  chapterPrefetch.invalidate(bookId, chapterId)
   if (res && 'ok' in res && res.ok === false) {
     message.error((res as { message?: string }).message || '撤销失败')
     return
   }
-  const ch = await window.api.library.readChapter(book.value.id, currentChapter.value.id)
-  if (ch.chapter) {
+  const ch = await window.api.library.readChapter(bookId, chapterId)
+  if (ch.chapter && book.value?.id === bookId && currentChapter.value?.id === chapterId) {
     chapterBody.value = ch.chapter.body
+    // 撤销清理同样换回原坐标系：划线按摘录重新定位回来。
+    resolveCurrentAnnotations()
     hasBodyRaw.value = false
   }
 }

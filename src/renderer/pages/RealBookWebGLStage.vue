@@ -30,6 +30,7 @@ import { BOOK_WIDTH, DEFAULT_ZOOM, type RealBookDesk, type RealBookEndpaper } fr
 import { curlReach } from './realBookLeafSim'
 import { clampPitch, DEFAULT_TILT_DEG, MAX_TILT_DEG, TILT_SENSITIVITY } from './realBookPitch'
 import { readerWheelIntent } from './realBookViewGestures'
+import { BookImageCache } from './realBookImageCache'
 
 
 const props = withDefaults(defineProps<{
@@ -187,11 +188,17 @@ interface PeelState {
 }
 let peelState: PeelState | null = null
 
-/** 章内图片：已解码的图片按文件名缓存，加载完成后加一轮 epoch 让纹理重画。 */
-const images = shallowRef<ReadonlyMap<string, HTMLImageElement>>(new Map())
+/**
+ * 章内图片：已解码图片按 bookId+文件名缓存（跨书同名图不串图），条数有界
+ * LRU 淘汰，淘汰时摘掉 src 释放解码位图。加载完成后加一轮 epoch 让纹理重画。
+ * 给纹理层的快照只含当前书：换书瞬间旧书同名图就不再可见。
+ */
+const imageCache = new BookImageCache<HTMLImageElement>(undefined, (image) => image.removeAttribute('src'))
 const imageEpoch = ref(0)
-const imageLoaded = new Map<string, HTMLImageElement>()
-const imageFailed = new Set<string>()
+const images = computed<ReadonlyMap<string, HTMLImageElement>>(() => {
+  void imageEpoch.value
+  return imageCache.snapshotForBook(props.bookId)
+})
 
 const textureStyle = computed<RealBookTextureStyle>(() => ({
   fontSize: props.fontSize,
@@ -240,21 +247,26 @@ const imageFiles = computed<string[]>(() => {
 
 function ensureImages(): void {
   if (!props.bookId || typeof Image === 'undefined') return
+  // 捕获发起加载时的 bookId：加载途中换书，迟到的图仍落回它自己那本书的键，
+  // 不会因为回调时 props 已换书而串进新书。
+  const bookId = props.bookId
+  // 先钉住当前窗口的图再加载：本章插图超过缓存上限时，当前页的图
+  // 不能被后加载完成的图淘汰掉。
+  imageCache.setPinned(bookId, imageFiles.value)
   for (const file of imageFiles.value) {
-    if (imageLoaded.has(file) || imageFailed.has(file)) continue
+    if (!imageCache.beginLoad(bookId, file)) continue
     const image = new Image()
     // 纹理要把图片画进 canvas：必须走 CORS，否则画布被污染、上传 WebGL 时整页变黑。
     image.crossOrigin = 'anonymous'
     image.decoding = 'async'
     image.onload = () => {
-      imageLoaded.set(file, image)
-      images.value = new Map(imageLoaded)
+      imageCache.completeLoad(bookId, file, image)
       imageEpoch.value += 1
     }
     image.onerror = () => {
-      imageFailed.add(file)
+      imageCache.failLoad(bookId, file)
     }
-    image.src = `spbf-image://i/${encodeURIComponent(props.bookId)}/${encodeURIComponent(file)}`
+    image.src = `spbf-image://i/${encodeURIComponent(bookId)}/${encodeURIComponent(file)}`
   }
 }
 

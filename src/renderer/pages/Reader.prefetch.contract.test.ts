@@ -150,7 +150,8 @@ describe('Reader adjacent prefetch contract', () => {
     expect(source).toContain('const cached = chapterPrefetch.get(book.value.id, ch.id)')
     expect(source).toContain('chapterPrefetch.scheduleNeighbors({')
     expect(source).toContain('readChapter: (bookId, chapterId) => window.api.library.readChapter(bookId, chapterId)')
-    expect(source).toContain('chapterPrefetch.invalidate(book.value.id, currentChapter.value.id)')
+    // AI 清正文应用/撤销后按发起时的书+章失效预读（等待期间换书也不串）。
+    expect(source).toContain('chapterPrefetch.invalidate(bookId, chapterId)')
     expect(source).toContain('chapterPrefetch.dispose()')
     const openStart = source.indexOf('async function openChapter')
     const openEnd = source.indexOf('function scrollToRatio', openStart)

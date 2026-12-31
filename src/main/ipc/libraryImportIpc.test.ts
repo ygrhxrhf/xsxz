@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   retry: vi.fn(async () => undefined),
   restoring: vi.fn(() => false),
+  mutationInProgress: vi.fn(() => false),
 }))
 
 const state = vi.hoisted(() => ({ imports: 0 }))
@@ -26,7 +27,12 @@ vi.mock('../readingSession', () => ({}))
 vi.mock('../exportBook', () => ({}))
 vi.mock('../readingStats', () => ({}))
 vi.mock('../settings', () => ({ getSettings: mocks.getSettings }))
-vi.mock('../libraryMaintenance', () => ({ isLibraryRestoring: mocks.restoring }))
+vi.mock('../libraryMaintenance', () => ({
+  isLibraryRestoring: mocks.restoring,
+  isBookMutationInProgress: mocks.mutationInProgress,
+  runAsBookMutation: (work: () => Promise<unknown>) => work(),
+  tryBeginBookMutation: () => ({ ok: true, release: () => {} }),
+}))
 vi.mock('../semanticSearch', () => ({}))
 vi.mock('../aiEvidenceIndex', () => ({}))
 
@@ -133,6 +139,17 @@ describe('library.import IPC', () => {
     })
     expect(mocks.importTxt).toHaveBeenCalledWith('/books/g.txt', undefined)
     await vi.waitFor(() => expect(mocks.generateBookCover).toHaveBeenCalledWith('book5'))
+  })
+
+  it('refuses import while a book deletion/restore holds the mutation claim', async () => {
+    mocks.mutationInProgress.mockReturnValue(true)
+    expect(await importHandler({}, { filePath: '/books/f.txt' })).toEqual({
+      ok: false,
+      message: '书籍删除/还原进行中，请等待完成后再导入',
+    })
+    expect(mocks.importTxt).not.toHaveBeenCalled()
+    expect(state.imports).toBe(0)
+    mocks.mutationInProgress.mockReturnValue(false)
   })
 
   it('refuses a second import while one is running', async () => {
