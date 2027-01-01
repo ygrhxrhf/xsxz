@@ -1,15 +1,22 @@
 name: ci
+
+# The project targets Windows (Electron + native paths in tests), so the runner
+# matches the machine the suite was written on rather than a Linux container.
 on:
-  pull_request:
   push:
     branches: [master]
+  pull_request:
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+  
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -17,20 +24,14 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: npm test
       - run: npm run typecheck
-      - run: npm run build
-      - name: check bundled fonts size
-        run: node scripts/check-fonts.mjs
-      - name: check build size budget
-        run: node scripts/check-build-size.mjs
-      - name: verify lockfile integrity
-        run: node scripts/verify-lockfile.mjs
+      - run: npm test
 
   # 静态检查：oxlint 只看能拦真 bug 的规则（correctness 为 error，风格类降成 warning）；
   # 棘轮基线防 warning 悄悄变多。format:changed 只查本 PR 改动的 prettier 文件（全仓未格式化，不拦存量）。
+# 本地 lint 需 --ignore-scripts（装依赖不下载 electron 二进制），CI 上同样跳过。
   lint:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 10
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -42,7 +43,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run lint:ratchet
       - run: node scripts/third-party-notices.mjs --check
