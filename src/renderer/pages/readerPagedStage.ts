@@ -109,6 +109,63 @@ export interface ReaderPagedStageDeps {
   scrollToRatio: (ratio: number) => void
 }
 
+/**
+ * 连排锚点路由守卫：区分「舞台回报的陈旧锚点」与「合法连排跨章翻页」。
+ *
+ * 外部换章（openChapter：批尾换章、目录、搜索跳转）后、舞台回报新章锚点
+ * 落位之前，舞台重排途中可能回报上一章旧页的锚点。此时连排可能刚激活
+ * （如分批超长章换到短章），旧锚点 chapterId !== currentChapter 会被误判
+ * 成「读者翻回上一章」，把 currentChapter 路由回去、批次重置到第一批。
+ * 守卫在这段窗口内抑制异章路由；舞台一旦回报当前章锚点（落位完成）
+ * 即解除，往前/往回跨章恢复正常。锚点路由自身触发的换章不进入抑制
+ * （读者已经翻进新章），快速连跨两章不受影响。
+ */
+/** 外部换章后抑制异章锚点路由的落位窗口上限（毫秒）。 */
+export const REALBOOK_ANCHOR_ROUTE_SUPPRESS_MS = 30000
+
+export function createRealBookAnchorRouteGuard(now: () => number = Date.now) {
+  /** 外部换章后等待舞台落位的章 id；null 表示已落位、可路由。 */
+  let pendingLandingId: string | null = null
+  let pendingSince = 0
+  /** 最近一次由锚点路由触发的换章目标（与外部换章区分）。 */
+  let anchorRoutedId: string | null = null
+  return {
+    /** currentChapter 变化时调用（同步 watch，保证陈旧锚点到达前已设防）。 */
+    noteChapterChange(id: string | null | undefined): void {
+      if (id && id === anchorRoutedId) {
+        anchorRoutedId = null
+        pendingLandingId = null
+        return
+      }
+      // 外部换章使旧路由令牌失效，避免日后换到同 id 章被误判为锚点路由。
+      anchorRoutedId = null
+      pendingLandingId = id ?? null
+      pendingSince = now()
+    },
+    /** 锚点路由即将把 currentChapter 切到 id 时调用。 */
+    noteAnchorRoute(id: string): void {
+      anchorRoutedId = id
+    },
+    /** 舞台回报锚点时调用：回报当前章即落位完成，解除抑制。 */
+    observeAnchor(anchorChapterId: string | undefined, currentChapterId: string | null | undefined): void {
+      if (anchorChapterId && currentChapterId && anchorChapterId === currentChapterId) {
+        pendingLandingId = null
+      }
+    },
+    /**
+     * 异章锚点现在能否把 currentChapter 路由过去。
+     * 抑制只覆盖落位窗口：舞台迟迟不回报当前章锚点（空章/未下载章/
+     * 用户已翻走）时超时放行，避免 currentChapter 被永久冻结；
+     * 状态失同步（pending 与当前章不一致）同样 fail-safe 抑制到超时。
+     */
+    canRoute(currentChapterId: string | null | undefined): boolean {
+      void currentChapterId
+      if (pendingLandingId === null) return true
+      return now() - pendingSince > REALBOOK_ANCHOR_ROUTE_SUPPRESS_MS
+    },
+  }
+}
+
 export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
   const {
     book,
@@ -596,9 +653,18 @@ export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
     }
   }
 
+  const anchorRouteGuard = createRealBookAnchorRouteGuard()
+  // 同步 watch：外部换章瞬间就设防，陈旧锚点可能在同一帧回报。
+  watch(
+    () => currentChapter.value?.id,
+    (id) => anchorRouteGuard.noteChapterChange(id),
+    { flush: 'sync' },
+  )
+
   /** 连排：当前摊开页所属章变了就路由 currentChapter/chapterBody（进度/TTS/划线/批注都跟它走）。 */
   function onRealBookAnchorUpdate(anchor: RealBookAnchor | null): void {
     realBookAnchor.value = anchor
+    anchorRouteGuard.observeAnchor(anchor?.chapterId, currentChapter.value?.id)
     // 竖排同步分页可提前迁窗；横排 WebGL 分页异步，提前换批会让旧页表与新窗口并存，
     // 连翻时可能重复触发跨批。横排只在真正翻到批尾/批首时换批并走恢复落位。
     if (anchor && realBookBatchedChapter.value && realBookTextOrientation.value === 'vertical') {
@@ -609,6 +675,9 @@ export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
     if (!targetId || targetId === currentChapter.value?.id) return
     const target = chapters.value.find((c) => c.id === targetId)
     if (!target) return
+    // 外部换章后舞台尚未落位：异章锚点是重排途中的陈旧回报，不是读者翻页。
+    if (!anchorRouteGuard.canRoute(currentChapter.value?.id)) return
+    anchorRouteGuard.noteAnchorRoute(target.id)
     currentChapter.value = target
     const input = realBookWindowInputs.value.get(target.id)
     if (input) {
