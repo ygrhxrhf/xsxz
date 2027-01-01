@@ -93,6 +93,33 @@ describe('selectionRangeOffsets（选区 → 规范化坐标）', () => {
     })
   })
 
+  it('图片段图注不进坐标：端点落在图注作废，跨图片段选区坐标不变', () => {
+    const marker = '[图]c0001-1.png|640|360|山景图注'
+    const paras = ['第一段文字。', marker, '第三段文字。']
+    const body = paras.join('\n\n')
+    const starts = [0, paras[0]!.length + 2, paras[0]!.length + 2 + marker.length + 2]
+    mountParagraphs(
+      `<p data-p="0">${paras[0]}</p>` +
+        '<p data-p="1" class="para para-image"><figure class="classic-chapter-image"><img alt="山景图注"><figcaption>山景图注</figcaption></figure></p>' +
+        `<p data-p="2">${paras[2]}</p>`,
+    )
+    const caption = document.querySelector('figcaption')!.firstChild as Text
+    const range = document.createRange()
+    range.setStart(caption, 0)
+    range.setEnd(caption, 2)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    expect(selectionRangeOffsets(selection, starts, body)).toBeNull()
+
+    select(0, 0, 2, 3)
+    expect(selectionRangeOffsets(window.getSelection(), starts, body)).toEqual({
+      start: 0,
+      end: starts[2]! + 3,
+      text: body.slice(0, starts[2]! + 3),
+    })
+  })
+
   it('段落下标表缺项时按 0 兜底，不抛错', () => {
     mountParagraphs()
     select(0, 1, 0, 3)

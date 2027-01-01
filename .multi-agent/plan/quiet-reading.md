@@ -1,5 +1,7 @@
 # quiet-reading-20261023 验证计划
 
+> 计划分层：历史归档
+
 切片状态唯一来源：../dev-plan.md。此处只记录最终收工检查，不以 worktree 提交或旧样板代替验收。
 
 - [x] U1.1 默认收起与点按：验 npm run build、npm test、合入后 npm run e2e:reader → 全部退出码 0；OP-1–OP-5 达到（重入缺陷经 677cbe7 修复后由 U1.1-op-2 的 OP-1R 复拍确认）。

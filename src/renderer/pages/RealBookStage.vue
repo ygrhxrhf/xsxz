@@ -16,6 +16,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ReaderFocusMode, ReaderHandwritingFont, ReaderLineGuide, ReaderTextOrientation, ReaderTheme } from '@shared/types'
 import ReadingLineAid from './ReadingLineAid.vue'
+import { createResizeCoalescer, type ResizeCoalescer } from '../resizeCoalesce'
 import { focusHalfWindow } from './readerHelpers'
 import { verticalFontSample } from './referenceBook/verticalPaperCanvas'
 import { pageRatio, type RealBookAnchor } from './realBookPager'
@@ -391,6 +392,7 @@ const turnQueue = ref<(1 | -1)[]>([])
 let flipRaf = 0
 let flipKey = 0
 let observer: ResizeObserver | null = null
+let resizeCoalescer: ResizeCoalescer | null = null
 
 const {
   verticalLayout, verticalBook, verticalLayoutError, currentPage, pages, paginator, fontsPrimed,
@@ -1233,10 +1235,12 @@ async function ensureBookFont(): Promise<void> {
 
 onMounted(() => {
   updateLayout()
-  observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+  // RO 高频连发（拖边框/面板动画）合并到帧：重排分页一帧至多一次，最终尺寸不丢。
+  resizeCoalescer = createResizeCoalescer(() => {
     updateLayout()
     rebuildPages()
   })
+  observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resizeCoalescer.schedule)
   if (observer && hostRef.value) observer.observe(hostRef.value)
   markPendingRestore()
   // 首屏先等正文用到的分片落下来，再量断行；否则页表会先按回退字体算一版。
@@ -1284,6 +1288,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   observer?.disconnect()
   observer = null
+  resizeCoalescer?.cancel()
+  resizeCoalescer = null
   if (fontListener) document.fonts?.removeEventListener?.('loadingdone', fontListener)
   fontListener = null
   if (fontReloadTimer) clearTimeout(fontReloadTimer)

@@ -32,6 +32,7 @@ import {
   type RealBookEndpaper,
 } from './realBookWebGLModel'
 import { RealBookFramePump } from './realBookFramePump'
+import { createResizeCoalescer } from '../resizeCoalesce'
 import type { PageScreenQuad } from './realBookTextLayer'
 import { BookModel } from './realBookBookModel'
 import { bindingSign, paperSide, pageTurnFromSide, type PaperSide, type SideSign } from './realBookBinding'
@@ -203,6 +204,8 @@ export class RealBookWebGLScene {
   private readonly pump: RealBookFramePump
   private disposed = false
   private resizeObserver: ResizeObserver | null = null
+  /** RO 连发合并到帧：renderer.setSize/相机重算一帧至多一次，最终尺寸不丢。 */
+  private readonly resizeCoalescer = createResizeCoalescer(() => this.resize())
   private hover: { side: 1 | -1; target: number; amount: number; v: number } | null = null
   private dragStartX: number | null = null
   private readonly solidPapers = new Map<string, THREE.Texture>()
@@ -287,7 +290,7 @@ export class RealBookWebGLScene {
       shouldContinue: () => this.needsFrame(),
     })
     this.createBook()
-    this.resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.resize())
+    this.resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(this.resizeCoalescer.schedule)
     this.resizeObserver?.observe(host)
     this.resize()
     // 首帧：书刚建好、贴图还在光栅化，先排一帧把封面画出来。
@@ -877,6 +880,7 @@ export class RealBookWebGLScene {
     if (this.disposed) return
     this.disposed = true
     this.pump.dispose()
+    this.resizeCoalescer.cancel()
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
     this.disposeBook()

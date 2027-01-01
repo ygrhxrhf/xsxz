@@ -102,7 +102,7 @@ describe('超长章分批窗口接线', () => {
       'const indexes = visibleIndexesInRange(visibleParaIndexes.value, start, count)',
     )
     expect(reader).toContain(
-      "indexes.map((index) => ({ index, segs: decorateText(paras.value[index] ?? '', '', []) }))",
+      "return { index, segs: decorateText(text, '', []), image: classicImageOf(text) }",
     )
   })
 })

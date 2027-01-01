@@ -306,6 +306,25 @@ describe('Reader 阅读界面切换（经典模式 / 书页模式 / 真实书籍
     app.unmount()
   })
 
+  it('经典模式图片标记渲染为真图而非字面文本，段落锚点下标不变', async () => {
+    const body = '第一段。\n\n[图]c0001-1.png|640|360|图 1 示意\n\n[图]../evil.png|10|20\n\n第三段。'
+    installReaderApi('classic', 'none', body)
+    const app = await mountReader()
+
+    const paras = [...document.querySelectorAll<HTMLElement>('.reader-content .para[data-p]')]
+    expect(paras.map((para) => para.dataset.p)).toEqual(['0', '1', '2', '3'])
+    const img = paras[1]!.querySelector<HTMLImageElement>('.classic-chapter-image img')
+    expect(img?.getAttribute('src')).toBe('spbf-image://i/book-1/c0001-1.png')
+    expect(img?.getAttribute('alt')).toBe('图 1 示意')
+    expect(paras[1]!.classList.contains('para-image')).toBe(true)
+    expect(paras[1]!.textContent).not.toContain('[图]')
+    expect(paras[1]!.querySelector('figcaption')?.textContent).toBe('图 1 示意')
+    // 非法标记（路径穿越）不认作图片段，按普通纯文本段落原样显示
+    expect(paras[2]!.querySelector('img')).toBeNull()
+    expect(paras[2]!.textContent).toContain('[图]../evil.png|10|20')
+    app.unmount()
+  })
+
   it('书页模式：一张纸的书页舞台，默认双栏，可切单栏并落盘 sheetColumns', async () => {
     const { settingsWrites } = installReaderApi('classic')
     const app = await mountReader()

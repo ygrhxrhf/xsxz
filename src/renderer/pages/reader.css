@@ -3149,6 +3149,10 @@
 .chapter-end-card.finished { display: flex; flex-direction: column; align-items: center; gap: 12px; cursor: default; }
 .para { position: relative; text-indent: var(--paragraph-indent, 2em); margin-bottom: var(--paragraph-spacing, .45em); }
 .large-chapter .para { content-visibility: auto; contain-intrinsic-size: auto 4em; }
+/* 图片段不缩进；超长章也不走 content-visibility 的 4em 估高——图高远超估值，
+   锚点恢复/迁窗补偿量到的会是假几何。图片段数量有界且窗口化封顶 DOM。 */
+.para.para-image { text-indent: 0; }
+.large-chapter .para.para-image { content-visibility: visible; contain-intrinsic-size: none; }
 /* 经典模式页内批注：紧跟被批注段落，与书台旁批共用同一套墨色与分行。 */
 .classic-inline-note {
   position: relative;
