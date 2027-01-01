@@ -90,6 +90,10 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: ensure electron dist
+        run: node node_modules/electron/install.js
+        env:
+          ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
       - run: npm run pack
       - name: verify packaged artifacts
         shell: pwsh
