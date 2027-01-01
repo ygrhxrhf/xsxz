@@ -1,4 +1,5 @@
 import { protocol } from 'electron'
+import { appCorsHeaders } from './protocolCors'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { bookDir } from './library'
@@ -52,7 +53,7 @@ export function installMapProtocol(): void {
           headers: {
             'content-type': MIME[ext],
             'cache-control': 'no-store',
-            'access-control-allow-origin': '*',
+            ...appCorsHeaders(request),
           },
         })
       } catch {

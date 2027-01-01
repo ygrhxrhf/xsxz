@@ -6,6 +6,7 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { StreamableHTTPClientTransport as StreamableHTTPClientTransportType } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { lazyRequire } from '../lazyRequire'
+import { sessionFetch } from '../sessionFetch'
 
 /**
  * MCP SDK 首次 require 实测 3120ms，只在真的连 Crafty / ima 时才需要：
@@ -72,7 +73,7 @@ export function createCraftSession(options: CraftSessionOptions): CraftSession {
           // Crafty 的 GET 是给人看的说明页（200 JSON），照收会被当成坏掉的 SSE。
           // 规范允许服务端不提供该流（405），这里在客户端直接回掉，省一次请求。
           fetch: (input, init) =>
-            init?.method === 'GET' ? Promise.resolve(new Response(null, { status: 405 })) : fetch(input, init),
+            init?.method === 'GET' ? Promise.resolve(new Response(null, { status: 405 })) : sessionFetch(input, init),
         })
         const c = new sdk.Client({ name: 'spbf-craft', version: '0.1.0' })
         try {

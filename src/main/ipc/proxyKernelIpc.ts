@@ -7,7 +7,8 @@
  * 主进程知道，经 deps 注入。
  */
 
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { sessionFetch } from '../sessionFetch'
 import { getSettings, updateSettings } from '../settings'
 import { applyProxyToSession, judgeProxyProbe, normalizeProxyPrefs } from '../proxy'
 import { installKernel, kernelInstalled } from '../proxyKernel'
@@ -51,10 +52,10 @@ export function registerProxyKernelIpc(register: IpcRegistrar, deps: ProxyKernel
       return { ok: false, message: '订阅地址只支持 http / https' }
     }
 
-    // 拉订阅：走主进程的 net（不是渲染层 fetch），这样不受页面 CORS 限制。
+    // 拉订阅：走主进程 sessionFetch（net.fetch 认 session 代理），不受页面 CORS 限制。
     let body = ''
     try {
-      const res = await net.fetch(url, { headers: { 'user-agent': 'spbf/0.1' } })
+      const res = await sessionFetch(url, { headers: { 'user-agent': 'spbf/0.1' } })
       if (!res.ok) return { ok: false, message: `订阅拉取失败：HTTP ${res.status}` }
       body = await res.text()
     } catch (e) {
@@ -120,7 +121,7 @@ export function registerProxyKernelIpc(register: IpcRegistrar, deps: ProxyKernel
       // 内核是整条链路的前提，下载走 Electron 的网络栈（跟随系统代理），
       // 而不是 Node 的 fetch：后者不读系统代理，GitHub 直连往往拉不动。
       download: async (url) => {
-        const res = await net.fetch(url, {
+        const res = await sessionFetch(url, {
           headers: { 'user-agent': 'spbf/0.1' },
           signal: AbortSignal.timeout(300_000),
         })

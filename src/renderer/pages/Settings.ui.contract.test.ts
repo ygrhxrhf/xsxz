@@ -73,3 +73,14 @@ describe('手动备份与持久警告', () => {
     expect(handleBackup.slice(0, clearAt)).toContain('if (!res.skipped?.length) {')
   })
 })
+
+describe('明文 HTTP 端点保存提示', () => {
+  it('AI/向量/封面/地图识别/订阅保存后都查明文 HTTP 并 warning', async () => {
+    const source = await readFile(new URL('./Settings.vue', import.meta.url), 'utf-8')
+    expect(source).toContain('warnPlainHttpEndpoints(baseUrl.value, embeddingBaseUrl.value)')
+    expect(source).toContain('warnPlainHttpEndpoints(coverGenBaseUrl.value)')
+    expect(source).toContain('warnPlainHttpEndpoints(atlasVisionBaseUrl.value)')
+    expect(source).toContain('warnPlainHttpEndpoints(subscriptionUrl.value)')
+    expect(source).toContain('message.warning(PLAIN_HTTP_ENDPOINT_WARNING)')
+  })
+})

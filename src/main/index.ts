@@ -4,7 +4,6 @@ import {
   dialog,
   ipcMain,
   Menu,
-  net,
   Notification,
   session,
   WebContentsView,
@@ -19,6 +18,7 @@ import type { MirrorProgress } from '../shared/types'
 
 import { NOVEL_SESSION_PARTITION } from '../shared/session'
 import { guardHiddenRemoteView, guardMainWindow, guardSessionDownloads } from './remoteViewGuards'
+import { sessionFetch } from './sessionFetch'
 import { canonicalizeUrl } from '../shared/urlHash'
 import {
   installAtlasProtocol,
@@ -92,8 +92,11 @@ import {
 import {
   cacheSubscriptionBody,
   getCachedSubscriptionBody,
+  getKernelState,
+  setProxySessionResetter,
   stopSubscriptionProxy,
 } from './proxyRuntime'
+import { cleanupKernelConfig } from './proxyKernel'
 import {
   mainFrameStatus,
   observeHttpStatus,
@@ -312,8 +315,14 @@ async function probeThroughSession(url: string): Promise<number | undefined> {
 async function applySavedProxy(options: { settleMs?: number } = {}): Promise<void> {
   try {
     const settings = await getSettings()
-    const prefs = settings.proxy
-    if (!prefs) return
+    const saved = settings.proxy
+    if (!saved) return
+    // 订阅模式由内核托管：内核在跑时会话已指向内核端口，不动；没在跑
+    // （停内核/启动失败/意外退出后复位）必须落到直连，不能留死端口。
+    const prefs =
+      saved.mode === 'subscription' && getKernelState().status !== 'running'
+        ? { ...saved, mode: 'off' as const }
+        : saved
     const [res, defaultRes] = await Promise.all([
       applyProxyToSession(novelSession(), prefs, options),
       // AI / 向量 / TTS 走主进程 net.fetch，认 defaultSession 的代理；与浏览共用同一份设置。
@@ -325,6 +334,8 @@ async function applySavedProxy(options: { settleMs?: number } = {}): Promise<voi
     console.warn('应用代理设置失败：', e)
   }
 }
+
+setProxySessionResetter(() => applySavedProxy())
 
 /** 镜像状态文件：只保留最近一次任务，界面重开时能看到上次结果。 */
 function mirrorStatePath(): string {
@@ -559,7 +570,7 @@ function registerIpc(): void {
     saveSubscription: saveMarketSubscription,
     removeSubscription: removeMarketSubscription,
     fetchText: async (url: string) => {
-      const res = await net.fetch(url, { headers: { 'user-agent': 'spbf/0.1' } })
+      const res = await sessionFetch(url, { headers: { 'user-agent': 'spbf/0.1' } })
       if (!res.ok) throw new Error(`规则清单拉取失败：HTTP ${res.status}`)
       return res.text()
     },
@@ -751,6 +762,8 @@ async function runOverviewBatch(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  // 上次崩溃/强杀残留的内核 config 含节点凭据：启动先清，不等下次连订阅覆盖。
+  await cleanupKernelConfig(app.getPath('userData')).catch(() => {})
   await cleanupDeadChapterBodyTemps().catch((error) => console.warn('清理章节临时文件失败', error))
   // 恢复书库若在「移走旧库」与「移入新库」之间被杀，书库目录会整体消失、只剩 .spbf-previous-*。
   // 必须在 startupGuard 建空目录之前先还原，否则空壳会把还原挡在外面。
@@ -810,7 +823,7 @@ app.whenReady().then(async () => {
     dir: join(app.getPath('userData'), 'proxy-auto-update'),
     readSubscriptionUrl: async () => (await getSettings()).proxy?.subscriptionUrl ?? '',
     fetch: async (url: string) => {
-      const res = await net.fetch(url, { headers: { 'user-agent': 'spbf/0.1' } })
+      const res = await sessionFetch(url, { headers: { 'user-agent': 'spbf/0.1' } })
       if (!res.ok) throw new Error(`订阅拉取失败：HTTP ${res.status}`)
       return res.text()
     },

@@ -217,3 +217,93 @@ describe('buildSingBoxConfig 与 parseSubscription 的接线', () => {
     await stopSubscriptionProxy()
   })
 })
+
+describe('insecure 节点提示', () => {
+  it('概览带 insecure 标记；启动 insecure 节点时状态带 warning 且打日志', async () => {
+    const body = 'tuic://uuid:pass@us.example.com:36001?sni=www.bing.com&insecure=1#TUIC'
+    expect(describeSubscription(body).nodes[0].insecure).toBe(true)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const kernel = fakeKernel()
+    const res = await startFromSubscription(
+      { body },
+      { userDataDir: '/tmp/x', startKernelFn: kernel.fn as never, pickPort: async () => 20870 },
+    )
+    expect(res.ok).toBe(true)
+    expect(getKernelState().warning).toContain('insecure=1')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('insecure=1'))
+    warn.mockRestore()
+    await stopSubscriptionProxy()
+    expect(getKernelState().warning).toBeUndefined()
+  })
+})
+
+describe('端口抢占重试与会话复位', () => {
+  it('首端口被抢占时换端口重试成功', async () => {
+    let attempt = 0
+    const ports = [21001, 21002]
+    const fn = async (opts: { port: number }) => {
+      attempt++
+      if (attempt === 1) return { ok: false as const, portOccupied: true, message: '已被占用' }
+      return {
+        ok: true as const,
+        handle: { pid: 1, port: opts.port, isAlive: () => true, onExit: () => {}, stop: async () => {} },
+      }
+    }
+    const res = await startFromSubscription(
+      { body: BODY },
+      { userDataDir: '/tmp/x', startKernelFn: fn as never, pickPort: async () => ports.shift()! },
+    )
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.port).toBe(21002)
+    await stopSubscriptionProxy()
+  })
+
+  it('停内核与启动失败都把两会话复位直连，意外退出清状态并复位', async () => {
+    setProxyCalls.length = 0
+    let exitCb: (() => void) | null = null
+    const fn = async (opts: { port: number }) => ({
+      ok: true as const,
+      handle: {
+        pid: 1,
+        port: opts.port,
+        isAlive: () => true,
+        onExit: (cb: () => void) => {
+          exitCb = cb
+        },
+        stop: async () => {},
+      },
+    })
+    const res = await startFromSubscription(
+      { body: BODY },
+      { userDataDir: '/tmp/x', startKernelFn: fn as never, pickPort: async () => 21003 },
+    )
+    expect(res.ok).toBe(true)
+    // 意外退出
+    exitCb!()
+    await vi.waitFor(() => expect(getKernelState().status).toBe('error'))
+    await vi.waitFor(() =>
+      expect(setProxyCalls.filter((c) => (c as { mode: string }).mode === 'direct').length).toBeGreaterThanOrEqual(2),
+    )
+    // 启动失败也复位（不留死端口）
+    setProxyCalls.length = 0
+    const fail = await startFromSubscription(
+      { body: BODY },
+      {
+        userDataDir: '/tmp/x',
+        startKernelFn: (async () => ({ ok: false, message: '起不来' })) as never,
+        pickPort: async () => 21004,
+      },
+    )
+    expect(fail.ok).toBe(false)
+    expect(setProxyCalls.filter((c) => (c as { mode: string }).mode === 'direct').length).toBeGreaterThanOrEqual(2)
+    // 正常启动后停内核复位
+    const ok = await startFromSubscription(
+      { body: BODY },
+      { userDataDir: '/tmp/x', startKernelFn: fn as never, pickPort: async () => 21005 },
+    )
+    expect(ok.ok).toBe(true)
+    setProxyCalls.length = 0
+    await stopSubscriptionProxy()
+    expect(setProxyCalls.filter((c) => (c as { mode: string }).mode === 'direct').length).toBeGreaterThanOrEqual(2)
+  })
+})

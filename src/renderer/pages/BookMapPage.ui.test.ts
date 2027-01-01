@@ -4,60 +4,50 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * 书中地图页只负责状态展示：Key 缺失、加载中、加载失败、底图就绪。
- * 真正的腾讯脚本行为由 `tencentMapLoader.test.ts` 覆盖，这里用假的 Map 构造函数
- * 钉住「什么时候建图、失败时给什么提示、去设置怎么走」。
+ * 腾讯底图跑在 sandbox iframe 隔离帧里，这里用假帧消息（boot/ready/error/jump）
+ * 钉住「什么时候挂帧、命令怎么发、失败时给什么提示、去设置怎么走」；
+ * 协议白名单与隔离契约由 `tencentMapFrame.test.ts` 覆盖。
  */
-vi.mock('./tencentMapLoader', () => ({
-  loadTencentMap: vi.fn(),
-}))
-
 import type { AiPlace } from '@shared/types'
 import BookMapPage from './BookMapPage.vue'
-import { loadTencentMap } from './tencentMapLoader'
-
-const loadMock = vi.mocked(loadTencentMap)
-
-const mapCalls: Array<{ container: HTMLElement; options: unknown }> = []
-const markerCalls: Array<{ options: Record<string, unknown> }> = []
-const markerListeners: Array<() => void> = []
-const infoCalls: Array<{ options: Record<string, unknown> }> = []
-const centerCalls: Array<{ latitude: number; longitude: number }> = []
-const zoomCalls: number[] = []
-let fitCalls = 0
-class FakeMap {
-  constructor(container: HTMLElement, options: unknown) {
-    mapCalls.push({ container, options })
-  }
-  fitBounds() { fitCalls += 1 }
-  setCenter(point: unknown) {
-    const at = point as { latitude?: number; longitude?: number }
-    centerCalls.push({ latitude: Number(at.latitude), longitude: Number(at.longitude) })
-  }
-  setZoom(zoom: number) { zoomCalls.push(zoom) }
-}
-class FakeLatLng { constructor(public latitude: number, public longitude: number) {} }
-class FakeMarker {
-  constructor(options: Record<string, unknown>) { markerCalls.push({ options }) }
-  setMap() {}
-}
-class FakeBounds { extend() {} }
-class FakeInfoWindow {
-  constructor(options: Record<string, unknown>) { infoCalls.push({ options }) }
-  open() {}
-  close() {}
-}
-const fakeApi = {
-  maps: {
-    Map: FakeMap,
-    LatLng: FakeLatLng,
-    Marker: FakeMarker,
-    LatLngBounds: FakeBounds,
-    InfoWindow: FakeInfoWindow,
-    event: { addListener: (_target: unknown, _name: string, handler: () => void) => { markerListeners.push(handler) } },
-  },
-}
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+function frameEl(): HTMLIFrameElement | null {
+  return document.querySelector<HTMLIFrameElement>('.book-map-frame')
+}
+
+/** 监听父页面发给隔离帧的白名单命令。 */
+function spyFramePosts(): Array<Record<string, unknown>> {
+  const posts: Array<Record<string, unknown>> = []
+  const win = frameEl()?.contentWindow
+  if (win) {
+    win.postMessage = ((message: Record<string, unknown>) => {
+      posts.push(message)
+    }) as typeof win.postMessage
+  }
+  return posts
+}
+
+/** 模拟隔离帧回传消息（opaque origin + source 为帧的 contentWindow）。 */
+function dispatchFrame(data: Record<string, unknown>): void {
+  const event = new MessageEvent('message', {
+    data: { source: 'spbf-tencent-map-frame', ...data },
+    origin: 'null',
+  })
+  Object.defineProperty(event, 'source', { value: frameEl()?.contentWindow })
+  window.dispatchEvent(event)
+}
+
+/** boot → 父页面发 init(Key) → ready，底图就绪。返回命令记录。 */
+async function driveFrameReady(): Promise<Array<Record<string, unknown>>> {
+  const posts = spyFramePosts()
+  dispatchFrame({ type: 'boot' })
+  dispatchFrame({ type: 'ready' })
+  await flush()
+  await nextTick()
+  return posts
+}
 
 interface MapApiOverrides {
   extractPlaces?: ReturnType<typeof vi.fn>
@@ -145,14 +135,6 @@ const MANUAL_PLACE = {
 }
 
 beforeEach(() => {
-  loadMock.mockReset()
-  mapCalls.length = 0
-  markerCalls.length = 0
-  markerListeners.length = 0
-  infoCalls.length = 0
-  centerCalls.length = 0
-  zoomCalls.length = 0
-  fitCalls = 0
   document.body.innerHTML = ''
 })
 
@@ -167,29 +149,49 @@ describe('BookMapPage（书中地图页）', () => {
 
     document.querySelector<HTMLButtonElement>('.book-map-overlay button')?.click()
     expect(goSettings).toHaveBeenCalledTimes(1)
-    expect(loadMock).not.toHaveBeenCalled()
+    expect(frameEl()).toBeNull()
     app.unmount()
   })
 
-  it('配置了 Key：底图加载完成后建图，左栏明确说明书中原图待提供', async () => {
+  it('配置了 Key：挂 sandbox 隔离帧，boot 后发 init、ready 后底图就绪', async () => {
     installMapApi('key-1')
-    loadMock.mockResolvedValue(fakeApi)
     const { app } = await mountPage()
 
-    expect(loadMock).toHaveBeenCalledWith('key-1')
-    // 底图实例建在页面自己的容器里，且只建一次。
-    expect(mapCalls).toHaveLength(1)
-    expect(mapCalls[0]!.container).toBe(document.querySelector('.book-map-canvas'))
-    expect((mapCalls[0]!.options as Record<string, unknown>).zoomControl).toBe(true)
+    const frame = frameEl()
+    expect(frame).not.toBeNull()
+    // 只给 allow-scripts：无 allow-same-origin，帧内摸不到 window.api 与父 DOM。
+    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame?.getAttribute('src')).toBe('map-frame.html')
+    expect(document.querySelector('.book-map-overlay')?.textContent).toContain('正在加载腾讯地图')
+
+    const posts = await driveFrameReady()
+    expect(posts[0]).toEqual({ source: 'spbf-book-map', type: 'init', key: 'key-1' })
     expect(document.querySelector('.book-map-overlay')).toBeNull()
     expect(document.querySelector('.book-map-original')?.textContent).toContain('尚未选择书中地图图片')
     app.unmount()
   })
 
-  it('脚本加载失败：给出错误与离线提示，可重试', async () => {
+  it('boot 重复到达不重发带 Key 的 init', async () => {
     installMapApi('key-1')
-    loadMock.mockRejectedValue(new Error('腾讯地图脚本加载失败，请检查网络或 Key 是否有效'))
     const { app } = await mountPage()
+    const posts = spyFramePosts()
+    dispatchFrame({ type: 'boot' })
+    dispatchFrame({ type: 'boot' })
+    dispatchFrame({ type: 'ready' })
+    dispatchFrame({ type: 'boot' })
+    await flush()
+    expect(posts.filter((post) => post.type === 'init')).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('隔离帧脚本加载失败：给出错误与离线提示，可重试', async () => {
+    installMapApi('key-1')
+    const { app } = await mountPage()
+    spyFramePosts()
+    dispatchFrame({ type: 'boot' })
+    dispatchFrame({ type: 'error', message: '腾讯地图脚本加载失败，请检查网络或 Key 是否有效' })
+    await flush()
+    await nextTick()
 
     const alert = document.querySelector('[role="alert"]')
     expect(alert?.textContent).toContain('腾讯地图脚本加载失败')
@@ -295,9 +297,8 @@ describe('BookMapPage（书中地图页）', () => {
       getPlaces: vi.fn(async () => ({ ok: true, places: [ambiguous] })),
       confirmPlace,
     })
-    loadMock.mockResolvedValue(fakeApi)
     const { app } = await mountPage()
-    await nextTick(); await flush()
+    await driveFrameReady()
 
     expect(document.querySelector('.book-map-place-meta')?.textContent).toContain('待确认')
     const actions = () => [...document.querySelectorAll<HTMLButtonElement>('.book-map-place-actions button')]
@@ -325,9 +326,8 @@ describe('BookMapPage（书中地图页）', () => {
       searchPlaceCandidates: search,
       choosePlaceCandidate: choose,
     })
-    loadMock.mockResolvedValue(fakeApi)
     const { app } = await mountPage()
-    await nextTick(); await flush()
+    await driveFrameReady()
 
     const candidateButton = () => [...document.querySelectorAll<HTMLButtonElement>('.book-map-place-actions button')]
       .find((button) => button.textContent === '候选')
@@ -363,9 +363,8 @@ describe('BookMapPage（书中地图页）', () => {
       getPlaces: vi.fn(async () => ({ ok: true, places: [missing, located] })),
       geocodePlaces,
     })
-    loadMock.mockResolvedValue(fakeApi)
     const { app } = await mountPage()
-    await nextTick(); await flush()
+    const posts = await driveFrameReady()
 
     const retry = [...document.querySelectorAll<HTMLButtonElement>('.book-map-actions button')]
       .find((button) => button.textContent?.includes('重试未找到'))
@@ -374,12 +373,20 @@ describe('BookMapPage（书中地图页）', () => {
     await flush(); await nextTick()
     expect(geocodePlaces).toHaveBeenCalledWith('book-1', true)
 
-    const beforeFit = fitCalls
     document.querySelector<HTMLButtonElement>('[data-map-view="all"]')?.click()
-    expect(fitCalls).toBe(beforeFit + 1)
+    expect(posts.at(-1)).toEqual({
+      source: 'spbf-book-map',
+      type: 'fit',
+      points: [{ latitude: 31.2, longitude: 121.5 }],
+    })
     document.querySelector<HTMLButtonElement>('[data-map-view="region"]')?.click()
-    expect(centerCalls.at(-1)).toEqual({ latitude: 31.2, longitude: 121.5 })
-    expect(zoomCalls.at(-1)).toBe(10)
+    expect(posts.at(-1)).toEqual({
+      source: 'spbf-book-map',
+      type: 'center',
+      latitude: 31.2,
+      longitude: 121.5,
+      zoom: 10,
+    })
     app.unmount()
   })
 
@@ -397,9 +404,8 @@ describe('BookMapPage（书中地图页）', () => {
       getPlaces: vi.fn(async () => ({ ok: true, places: [PLACE_GEO] })),
       geocodePlaces,
     })
-    loadMock.mockResolvedValue(fakeApi)
     const { app, selectPlace } = await mountPage()
-    await nextTick(); await flush()
+    const posts = await driveFrameReady()
 
     const geocodeButton = () => document.querySelectorAll<HTMLButtonElement>('.book-map-actions button')[1]
     expect(geocodeButton()?.textContent).toContain('定位到地图')
@@ -407,30 +413,46 @@ describe('BookMapPage（书中地图页）', () => {
     await flush(); await nextTick()
 
     expect(geocodePlaces).toHaveBeenCalledWith('book-1', false)
-    expect(markerCalls).toHaveLength(1)
-    expect(markerCalls[0]!.options.title).toBe('长安')
+    const markerPost = posts.filter((post) => post.type === 'markers').at(-1)
+    expect(markerPost?.places).toEqual([
+      {
+        id: PLACE.id,
+        name: '长安',
+        meta: '第一章 · 第 1 段',
+        excerpt: '东行至长安',
+        hasAnchor: true,
+        latitude: 34.2,
+        longitude: 108.9,
+      },
+    ])
     expect(document.querySelector('.book-map-place-meta')?.textContent).toContain('已定位')
     expect(document.querySelector('.book-map-budget')?.textContent).toContain('已定位 1 个地点')
 
     // 点地名 → 地图居中并高亮，不离开地图
     document.querySelector<HTMLButtonElement>('.book-map-place')?.click()
     await nextTick()
-    expect(centerCalls).toEqual([{ latitude: 34.2, longitude: 108.9 }])
-    expect(zoomCalls).toEqual([12])
+    expect(posts.at(-1)).toEqual({
+      source: 'spbf-book-map',
+      type: 'center',
+      latitude: 34.2,
+      longitude: 108.9,
+      zoom: 12,
+    })
     expect(document.querySelector('.book-map-place-row')?.classList.contains('active')).toBe(true)
     expect(selectPlace).not.toHaveBeenCalled()
 
-    // 点标记 → 先弹原文信息窗，再点「跳到原文」回跳
-    markerListeners[0]?.()
-    expect(infoCalls).toHaveLength(1)
-    const content = infoCalls[0]!.options.content as HTMLElement
-    expect(content.textContent).toContain('长安')
-    expect(content.textContent).toContain('第一章 · 第 1 段')
-    const jump = [...content.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === '跳到原文')
-    expect(jump).not.toBeUndefined()
-    jump?.click()
+    // 帧内点标记弹信息窗、点「跳到原文」只回传 placeId；锚点按本地数据查。
+    dispatchFrame({ type: 'jump', placeId: 'place-unknown' })
+    expect(selectPlace).not.toHaveBeenCalled()
+    dispatchFrame({ type: 'jump', placeId: PLACE.id })
     expect(selectPlace).toHaveBeenCalledWith({ paragraphIndex: 0, paragraphOffset: 8 })
+    // 非本帧来源的 jump 一律不认。
+    const forged = new MessageEvent('message', {
+      data: { source: 'spbf-tencent-map-frame', type: 'jump', placeId: PLACE.id },
+      origin: 'null',
+    })
+    window.dispatchEvent(forged)
+    expect(selectPlace).toHaveBeenCalledTimes(1)
     app.unmount()
   })
 

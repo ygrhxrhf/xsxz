@@ -62,6 +62,8 @@ export interface ProxyKernelState {
   nodeProtocol?: string
   /** 失败原因。 */
   message?: string
+  /** 非致命警告（如当前节点 insecure=1 不验 TLS 证书）；界面在运行状态旁展示。 */
+  warning?: string
 }
 
 /**
@@ -84,7 +86,7 @@ export interface ProxySubscriptionState {
   total: number
   skipped: number
   byProtocol: Record<string, number>
-  nodes: { name: string; protocol: string }[]
+  nodes: { name: string; protocol: string; insecure?: boolean }[]
 }
 
 /**

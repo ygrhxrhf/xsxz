@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import type { Book, CraftDocSummary, CraftPullResult } from '../shared/types'
 import { CraftError, normalizeCraftEndpoint, type CraftHttpResponse, type CraftStore } from './craftPush'
+import { sessionFetch } from './sessionFetch'
 import {
   bookDir,
   bookExists,
@@ -237,7 +238,7 @@ export function createCraftGet(
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const response = await fetch(url, { method: 'GET', headers: init.headers, signal: controller.signal })
+      const response = await sessionFetch(url, { method: 'GET', headers: init.headers, signal: controller.signal })
       const text = await response.text()
       let body: unknown = null
       try {

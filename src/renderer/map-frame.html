@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      腾讯地图隔离页：只在 sandbox="allow-scripts" 的 iframe 里运行（opaque origin，
+      无 preload、无 window.api、摸不到父页面 DOM 与存储）。本页 CSP 出站只放行腾讯域
+      （*.qq.com/*.gtimg.com，瓦片与连接同此口径）；主渲染进程的 CSP 不因此放宽（script-src 仍 'self'）。
+      与父页面只经 postMessage 白名单通信：入 init/markers/center/fit，
+      出 boot/ready/error/jump/markers-unsupported。Key 由父页面在 init 里传入，
+      只拼进腾讯脚本地址，不落盘、不回传。
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' https://map.qq.com https://*.qq.com https://*.gtimg.com; style-src 'unsafe-inline' https://*.qq.com https://*.gtimg.com; img-src https://*.qq.com https://*.gtimg.com data: blob:; connect-src https://*.qq.com https://*.gtimg.com; font-src https://*.qq.com https://*.gtimg.com data:; worker-src blob:; child-src blob: https://*.qq.com https://*.gtimg.com; frame-src https://*.qq.com https://*.gtimg.com; base-uri 'none'; form-action 'none'"
+    />
+    <title>腾讯地图</title>
+    <style>
+      html,
+      body,
+      #map {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="map" aria-label="腾讯地图底图"></div>
+    <script>
+      ;(function () {
+        'use strict'
+        var SOURCE_IN = 'spbf-book-map'
+        var SOURCE_OUT = 'spbf-tencent-map-frame'
+        var CALLBACK_NAME = '__spbfTencentMapReady'
+        var LOAD_TIMEOUT_MS = 15000
+        var MAX_PLACES = 500
+
+        var api = null
+        var map = null
+        var markers = []
+        var infoWindow = null
+        var pendingMarkers = null
+        var loading = false
+        var settled = false
+
+        function send(type, payload) {
+          var message = { source: SOURCE_OUT, type: type }
+          if (payload) {
+            for (var key in payload) message[key] = payload[key]
+          }
+          window.parent.postMessage(message, '*')
+        }
+
+        function isFiniteNumber(value) {
+          return typeof value === 'number' && Number.isFinite(value)
+        }
+
+        function validPoint(latitude, longitude) {
+          return (
+            isFiniteNumber(latitude) &&
+            isFiniteNumber(longitude) &&
+            latitude >= -90 &&
+            latitude <= 90 &&
+            longitude >= -180 &&
+            longitude <= 180
+          )
+        }
+
+        function text(value, max) {
+          return typeof value === 'string' ? value.slice(0, max) : ''
+        }
+
+        function sanitizePlaces(raw) {
+          if (!Array.isArray(raw)) return []
+          var places = []
+          for (var i = 0; i < raw.length && places.length < MAX_PLACES; i += 1) {
+            var item = raw[i]
+            if (!item || typeof item !== 'object') continue
+            if (typeof item.id !== 'string' || !item.id || item.id.length > 200) continue
+            if (!validPoint(item.latitude, item.longitude)) continue
+            places.push({
+              id: item.id,
+              name: text(item.name, 200),
+              meta: text(item.meta, 200),
+              excerpt: text(item.excerpt, 500),
+              hasAnchor: item.hasAnchor === true,
+              latitude: item.latitude,
+              longitude: item.longitude,
+            })
+          }
+          return places
+        }
+
+        function openPlaceInfo(place, position) {
+          var content = document.createElement('div')
+          content.style.cssText = 'max-width:260px;padding:8px 10px;font-size:12px;line-height:1.6;color:#2f2a24;'
+          var title = document.createElement('strong')
+          title.textContent = place.name
+          title.style.cssText = 'display:block;font-size:13px;margin-bottom:4px;'
+          var meta = document.createElement('div')
+          meta.textContent = place.meta
+          meta.style.cssText = 'color:#6b6257;margin-bottom:4px;'
+          var excerpt = document.createElement('p')
+          excerpt.textContent = place.excerpt
+          excerpt.style.cssText = 'margin:0 0 6px;'
+          content.append(title, meta, excerpt)
+          if (place.hasAnchor) {
+            var jump = document.createElement('button')
+            jump.type = 'button'
+            jump.textContent = '跳到原文'
+            jump.style.cssText =
+              'border:1px solid #4b93dd;border-radius:4px;padding:2px 8px;background:#fff;color:#2f6fae;cursor:pointer;font-size:12px;'
+            jump.onclick = function () {
+              send('jump', { placeId: place.id })
+            }
+            content.append(jump)
+          }
+          if (!api.maps.InfoWindow) {
+            if (place.hasAnchor) send('jump', { placeId: place.id })
+            return
+          }
+          if (infoWindow && infoWindow.close) infoWindow.close()
+          infoWindow = new api.maps.InfoWindow({ content: content, position: position, map: map })
+          if (infoWindow.open) infoWindow.open(map, position)
+        }
+
+        function fitPoints(points) {
+          if (!api || !map || !points.length) return
+          if (api.maps.LatLngBounds && map.fitBounds) {
+            try {
+              var bounds = new api.maps.LatLngBounds()
+              points.forEach(function (point) {
+                bounds.extend(new api.maps.LatLng(point.latitude, point.longitude))
+              })
+              map.fitBounds(bounds)
+              return
+            } catch (error) {
+              /* 退回居中到第一个点 */
+            }
+          }
+          map.setCenter(new api.maps.LatLng(points[0].latitude, points[0].longitude))
+        }
+
+        function applyMarkers(payload) {
+          var places = sanitizePlaces(payload.places)
+          if (!api || !map) {
+            pendingMarkers = { places: places, fit: payload.fit === true }
+            return
+          }
+          if (infoWindow && infoWindow.close) infoWindow.close()
+          infoWindow = null
+          markers.forEach(function (marker) {
+            if (marker.setMap) marker.setMap(null)
+          })
+          markers = []
+          if (!places.length) return
+          if (!api.maps.Marker) {
+            send('markers-unsupported')
+            return
+          }
+          places.forEach(function (place) {
+            try {
+              var position = new api.maps.LatLng(place.latitude, place.longitude)
+              var marker = new api.maps.Marker({ position: position, map: map, title: place.name })
+              if (api.maps.event && api.maps.event.addListener) {
+                api.maps.event.addListener(marker, 'click', function () {
+                  openPlaceInfo(place, position)
+                })
+              }
+              markers.push(marker)
+            } catch (error) {
+              /* 单个标记失败不挡住其它地点 */
+            }
+          })
+          if (payload.fit === true) fitPoints(places)
+        }
+
+        function applyCenter(payload) {
+          if (!api || !map || !validPoint(payload.latitude, payload.longitude)) return
+          map.setCenter(new api.maps.LatLng(payload.latitude, payload.longitude))
+          if (isFiniteNumber(payload.zoom)) {
+            map.setZoom(Math.min(20, Math.max(1, Math.round(payload.zoom))))
+          }
+        }
+
+        function fail(message) {
+          if (settled) return
+          settled = true
+          send('error', { message: message })
+        }
+
+        function init(key) {
+          if (loading || settled) return
+          if (typeof key !== 'string' || !key.trim() || key.length > 200) {
+            fail('未配置腾讯地图 Key')
+            return
+          }
+          loading = true
+          var timer = setTimeout(function () {
+            fail('腾讯地图加载超时，请检查网络后重试')
+          }, LOAD_TIMEOUT_MS)
+          window[CALLBACK_NAME] = function () {
+            clearTimeout(timer)
+            delete window[CALLBACK_NAME]
+            if (settled) return
+            if (!window.qq || !window.qq.maps || !window.qq.maps.Map) {
+              fail('腾讯地图脚本已加载，但地图接口不可用')
+              return
+            }
+            try {
+              api = window.qq
+              var center = new api.maps.LatLng(34.0, 108.0)
+              map = new api.maps.Map(document.getElementById('map'), {
+                center: center,
+                zoom: 4,
+                zoomControl: true,
+              })
+            } catch (error) {
+              fail('腾讯地图初始化失败，请重试')
+              return
+            }
+            settled = true
+            send('ready')
+            if (pendingMarkers) {
+              var queued = pendingMarkers
+              pendingMarkers = null
+              applyMarkers(queued)
+            }
+          }
+          var script = document.createElement('script')
+          script.async = true
+          script.src =
+            'https://map.qq.com/api/js?v=2.exp&key=' +
+            encodeURIComponent(key.trim()) +
+            '&callback=' +
+            encodeURIComponent(CALLBACK_NAME)
+          script.onerror = function () {
+            clearTimeout(timer)
+            fail('腾讯地图脚本加载失败，请检查网络或 Key 是否有效')
+          }
+          document.head.appendChild(script)
+        }
+
+        window.addEventListener('message', function (event) {
+          if (event.source !== window.parent) return
+          var data = event.data
+          if (!data || typeof data !== 'object' || data.source !== SOURCE_IN) return
+          if (data.type === 'init') init(data.key)
+          else if (data.type === 'markers') applyMarkers(data)
+          else if (data.type === 'center') applyCenter(data)
+          else if (data.type === 'fit') {
+            var points = sanitizePlaces(
+              (Array.isArray(data.points) ? data.points : []).map(function (point, index) {
+                return {
+                  id: 'point-' + index,
+                  latitude: point && point.latitude,
+                  longitude: point && point.longitude,
+                }
+              }),
+            )
+            fitPoints(points)
+          }
+        })
+
+        send('boot')
+      })()
+    </script>
+  </body>
+</html>

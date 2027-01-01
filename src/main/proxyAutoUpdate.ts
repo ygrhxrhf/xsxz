@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProxyAutoUpdatePrefs } from '../shared/types'
+import { sessionFetch } from './sessionFetch'
 
 /**
  * 订阅的定时重拉。
@@ -79,40 +80,12 @@ export function isAutoUpdateDue(prefs: ProxyAutoUpdatePrefs, now: Date): boolean
   return next <= now.getTime()
 }
 
-/** 主进程 net.fetch 的最小形状（避免把 electron 类型引进纯逻辑）。 */
-type NetLike = {
-  fetch: (
-    url: string,
-    init?: { headers?: Record<string, string> },
-  ) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>
-}
-
 /**
- * 取 electron 的 net.fetch；单测环境里没有 electron，退回 Node 的 fetch。
- *
- * 走 net 而不是渲染层 fetch，是为了绕开 CORS：订阅接口大多不发 CORS 头。
+ * 默认拉取走 sessionFetch（net.fetch 认 session 代理、绕开页面 CORS；
+ * 订阅地址带 token 且为明文 HTTP 时会警告）。单测注入 deps.fetch，不碰网络。
  */
-async function loadNetFetch(): Promise<((url: string) => Promise<string>) | null> {
-  try {
-    const mod = (await import('electron')) as unknown as { net?: NetLike }
-    const net = mod.net
-    if (net && typeof net.fetch === 'function') {
-      return async (url: string) => {
-        const res = await net.fetch!(url, { headers: { 'user-agent': 'spbf/0.1' } })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return await res.text()
-      }
-    }
-  } catch {
-    /* 没有 electron 运行时时用 Node 的 fetch */
-  }
-  return null
-}
-
 async function defaultFetch(url: string): Promise<string> {
-  const net = await loadNetFetch()
-  if (net) return net(url)
-  const res = await globalThis.fetch(url, { headers: { 'user-agent': 'spbf/0.1' } })
+  const res = await sessionFetch(url, { headers: { 'user-agent': 'spbf/0.1' } })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return await res.text()
 }

@@ -1,4 +1,5 @@
 import { protocol } from 'electron'
+import { appCorsHeaders } from './protocolCors'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 
@@ -54,7 +55,7 @@ export function installFontProtocol(resolveUserFontDir: () => string): void {
               'content-type': 'font/woff2',
               // 本地协议，允许 Worker 的 FontFace 与 fetch 读取；字体内容不变，可缓存。
               'cache-control': 'public, max-age=31536000, immutable',
-              'access-control-allow-origin': '*',
+              ...appCorsHeaders(request),
             },
           })
         } catch {
@@ -72,7 +73,7 @@ export function installFontProtocol(resolveUserFontDir: () => string): void {
         return new Response(body as unknown as BodyInit, {
           headers: {
             'content-type': type,
-            'access-control-allow-origin': '*',
+            ...appCorsHeaders(request),
           },
         })
       } catch {

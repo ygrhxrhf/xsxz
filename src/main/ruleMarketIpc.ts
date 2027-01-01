@@ -1,4 +1,5 @@
 import { app, safeStorage } from 'electron'
+import { sessionFetch } from './sessionFetch'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
@@ -388,10 +389,10 @@ export const SYNC_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 /**
  * 内置 HTTP 传输：POST 数据包，拿回云端版本。
- * fetchFn/timeout/maxBytes 可注入供测试；默认全局 fetch + 30 秒 + 16MB。
+ * fetchFn/timeout/maxBytes 可注入供测试；默认 sessionFetch（走 session 代理）+ 30 秒 + 16MB。
  */
 export function createSyncTransport(
-  fetchFn: typeof fetch = fetch,
+  fetchFn: typeof fetch = sessionFetch,
   timeoutMs: number = SYNC_TIMEOUT_MS,
   maxResponseBytes: number = SYNC_MAX_RESPONSE_BYTES,
 ): SyncTransport {

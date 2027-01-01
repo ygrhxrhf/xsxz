@@ -6,6 +6,7 @@
  * 重开应用或重新抽取都不必再花配额。
  */
 import { mkdir, readFile } from 'node:fs/promises'
+import { sessionFetch } from './sessionFetch'
 import { join } from 'node:path'
 import type {
   AiPlace,
@@ -379,7 +380,7 @@ async function requestDistrict(name: string, key: string, fetchImpl: typeof fetc
 export async function resolvePlace(
   name: string,
   key: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = sessionFetch,
 ): Promise<GeocodeResult> {
   const primary = await requestGeocode(name, key, fetchImpl)
   if (primary.ok || primary.fatal) return primary
@@ -424,7 +425,7 @@ export async function geocodePlaces(bookId: string, options: GeocodeOptions = {}
     return { places, resolved: 0, ambiguous: 0, notFound: 0, cached: 0, message: '还没有抽取地名，请先抽取已读地名' }
   }
 
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? sessionFetch
   const gapMs = options.gapMs ?? GEOCODE_GAP_MS
   const retryNotFound = options.retryNotFound === true
   const byName = new Map<string, GeocodeResult>()
@@ -515,7 +516,7 @@ export async function searchPlaceCandidates(
   if (target.location?.level === 'country' || target.location?.source === 'country') {
     return { candidates: [], boundary: '', message: '国家级名称不适合 POI 候选，请用国家中心点确认' }
   }
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? sessionFetch
   // 旧缓存只有坐标没有城市：搜索前补一次城市，避免用“最近的其它地点”乱猜范围。
   if (target.location && !target.location.region) {
     const resolved = await resolvePlace(target.name, key, fetchImpl)

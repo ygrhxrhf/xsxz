@@ -52,6 +52,32 @@ export function guardMainWindow(wc: WebContents): void {
     event.preventDefault()
   })
   wc.on?.('will-attach-webview', (event) => event.preventDefault())
+  // 子框架只许本地地图隔离页（map-frame.html）：帧内远程脚本若想把帧导航到
+  // 远程页继续跑（sandbox 仍在，但没必要给它这个面），在这里直接拦下。
+  // will-frame-navigate 在旧版 Electron/测试桩上可能不存在，容错跳过。
+  wc.on?.('will-frame-navigate', (event) => {
+    const { url, isMainFrame } = event
+    if (isMainFrame) return
+    if (url === 'about:blank') return
+    try {
+      const target = new URL(url)
+      const here = new URL(wc.getURL?.() ?? '')
+      // 必须与 index.html 同目录的 map-frame.html 本身：只看后缀会放行
+      // UNC 共享（file://host/.../map-frame.html）与异目录同名文件，
+      // 那些页面同样能冒充隔离帧收 init 里的地图 Key。
+      const dirOf = (pathname: string) => pathname.slice(0, pathname.lastIndexOf('/') + 1)
+      const samePlace =
+        target.protocol === here.protocol &&
+        target.host === here.host &&
+        (here.protocol === 'file:' || target.origin === here.origin) &&
+        dirOf(target.pathname) === dirOf(here.pathname) &&
+        target.pathname.endsWith('/map-frame.html')
+      if (samePlace) return
+    } catch {
+      // 解析不了的子框架导航直接拦
+    }
+    event.preventDefault()
+  })
 }
 
 const downloadGuarded = new WeakSet<Session>()

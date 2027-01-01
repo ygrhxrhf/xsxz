@@ -65,6 +65,32 @@ function setState(next: ProxyKernelState): void {
 
 let emit: (() => void) | null = null
 
+/**
+ * 会话代理复位器：index 注入 applySavedProxy（按保存偏好复位；订阅模式且
+ * 内核未运行 = 直连）。停内核/启动失败/内核意外退出后必须复位，否则
+ * novel+defaultSession 还指着死端口（或被抢占的端口），全应用断网。
+ */
+let sessionResetter: (() => Promise<void>) | null = null
+export function setProxySessionResetter(fn: (() => Promise<void>) | null): void {
+  sessionResetter = fn
+}
+
+async function resetSessionProxy(): Promise<void> {
+  try {
+    if (sessionResetter) {
+      await sessionResetter()
+      return
+    }
+    const direct = { ...DEFAULT_PROXY_PREFS, mode: 'off' as const }
+    await Promise.all([
+      applyProxyToSession(session.fromPartition(NOVEL_SESSION_PARTITION) as never, direct),
+      applyProxyToSession(session.defaultSession as never, direct),
+    ])
+  } catch {
+    /* 复位失败只记日志面：状态已清，用户可手动改代理设置触发重应用 */
+  }
+}
+
 export function getKernelState(): ProxyKernelState {
   return state
 }
@@ -85,6 +111,16 @@ export async function stopSubscriptionProxy(): Promise<void> {
     }
   }
   if (state.status !== 'stopped') setState({ status: 'stopped' })
+  // 停内核后会话不能还指着内核端口：复位到保存偏好/直连。
+  if (current) await resetSessionProxy()
+}
+
+/** 内核意外退出：清 handle/状态并复位会话，config 由内核层 exit 清理。 */
+function onKernelUnexpectedExit(current: KernelHandle): void {
+  if (handle !== current) return
+  handle = null
+  setState({ status: 'error', message: '代理内核进程已退出，会话代理已复位到直连/保存偏好' })
+  void resetSessionProxy()
 }
 
 interface StartFromSubscriptionOptions {
@@ -122,6 +158,7 @@ export async function startFromSubscription(
   if (parsed.nodes.length === 0) {
     const why = parsed.reasons.length > 0 ? `（${parsed.reasons.join('；')}）` : ''
     setState({ status: 'error', message: `订阅里没有可用的节点${why}` })
+    await resetSessionProxy()
     return { ok: false, message: `订阅里没有可用的节点${why}` }
   }
 
@@ -131,26 +168,39 @@ export async function startFromSubscription(
   selectedIndex = index >= 0 && index < nodes.length ? index : 0
 
   const userDataDir = deps.userDataDir ?? app.getPath('userData')
-  let port: number
-  try {
-    port = await (deps.pickPort ?? (() => pickFreePort()))()
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
+  // 端口被抢占（pick 后 bind 前竞态）换端口重试，不把会话指到抢占者。
+  let port = 0
+  let started: Awaited<ReturnType<typeof startKernel>> | null = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      port = await (deps.pickPort ?? (() => pickFreePort()))()
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      setState({ status: 'error', message })
+      await resetSessionProxy()
+      return { ok: false, message }
+    }
+    const config = buildSingBoxConfig(nodes, { listenPort: port, selectedIndex })
+    started = await (deps.startKernelFn ?? startKernel)({ userDataDir, config, port }, {})
+    if (started.ok || !started.portOccupied) break
+  }
+  if (!started || !started.ok) {
+    const message = started?.message ?? '内核没能启动'
     setState({ status: 'error', message })
+    await resetSessionProxy()
+    return { ok: false, message }
+  }
+  // 就绪后再核子进程存活：端口监听者未必是内核本身。
+  if (started.handle.isAlive && !started.handle.isAlive()) {
+    await started.handle.stop().catch(() => {})
+    const message = '代理内核启动后立即退出，会话代理已复位'
+    setState({ status: 'error', message })
+    await resetSessionProxy()
     return { ok: false, message }
   }
 
-  const config = buildSingBoxConfig(nodes, { listenPort: port, selectedIndex })
-  const started = await (deps.startKernelFn ?? startKernel)(
-    { userDataDir, config, port },
-    {},
-  )
-  if (!started.ok) {
-    setState({ status: 'error', message: started.message })
-    return { ok: false, message: started.message }
-  }
-
   handle = started.handle
+  handle.onExit?.(() => onKernelUnexpectedExit(started.handle))
 
   // 把浏览与下载共用的会话指到内核上
   if (options.applyToSession !== false) {
@@ -180,7 +230,13 @@ export async function startFromSubscription(
   }
 
   const node = nodes[selectedIndex]
-  setState({ status: 'running', port, nodeName: node.name, nodeProtocol: node.protocol })
+  // insecure=1 节点不验 TLS 证书（可被中间人冒充）：日志 + 状态警告双通道明示，
+  // 不静默按订阅原样跑。
+  const warning = node.insecure
+    ? `当前节点「${node.name}」带 insecure=1：TLS 不验证服务端证书，存在被中间人冒充的风险`
+    : undefined
+  if (warning) console.warn(`[proxy] ${warning}`)
+  setState({ status: 'running', port, nodeName: node.name, nodeProtocol: node.protocol, warning })
   return { ok: true, port, node: { name: node.name, protocol: node.protocol } }
 }
 
@@ -210,6 +266,6 @@ export function describeSubscription(body: string): ProxySubscriptionState {
     total: parsed.nodes.length,
     skipped: parsed.skipped,
     byProtocol,
-    nodes: parsed.nodes.map((node) => ({ name: node.name, protocol: node.protocol })),
+    nodes: parsed.nodes.map((node) => ({ name: node.name, protocol: node.protocol, insecure: node.insecure })),
   }
 }

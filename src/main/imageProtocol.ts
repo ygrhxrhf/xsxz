@@ -1,4 +1,5 @@
 import { protocol } from 'electron'
+import { appCorsHeaders } from './protocolCors'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { getLibraryPath } from './library'
@@ -24,7 +25,8 @@ const MIME: Record<string, string> = {
 /** 必须在 app ready 之前调用。 */
 export function registerImageScheme(): void {
   protocol.registerSchemesAsPrivileged([
-    // corsEnabled + ACAO：图片要画进 canvas 再上传成 WebGL 纹理，不放开 CORS 会把画布污染成黑块。
+    // corsEnabled + 只放行应用自身 origin 的 ACAO（protocolCors）：图片要画进 canvas
+    // 再上传成 WebGL 纹理，不放开 CORS 会把画布污染成黑块；远程 origin 不发 ACAO。
     { scheme: IMAGE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
   ])
 }
@@ -52,7 +54,7 @@ export function installImageProtocol(): void {
             'content-type': bgType,
             // 背景图按文件名寻址、内容不变，可长缓存；换图即换名。
             'cache-control': 'public, max-age=31536000, immutable',
-            'access-control-allow-origin': '*',
+            ...appCorsHeaders(request),
           },
         })
       } catch {
@@ -79,7 +81,7 @@ export function installImageProtocol(): void {
         headers: {
           'content-type': type,
           'cache-control': 'no-store',
-          'access-control-allow-origin': '*',
+          ...appCorsHeaders(request),
         },
       })
     } catch {

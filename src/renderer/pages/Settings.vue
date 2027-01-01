@@ -26,6 +26,7 @@ import type { AiPromptKind, AiPromptMode, AiProvider, DownloadPace, ProxyKernelS
 import { AI_PROMPT_KINDS, COVER_GEN_SIZES, DEFAULT_AI_PREFS, DEFAULT_ATLAS_VISION_PREFS, DEFAULT_COVER_GEN_PREFS } from '@shared/types'
 import { AI_PROMPT_LABELS, BUILTIN_AI_PROMPTS } from '@shared/aiPrompts'
 import { formatRoleVoicesText, parseRoleVoicesText } from '@shared/ttsRoles'
+import { isPlainHttpRemoteEndpoint, PLAIN_HTTP_ENDPOINT_WARNING } from '@shared/plainHttpEndpoint'
 import ProxySubscriptionPanel from '../components/ProxySubscriptionPanel.vue'
 import RuleMarketPanel from '../components/RuleMarketPanel.vue'
 import SyncPanel from '../components/SyncPanel.vue'
@@ -47,6 +48,13 @@ const emit = defineEmits<{
   (e: 'change-skin', skin: Skin): void
 }>()
 const message = useMessage()
+
+/** 保存了明文 HTTP 远程端点时提示凭据窃听风险（不阻断保存，本机/内网自建服务合法）。 */
+function warnPlainHttpEndpoints(...urls: string[]): void {
+  if (urls.some((url) => url && isPlainHttpRemoteEndpoint(url))) {
+    message.warning(PLAIN_HTTP_ENDPOINT_WARNING)
+  }
+}
 const rulePreview = ref<SiteRulePreview | null>(null)
 const rulePreviewing = ref(false)
 type SettingsSection = 'appearance' | 'library' | 'network' | 'tts' | 'map' | 'ai' | 'cover' | 'siteRules' | 'backup' | 'agentAudit' | 'about'
@@ -243,6 +251,7 @@ async function saveProxy() {
     settings.value = next
     syncProxyForm(next.proxy)
     message.success('代理设置已保存并立即生效')
+    warnPlainHttpEndpoints(subscriptionUrl.value)
   } catch (e) {
     message.error(e instanceof Error ? e.message : '保存代理设置失败')
   } finally {
@@ -731,6 +740,7 @@ async function saveAtlasVision(): Promise<void> {
     atlasVisionBaseUrl.value = saved.baseUrl
     atlasVisionModel.value = saved.model
     msg.value = '地图识别服务已保存。'
+    warnPlainHttpEndpoints(atlasVisionBaseUrl.value)
     msgType.value = 'success'
   } catch (e: unknown) {
     msg.value = e instanceof Error ? e.message : String(e)
@@ -765,6 +775,7 @@ async function saveCoverGen(): Promise<void> {
     coverGenStyle.value = saved.style
     coverGenKeyConfigured.value = Boolean(settings.value.coverGenKeyConfigured)
     msg.value = '封面设置已保存。' + (coverGenKeyConfigured.value ? ' 图片 Key 已加密存储。' : '')
+    warnPlainHttpEndpoints(coverGenBaseUrl.value)
     msgType.value = 'success'
   } catch (e: unknown) {
     msg.value = e instanceof Error ? e.message : String(e)
@@ -820,6 +831,7 @@ async function saveAi(): Promise<boolean> {
     promptMode.value = { ...savedAi.promptMode }
     customPrompts.value = { ...savedAi.customPrompts }
     msg.value = 'AI 设置已保存。' + (settings.value.apiKeyConfigured ? ' API Key 已加密存储。' : '')
+    warnPlainHttpEndpoints(baseUrl.value, embeddingBaseUrl.value)
     msgType.value = 'success'
     return true
   } catch (e: unknown) {
@@ -1394,6 +1406,10 @@ onMounted(async () => {
             </n-button>
           </div>
 
+          <n-alert v-if="kernelState.warning" type="warning" :show-icon="false">{{ kernelState.warning }}</n-alert>
+          <n-alert v-if="subscriptionOverview?.nodes.some((n) => n.insecure)" type="warning" :show-icon="false">
+            订阅中有节点带 insecure=1（TLS 不验证服务端证书，存在被中间人冒充的风险），节点名后已标注；能换节点时优先选未标注的。
+          </n-alert>
           <n-alert v-if="subscriptionError" type="error" :show-icon="false">{{ subscriptionError }}</n-alert>
 
           <div v-if="subscriptionOverview" class="sub-overview">
@@ -1406,7 +1422,7 @@ onMounted(async () => {
             </p>
             <n-select
               :value="selectedNodeIndex"
-              :options="subscriptionOverview.nodes.map((n, i) => ({ label: `${i + 1}. ${n.name}（${n.protocol}）`, value: i }))"
+              :options="subscriptionOverview.nodes.map((n, i) => ({ label: `${i + 1}. ${n.name}（${n.protocol}${n.insecure ? ' · insecure 不验证书' : ''}）`, value: i }))"
               size="small"
               filterable
               placeholder="选择节点"

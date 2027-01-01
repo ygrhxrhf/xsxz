@@ -113,15 +113,15 @@ describe('buildProxyRules', () => {
 
 describe('buildProxyBypassList', () => {
   it('总是带上 <local>，让内网短名不走代理', () => {
-    expect(buildProxyBypassList('')).toBe('<local>')
+    expect(buildProxyBypassList('')).toBe('<local>,localhost,127.0.0.1,::1')
   })
 
   it('换行与逗号两种写法都认', () => {
-    expect(buildProxyBypassList('localhost\n127.0.0.1,*.lan')).toBe('<local>,localhost,127.0.0.1,*.lan')
+    expect(buildProxyBypassList('localhost\n127.0.0.1,*.lan')).toBe('<local>,localhost,127.0.0.1,::1,*.lan')
   })
 
   it('忽略空项与多余分隔符', () => {
-    expect(buildProxyBypassList(' , \n\n a ,, ')).toBe('<local>,a')
+    expect(buildProxyBypassList(' , \n\n a ,, ')).toBe('<local>,localhost,127.0.0.1,::1,a')
   })
 })
 
@@ -175,7 +175,7 @@ describe('applyProxyToSession', () => {
     expect(ses.calls[0]).toEqual({
       mode: 'fixed_servers',
       proxyRules: 'socks5://127.0.0.1:1080',
-      proxyBypassRules: '<local>,localhost',
+      proxyBypassRules: '<local>,localhost,127.0.0.1,::1',
     })
   })
 

@@ -1,4 +1,5 @@
 import type { AiModelsResult } from '../shared/types'
+import { sessionFetch } from './sessionFetch'
 
 /**
  * 模型列表只是界面辅助：拉不到就回退内置候选，所以超时比一次对话短得多。
@@ -22,7 +23,7 @@ function readModelId(entry: unknown): string {
  */
 export async function listAiModels(
   config: { baseUrl: string; apiKey?: string },
-  fetchImpl: ModelsFetch = fetch as unknown as ModelsFetch,
+  fetchImpl: ModelsFetch = sessionFetch as unknown as ModelsFetch,
   timeoutMs: number = AI_MODELS_TIMEOUT_MS,
 ): Promise<AiModelsResult> {
   const baseUrl = config.baseUrl.replace(/\/+$/, '')

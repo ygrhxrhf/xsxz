@@ -8,6 +8,7 @@
  * 它们依赖模块级的 `aiQueue` 与全局探活状态，复制一份会出现两条车道。
  */
 
+import { sessionFetch } from '../sessionFetch'
 import type { AiUsage, Settings } from '../../shared/types'
 import type { AiConfig } from '../ai'
 import { DEFAULT_ATLAS_VISION_PREFS } from '../../shared/types'
@@ -154,7 +155,7 @@ export function registerMapIpc(register: IpcRegistrar, deps: MapIpcDeps): void {
               const merged = signal
                 ? (source ? AbortSignal.any([signal, source]) : signal)
                 : source
-              return fetch(input, merged ? { ...init, signal: merged } : init)
+              return sessionFetch(input, merged ? { ...init, signal: merged } : init)
             },
           })
           if (!outcome.ok) throw new Error(outcome.message)

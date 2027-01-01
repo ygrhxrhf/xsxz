@@ -6,6 +6,8 @@
  * 凭据只在本进程解密、只发往 ima.qq.com，绝不经 IPC 下发渲染层或写日志。
  */
 
+import { sessionFetch } from '../sessionFetch'
+
 const IMA_BASE_URL = 'https://ima.qq.com'
 
 /** ima 的 apiPath：知识库走 openapi/wiki/v1/*，笔记走 openapi/note/v1/*。 */
@@ -54,7 +56,7 @@ export async function imaRequest<T = unknown>(
 ): Promise<T> {
   let response: Response
   try {
-    response = await fetch(`${IMA_BASE_URL}/${path}`, {
+    response = await sessionFetch(`${IMA_BASE_URL}/${path}`, {
       method: 'POST',
       headers: {
         'ima-openapi-clientid': credentials.clientId,
