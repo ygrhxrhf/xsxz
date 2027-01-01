@@ -84,8 +84,8 @@ turn 边界、上下文上限、子代理静默失败都会把工作停在半路
 ## 评审与合并（2026-12-10 定，取代 2026-11-29 版）
 
 - **谁在评**：只用 GitHub 自己的检查，不再依赖第三方评审机器人。**Greptile 自 2026-12-10 起停用**（它的 `Greptile Review` 长期不回报 check run，把所有 PR 卡死；已从分支保护的必需检查里移除）。`chatgpt-codex-connector[bot]` 仍可能在 PR 上留言，但结论不作为门。
-- **门是什么**：`master` 受分支保护，必需检查 = `test` + `hold-labels`；必需批准数 = 0，即不要求人工批准。
-  - `test` 来自 `.github/workflows/ci.yml`（`npm run typecheck` + `npm test`）；同一工作流里的 `e2e` 每次 PR 都会跑（build 后起真 Electron 跑 `npm run e2e:ci` 启动兜底烟囱），但它目前**不是**必需项——要抬成必需属于仓库设置变更，由仓库所有者决定。
+- **门是什么**：`master` 受分支保护，必需检查 = `test` + `hold-labels` + `e2e`；必需批准数 = 0，即不要求人工批准。
+  - `test` 来自 `.github/workflows/ci.yml`（`npm run typecheck` + `npm test`）；同一工作流里的 `e2e` 每次 PR 都会跑（build 后起真 Electron 跑 `npm run e2e:ci` 启动兜底烟囱），2027-01-02 起它已是必需项（仓库所有者决定抬升）。
   - `hold-labels` 来自 `.github/workflows/hold-labels.yml`，见下条。
 - **想让人过目**：给 PR 打 `manual-review` 或 `do-not-merge` 标签，**同时取消已挂的自动合并**（`gh pr merge --disable-auto`）。两步缺一不可：标签本身不撤销已经挂上的 auto-merge（当前必需批准数为 0，检查全绿就能合）。这个硬门由 `.github/workflows/hold-labels.yml` 实现：检查名 `hold-labels` 是分支保护的必需项，带标签时它直接失败，合并被真正挡住；去掉标签后它会自动重跑并通过。已知边界：`pull_request` 触发意味着跑的是 PR 分支里的那份工作流，所以**修改 `.github/workflows/hold-labels.yml` 本身必须由人工批准**，agent 也不得在带 hold 标签的 PR 里动它。
 - **合并方式**：`--squash`。开 PR 时显式带 `gh pr merge --auto --squash`，之后该 PR 在「必需检查全绿 + 所有对话已解决」时自动落地；合并后自动删 head 分支。
