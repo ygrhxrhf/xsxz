@@ -364,8 +364,16 @@ describe('Reader U1.4 渲染层整段尾巴净化', () => {
     expect(source).toContain('const showRawThisChapter = ref(false)')
     const prefs = source.slice(source.indexOf('function currentReaderPrefs'), source.indexOf('async function saveReaderPrefsSnapshot'))
     expect(prefs).not.toContain('showRawThisChapter')
-    // 换章（每次 openChapter）都回到净化状态。
-    const openChapter = source.slice(source.indexOf('async function openChapter'), source.indexOf('function paragraphTextNodes'))
+    // 换章（每次 openChapter）都回到净化状态。openChapter 本体仍在 Reader.vue；
+    // 原切片终点 paragraphTextNodes 已随滚动域搬到 readerScrollProgress.ts，
+    // 在拼接面上切片会越界吞入后续模块（重置在别处也有，断言假绿），
+    // 故照 progress 范式只读组件本体、切到其后滚动锚点接线注释，并守卫两端下标。
+    const component = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
+    const openStart = component.indexOf('async function openChapter')
+    const openEnd = component.indexOf('\n// 滚动锚点与进度', openStart)
+    expect(openStart).toBeGreaterThan(-1)
+    expect(openEnd).toBeGreaterThan(openStart)
+    const openChapter = component.slice(openStart, openEnd)
     expect(openChapter).toContain('showRawThisChapter.value = false')
     // 净化只在渲染层过滤，绝不改写章节正文与坐标空间。
     expect(source).toContain('import { isSiteTailParagraph } from \'./readerTail\'')

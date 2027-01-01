@@ -1,19 +1,11 @@
 import { readFile } from 'node:fs/promises'
+import { readerSurface } from '../testSupport/readerSurface'
 import { describe, expect, it } from 'vitest'
 
-/** 助手面板的实现搬去了 readerAssistant.ts：这些契约断言看的是「实现里有没有这条」，
- *  所以把 Reader.vue 与该模块拼起来看（模板与接线仍在 Reader.vue 里断言）。 */
-async function readReaderSurface(): Promise<string> {
-  const [reader, assistant] = await Promise.all([
-    readFile(new URL('./Reader.vue', import.meta.url), 'utf-8'),
-    readFile(new URL('./readerAssistant.ts', import.meta.url), 'utf-8'),
-  ])
-  return reader + assistant
-}
 
 describe('Reader unified AI assistant shell', () => {
   it('has one AI assistant drawer with the five fixed tabs', async () => {
-    const source = await readReaderSurface()
+    const source = await readerSurface()
     // 侧栏可拖宽后属性分行写，匹配要允许换行；约束仍是「有且只有一个 AI 抽屉」。
     expect(source.match(/<n-drawer\s+v-model:show="showAiAssistant"/g)).toHaveLength(1)
     expect(source).not.toContain('v-model:show="showChat"')
@@ -40,7 +32,7 @@ describe('Reader unified AI assistant shell', () => {
   })
 
   it('opens from local data only and maps legacy entry intent to a tab', async () => {
-    const source = await readReaderSurface()
+    const source = await readerSurface()
     const start = source.indexOf('async function openAiAssistant')
     const end = source.indexOf('async function startMemoryJob', start)
     const block = source.slice(start, end)
@@ -60,7 +52,7 @@ describe('Reader unified AI assistant shell', () => {
   })
 
   it('划线与释义只是已有标记的视图，不混入人物且不开新频道', async () => {
-    const source = await readReaderSurface()
+    const source = await readerSurface()
     // 视图与接线仍在 Reader.vue
     expect(source).toContain('<strong>划线与释义</strong>')
     expect(source).toContain('@click="jumpToAnnotation(term)"')
@@ -82,7 +74,7 @@ describe('Reader unified AI assistant shell', () => {
   })
 
   it('忙只按任务种类接线，一类在跑不该灰掉别的 tab', async () => {
-    const source = await readReaderSurface()
+    const source = await readerSurface()
     expect(source).toContain('const assistantBusyByKind = computed<Record<AssistantJobKind, boolean>>')
     // 单一的全局 busy 会把问答输入框连带灰掉，这正是「像摆设」的观感来源。
     expect(source).not.toMatch(/const assistantBusy = computed/)
@@ -95,7 +87,7 @@ describe('Reader unified AI assistant shell', () => {
   })
 
   it('一次性结果并入输出 pane，快捷键 I/N 直连 AI 壳', async () => {
-    const source = await readReaderSurface()
+    const source = await readerSurface()
     const helpers = await readFile(new URL('./readerHelpers.ts', import.meta.url), 'utf-8')
     expect(source).toContain("aiAssistantTab.value = 'output'")
     expect(source).toContain('function showAiOutput() {')
@@ -108,7 +100,7 @@ describe('Reader unified AI assistant shell', () => {
   })
 
   it('欢迎态只留问候与四张彩色快捷问题卡，快捷问题只填草稿不直接计费', async () => {
-    const source = await readReaderSurface()
+    const source = await readerSurface()
     expect(source).not.toContain('class="sider-welcome-links"')
     expect(source).not.toContain('class="sider-welcome-find"')
     expect(source).toContain('const QUICK_READING_QUESTIONS = [')
@@ -123,7 +115,7 @@ describe('Reader unified AI assistant shell', () => {
   })
 
   it('人物关系搜索只过滤已加载的本地记忆', async () => {
-    const source = await readReaderSurface()
+    const source = await readerSurface()
     const start = source.indexOf('const normalizedMemoryQuery')
     const block = source.slice(start, source.indexOf('async function jumpToAnnotation', start))
     expect(block).toContain('visibleMemoryCharacters')

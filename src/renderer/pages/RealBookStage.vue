@@ -13,72 +13,37 @@
  * 位置真源仍是段落锚点（段落下标 + 段内偏移）：页码只是排版缓存，缩放、窗口变化、
  * 单双页切换都会让同一页码对应不同文字，所以对外只报锚点。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ReaderFocusMode, ReaderHandwritingFont, ReaderLineGuide, ReaderTextOrientation, ReaderTheme } from '@shared/types'
 import ReadingLineAid from './ReadingLineAid.vue'
 import { focusHalfWindow } from './readerHelpers'
-import { REALBOOK_PHONE_KEY } from '../storageKeys'
-import { chapterImageHeight, parseChapterImage } from '@shared/chapterImages'
-import { paginateReferenceChapter } from './referencePagination'
-import { paginateVerticalRealBook, type VerticalRealBookResult } from './verticalRealBookPagination'
-import { createVerticalCanvasMetricsProvider, verticalFontSample } from './referenceBook/verticalPaperCanvas'
-import {
-  createRealBookPaginator,
-  findPageForInput,
-  pageRatio,
-  type RealBookAnchor,
-  type RealBookLine,
-  type RealBookNoteBlock,
-  type RealBookPage,
-  type RealBookTextItem,
-} from './realBookPager'
-import {
-  decorateTextWithNotes,
-  estimateInlineNoteHeight,
-  INLINE_NOTE_GAP_PX,
-  type NoteTextMark,
-  type NoteTextPart,
-  type RealBookNote,
-} from './realBookNotes'
+import { verticalFontSample } from './referenceBook/verticalPaperCanvas'
+import { pageRatio, type RealBookAnchor } from './realBookPager'
+import type { RealBookNote } from './realBookNotes'
 import { spineLayers, spineStack, spineTotalLayers } from './realBookSpine'
-import { measureLines } from './realBookMeasure'
-import { clampPitch, MAX_PITCH_DEG, MAX_TILT_DEG, pitchFromDrag, pitchResetTarget, TILT_SENSITIVITY } from './realBookPitch'
+import { clampPitch } from './realBookPitch'
 import { flyerPageIndexes } from './realBookFlyerText'
 import { FLIP_DURATION_MS, flipAngles, flipBackContentOpacity, flipContentOpacity, flipFaceVisible, flipLight, flipPhases, flipPoses, flipSheetLift, flipSway } from './realBookFlip'
 import RealBookWebGLStage from './RealBookWebGLStage.vue'
 import RealBookVerticalFlat from './RealBookVerticalFlat.vue'
 import type { CrossSelectionRange } from './realBookCrossSelection'
-import {
-  PAGE_TEXTURE_HEIGHT,
-  PAGE_TEXTURE_MARGIN_BOTTOM,
-  PAGE_TEXTURE_MARGIN_INNER,
-  PAGE_TEXTURE_MARGIN_OUTER,
-  PAGE_TEXTURE_MARGIN_TOP,
-  PAGE_TEXTURE_WIDTH,
-  type RealBookTexturePage,
-  type RealBookTextureStyle,
-} from './realBookTexture'
-import {
-  DEFAULT_ZOOM as WEBGL_DEFAULT_ZOOM,
-  MAX_ZOOM as WEBGL_MAX_ZOOM,
-  MIN_ZOOM as WEBGL_MIN_ZOOM,
-  type RealBookDesk,
-  type RealBookEndpaper,
-} from './realBookWebGLModel'
+import type { RealBookTexturePage } from './realBookTexture'
+import { DEFAULT_ZOOM as WEBGL_DEFAULT_ZOOM, type RealBookDesk, type RealBookEndpaper } from './realBookWebGLModel'
 import { DEFAULT_INK_SHOW_THROUGH } from './realBookPaperMaterial'
-import { localOfMerged, windowIndexOf, type RealBookWindow, type RealBookWindowChapter } from './realBookWindow'
-import { readerWheelIntent } from './realBookViewGestures'
+import { localOfMerged, type RealBookWindow, type RealBookWindowChapter } from './realBookWindow'
 import { canPageFrom, pageKeyDirection } from './realBookReaderKeyboard'
-
-interface HighlightSpan {
-  /** 段落下标（原始下标，与经典模式一致） */
-  index: number
-  /** 段内起始偏移（含） */
-  start: number
-  /** 段内结束偏移（不含） */
-  end: number
-  color?: string
-}
+import { useRealBookStagePalette } from './realBookStagePalette'
+import {
+  BEND_DEG,
+  BLOCK_DEPTH_PER_LAYER_PX,
+  FLIP_ANCHOR_OFFSET_PX,
+  MAX_PITCH_VIEW_FACTOR,
+  REALBOOK_BAR_CLEARANCE_PX,
+  useRealBookStageLayout,
+} from './realBookStageLayout'
+import { reducedMotion, useRealBookStageGestures } from './realBookStageGestures'
+import { useRealBookStagePagination } from './realBookStagePagination'
+import { useRealBookStagePageView, type HighlightSpan } from './realBookStagePageView'
 
 const props = withDefaults(defineProps<{
   /** 要排版的段落文本（已过滤尾巴净化） */
@@ -317,73 +282,7 @@ function mergedIndexForOriginal(paragraph: number, chapterId?: string): number {
   return chapter.start + local
 }
 
-/**
- * 真实书籍的专属色板：浅暖桌面 + 暖象牙纸 + 深灰绿布壳。
- *
- * 参考图是一张实拍感的书桌照：书摊在一张浅暖色桌面上，光从上方来，
- * 四周略沉、画面下缘压出一道暗带；纸页是偏暖的旧纸；封面只从纸页四边
- * 露出一圈深灰绿布壳。所以桌面取浅暖灰，不再用深色桌布。
- *
- * 夜间主题仍给深纸、深封面与近黑的桌面，保证暗环境阅读不刺眼。
- */
-interface RealBookPalette {
-  /** 纸身 */
-  paper: string
-  /** 受光面（纸心微亮） */
-  lit: string
-  /** 暖阴影（纸边与切口） */
-  shade: string
-  /** 桌面 */
-  desk: string
-  /** 桌面中央的柔光 */
-  deskLit: string
-  /** 画面下缘的暗带与四周压暗 */
-  deskDeep: string
-  /** 封面布壳 */
-  cover: string
-  /** 布壳受光面 */
-  coverLit: string
-  /** 布壳背光与包边 */
-  coverDeep: string
-}
-
-const REALBOOK_PALETTE: Record<ReaderTheme, RealBookPalette> = {
-  paper: {
-    // 参考站纸色是偏灰的米白（受光后约 #EDD7BA），不是偏橙的牛皮纸；
-    // 纹理底色要留出灯光乘色的余量，所以取比成品更亮、更不饱和的米白。
-    paper: '#FAF1E1', lit: '#FFF9ED', shade: '#D8BE98',
-    desk: '#C8B8A1', deskLit: '#DCCDB8', deskDeep: '#6C6255',
-    cover: '#48554C', coverLit: '#58665B', coverDeep: '#2A332D',
-  },
-  sepia: {
-    paper: '#F1D7A9', lit: '#FAECD3', shade: '#C0995F',
-    desk: '#CBB79A', deskLit: '#E2CFAE', deskDeep: '#6E604D',
-    cover: '#4C554B', coverLit: '#5D685A', coverDeep: '#2C332C',
-  },
-  gray: {
-    paper: '#EEEDE7', lit: '#FAF9F4', shade: '#C2C1B7',
-    desk: '#C7C4BD', deskLit: '#E0DCD5', deskDeep: '#6B6862',
-    cover: '#4A5255', coverLit: '#5B6467', coverDeep: '#2A3133',
-  },
-  night: {
-    paper: '#1B1D20', lit: '#24262A', shade: '#111317',
-    desk: '#20241F', deskLit: '#2E332C', deskDeep: '#0B0E0C',
-    cover: '#1D2521', coverLit: '#2A342E', coverDeep: '#0A0E0C',
-  },
-  // 微信读书外观包：浅色用冷灰白纸与冷调桌面/封面；夜间直接沿用标准夜间书盘。
-  'weread-light': {
-    paper: '#F4F6F8', lit: '#FCFDFE', shade: '#C9CDD2',
-    desk: '#C9CCD0', deskLit: '#E1E3E6', deskDeep: '#6B6E72',
-    cover: '#4A5255', coverLit: '#5B6467', coverDeep: '#2A3133',
-  },
-  'weread-night': {
-    paper: '#1B1D20', lit: '#24262A', shade: '#111317',
-    desk: '#20241F', deskLit: '#2E332C', deskDeep: '#0B0E0C',
-    cover: '#1D2521', coverLit: '#2A342E', coverDeep: '#0A0E0C',
-  },
-}
-
-const realbookColors = computed<RealBookPalette>(() => REALBOOK_PALETTE[props.theme] ?? REALBOOK_PALETTE.paper)
+const { realbookColors, darkPaper, webglInk, webglMuted } = useRealBookStagePalette(() => props.theme)
 
 const hostRef = ref<HTMLElement | null>(null)
 const measureRef = ref<HTMLElement | null>(null)
@@ -403,41 +302,46 @@ const webglRef = ref<{
   isBusy?: () => boolean
 } | null>(null)
 const verticalRequested = computed(() => props.variant === 'book' && props.textOrientation === 'vertical')
-const verticalLayout = shallowRef<(VerticalRealBookResult & { font: { em: number; columnWidth: number; family: string; fontEpoch: number } }) | null>(null)
-let fontEpoch = 0
-const verticalBook = computed(() => verticalLayout.value !== null)
-const verticalLayoutError = ref('')
-let rebuildAfterTurn: ReturnType<typeof setTimeout> | undefined
-let positionAnchor: RealBookAnchor | null = null
 const webglFailed = ref(false)
 const webglOpen = ref(true)
 const effectiveRenderer = computed(() => props.variant === 'book' && props.renderer === 'webgl' && !webglFailed.value)
-/** WebGL 用参考站的 62° 上限；CSS 3D 仍限 35° 以避免 DOM 正文被透视压糊。 */
-const pitchLimit = computed(() => (effectiveRenderer.value ? MAX_TILT_DEG : MAX_PITCH_DEG))
 /**
  * WebGL 用参考站的 0.4s quick 翻页；CSS 3D 保留 900ms 的纸页行程。
  * 早先 WebGL 是 1.5s，会把「翻一张纸」读成慢动作，连翻时更难分辨是第几张。
  */
 const WEBGL_FLIP_DURATION_MS = 400
 const flipDurationMs = computed(() => (effectiveRenderer.value ? WEBGL_FLIP_DURATION_MS : FLIP_DURATION_MS))
-const currentPage = ref(0)
-const defaultZoom = computed(() => (effectiveRenderer.value ? WEBGL_DEFAULT_ZOOM : 1))
-const minZoom = computed(() => (effectiveRenderer.value ? WEBGL_MIN_ZOOM : 0.7))
-const maxZoom = computed(() => (effectiveRenderer.value ? WEBGL_MAX_ZOOM : 1.8))
-const zoom = ref(defaultZoom.value)
-/** 窄屏单页：窗口宽度小于 768 或本机调试开关打开时启用。 */
-const phone = ref(false)
-/** 手机单页走参考站的固定 20px 档：桌面字号偏好（18→22）在窄屏上会把一页挤成两行。 */
-const layoutFontSize = computed(() => (phone.value && !verticalRequested.value ? 20 : Math.max(1, props.fontSize)))
-const forcePhone = (() => {
-  try {
-    return localStorage.getItem(REALBOOK_PHONE_KEY) === '1'
-  } catch {
-    return false
-  }
-})()
-const pitchDragging = ref(false)
-let pitchDragState: { startY: number; startPitch: number } | null = null
+
+const {
+  layout, phone, layoutFontSize, lineHeightPx, paragraphGapPx, pageColumns, columnGapPx,
+  pageStep, advance, headHeightPx, footHeightPx, sheetFootHeightPx, updateLayout, measureStyle,
+} = useRealBookStageLayout({
+  props, hostRef, verticalRequested, effectiveRenderer, webglFailed,
+  // 纸垛抬升/书脚让位在下面 spine 段才算得出；updateLayout 挂载后才跑，延迟取。
+  maxStackLiftPx: () => maxStackLiftPx.value,
+  blockBandPx: () => blockBandPx.value,
+})
+
+const {
+  pitchLimit, pitch, localPitch, zoom, setPitch, beginPitchDrag, movePitchDrag, endPitchDrag,
+  resetPitch, onStageMouseup, onBookMouseup, onWheel, zoomIn, zoomOut, resetZoom, fitBook,
+} = useRealBookStageGestures({
+  props, emit, effectiveRenderer, hostRef,
+  nextPage: () => nextPage(),
+  prevPage: () => prevPage(),
+})
+
+const handwritingNoteClass = computed(() => `handwriting-${props.handwritingFont}`)
+/**
+ * 纸面元素：书台版式是整个舞台，书页版式是那张纸。
+ * 父组件按它的横向位置做三分区（左右翻页、中区显隐工具）。
+ */
+const paperEl = computed(() => {
+  if (props.variant === 'sheet') return sheetRef.value
+  if (effectiveRenderer.value) return webglRef.value?.paperEl ?? hostRef.value
+  return flatRef.value?.paperEl ?? bookRef.value ?? hostRef.value
+})
+
 /**
  * 一次翻页：从哪一页起到哪一页落，进度自己走。
  *
@@ -484,621 +388,35 @@ const flipping = computed<{ direction: 1 | -1; key: number } | null>(() => {
 const flipT = computed(() => flips.value[0]?.progress ?? 0)
 /** 快速连按/连点时的翻页队列：超出同时在飞的上限才排队，最多 12 条。 */
 const turnQueue = ref<(1 | -1)[]>([])
-/** 俯仰拖拽是否真的拖过：拖过之后松手的那一下 mouseup 不能被当成点按（否则拖完角就翻页）。 */
-let pitchDragged = false
-const pages = shallowRef<RealBookPage[]>([])
-let lastRevealToken = 0
-
 let flipRaf = 0
 let flipKey = 0
 let observer: ResizeObserver | null = null
 
-/** 版面尺寸：双页摊开，每页宽度取舞台的一半，页高按开本比例约束。 */
-const layout = ref({ pageWidth: 480, pageHeight: 640, paddingX: 43, paddingY: 38, contentWidth: 420, contentHeight: 560 })
-const lineHeightPx = computed(() => Math.max(1, layoutFontSize.value) * Math.max(0.5, props.lineHeight))
-const paragraphGapPx = computed(() => Math.max(0, layoutFontSize.value) * Math.max(0, props.paragraphGap))
-const handwritingNoteClass = computed(() => `handwriting-${props.handwritingFont}`)
-/** 原始段落下标 → 段内「注」标记。批注关闭时不挂标记，和卡片一起消失。 */
-const noteMarksByParagraph = computed(() => {
-  const groups = new Map<number, NoteTextMark[]>()
-  if (!props.showNotes) return groups
-  for (const note of props.notes) {
-    const list = groups.get(note.paragraph)
-    if (list) list.push({ id: note.id, offset: note.offset })
-    else groups.set(note.paragraph, [{ id: note.id, offset: note.offset }])
-  }
-  return groups
-})
-/** 书页模式的栏数与栏间距；栏间距跟着字号走，换字号不会把两栏挤到一起。 */
-const pageColumns = computed(() => (props.columns === 2 ? 2 : 1))
-const columnGapPx = computed(() => Math.round(Math.max(1, layoutFontSize.value) * 3))
-/** 一张书页折几栏就是一页翻几步：书台一页=一页，书页一页=栏数个分页器页。 */
-const pageStep = computed(() => (props.variant === 'sheet' ? pageColumns.value : 1))
-/**
- * 一次翻页前进多少页。
- *
- * 书台是**双页摊开**：翻一张纸会同时换掉左右两页——旧右页翻到对面成为新的左页，
- * 新的右页是再往后一页。所以一次翻页要前进 2 页。若只前进 1 页，读者会看到
- * 旧右页滑到左页、右页换成下一页，那是「挪一个窗口」，不是「翻一张纸」。
- *
- * 书页模式一张纸折几栏就是翻几步，用 pageStep。
- */
-const advance = computed(() => (props.variant === 'book' ? (phone.value ? 1 : 2) : pageStep.value))
-/**
- * 页眉页脚占高（px）：它们是排版输入，必须参与页表签名。
- * 不传时按字号推导；显式传入主要是为了让签名可测——同一字号下改占高，页数必须变。
- */
-const headHeightPx = computed(() => props.headHeight > 0
-  ? Math.round(props.headHeight)
-  : Math.round(Math.max(1, layoutFontSize.value) * 1.8))
-const footHeightPx = computed(() => props.footHeight > 0
-  ? Math.round(props.footHeight)
-  : Math.round(Math.max(1, layoutFontSize.value) * 1.6))
-/** 书页页脚放翻页按钮，比书台的页码占高得多，必须单独算进版心高度。 */
-const sheetFootHeightPx = computed(() => props.footHeight > 0
-  ? Math.round(props.footHeight)
-  : Math.round(Math.max(1, layoutFontSize.value) * 3.2))
-
-const reducedMotion = () =>
-  window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true
-
-/**
- * 纸面元素：书台版式是整个舞台，书页版式是那张纸。
- * 父组件按它的横向位置做三分区（左右翻页、中区显隐工具）。
- */
-const paperEl = computed(() => {
-  if (props.variant === 'sheet') return sheetRef.value
-  if (effectiveRenderer.value) return webglRef.value?.paperEl ?? hostRef.value
-  return flatRef.value?.paperEl ?? bookRef.value ?? hostRef.value
+const {
+  verticalLayout, verticalBook, verticalLayoutError, currentPage, pages, paginator, fontsPrimed,
+  syncAnchor, alignPageIndex, goToPage, goToAnchor, applyReveal, rebuildPages, readEnd,
+  isPendingRestore, isReferenceRebuildPending, markPendingRestore,
+  bumpFontEpoch, disposePagination,
+} = useRealBookStagePagination({
+  props, emit, layout, layoutFontSize, lineHeightPx, paragraphGapPx, phone, pageStep,
+  verticalRequested, effectiveRenderer, measureRef, noteMeasureRef, continuousWindow,
+  mergedIndexForOriginal, chapterIdOf, localParagraphOf,
+  webglBusy: () => webglRef.value?.isBusy?.() ?? false,
+  startFlipRun: (direction, target) => { startFlipRun(direction, target) },
+  stopFlipAnimation: () => stopFlipAnimation(),
 })
 
-// 深色纸面：夜间与微信读书夜同口径，正文墨色与浮层控件跟着转深。
-const darkPaper = computed(() => props.theme === 'night' || props.theme === 'weread-night')
-const webglInk = computed(() => (darkPaper.value ? '#d8d1c4' : '#241c15'))
-const webglMuted = computed(() => (darkPaper.value ? 'rgba(216,209,196,0.58)' : 'rgba(36,28,21,0.52)'))
-
-const pitch = computed(() => clampPitch(localPitch.value, pitchLimit.value))
-
-/**
- * 俯仰角的真源在组件内部；父组件的 pitch prop 只是「外部设定值」。
- *
- * 为什么不直接用 props.pitch 当真源：拖拽结束到父组件回传之间有一拍延迟，
- * 角度会在这一拍里弹回 0（父组件默认值）。改成「内部为准 + 外部变化才同步下来」，
- * 既不闪回，也仍然允许父组件（如「平放」）从外部改角度。
- */
-const localPitch = ref(clampPitch(props.pitch ?? 0, pitchLimit.value))
-
-watch(() => props.pitch, (value) => {
-  const next = clampPitch(value ?? 0, pitchLimit.value)
-  if (Math.abs(next - localPitch.value) > 0.001) localPitch.value = next
+const {
+  bookImageSrc, texturePageOf, leftHeader, rightHeader, leftViewPieces, rightViewPieces,
+  flipSheetIndex, flipBackIndex, flipSheetPieces, flipBackPieces, flipSheetHeader, flipBackHeader,
+  webglLeftPage, webglRightPage, webglPageAt, webglTurned, flatStyle, flatPages, pageCount, currentLabel,
+  leftPageNumber, rightPageNumber, sheetFocusAnchor, sheetParagraphFocus, sheetPieces,
+  sheetPageIndex, sheetLabel,
+} = useRealBookStagePageView({
+  props, pages, currentPage, flips, layout, layoutFontSize, phone, pageColumns, pageStep,
+  verticalLayout, continuousWindow, chapterTitleForMergedIndex, chapterIdOf,
+  realbookColors, webglInk, webglMuted,
 })
-
-// 缩放的真源在舞台内（它要逐帧换算页面尺寸），但 Reader 的底栏要显示当前倍率，
-// 所以变化时向外报一次。
-watch(zoom, (value) => emit('update:zoom', value))
-
-function setPitch(value: number): void {
-  localPitch.value = clampPitch(value, pitchLimit.value)
-  emit('update:pitch', localPitch.value)
-}
-
-function beginPitchDrag(event: PointerEvent): void {
-  if (event.button !== 0) return
-  // 每次按下都先清掉上一次拖拽的痕迹：正文段落上不做拖拽（那里要留给划词选择），
-  // 但标记必须重置，否则上一次拖完角会把这一次普通点按也当成拖拽。
-  pitchDragged = false
-  const target = event.target as HTMLElement | null
-  if (target?.closest?.('.real-book-para, .real-book-note')) return
-  pitchDragging.value = true
-  pitchDragState = { startY: event.clientY, startPitch: pitch.value }
-  ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
-}
-
-function movePitchDrag(event: PointerEvent): void {
-  if (!pitchDragging.value || !pitchDragState) return
-  pitchDragged = true
-  setPitch(pitchFromDrag(
-    pitchDragState,
-    event.clientY,
-    effectiveRenderer.value ? TILT_SENSITIVITY : undefined,
-    pitchLimit.value,
-  ))
-}
-
-function endPitchDrag(event: PointerEvent): void {
-  if (!pitchDragging.value) return
-  pitchDragging.value = false
-  pitchDragState = null
-  ;(event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId)
-}
-
-function resetPitch(): void {
-  setPitch(pitchResetTarget())
-}
-
-/**
- * 舞台上的点按：拖过俯仰角的那一下不算点按（松手时的 mouseup 是拖拽的尾巴，
- * 当成点按会让读者拖完角莫名其妙翻一页）。
- */
-function onStageMouseup(event: MouseEvent): void {
-  if (pitchDragged) {
-    pitchDragged = false
-    return
-  }
-  emit('select', event)
-}
-
-/**
- * 书体上的 mouseup：拖过俯仰角的那一下要按住不往下传，
- * 否则宿主那一层的点按分区会把它当成翻页（拖完角就翻页）。
- */
-function onBookMouseup(event: MouseEvent): void {
-  if (!pitchDragged) return
-  pitchDragged = false
-  event.stopPropagation()
-}
-
-function updateLayout(): void {
-  const host = hostRef.value
-  if (!host) return
-  const width = host.clientWidth || 960
-  const height = host.clientHeight || 720
-  phone.value = props.variant === 'book' && (width < 768 || forcePhone)
-  if (verticalRequested.value || (props.variant === 'book' && props.renderer === 'webgl' && !webglFailed.value)) {
-    if (phone.value) {
-      // 窄屏单页：逻辑页就是视口，版心四边留 24/44，字号固定参考站的 20px 档。
-      const marginX = 24
-      const marginTop = 44
-      const marginBottom = 44
-      const foot = Math.max(1, Math.round(layoutFontSize.value * 1.6))
-      layout.value = {
-        pageWidth: width,
-        pageHeight: height,
-        paddingX: marginX,
-        paddingY: marginTop,
-        contentWidth: Math.max(80, width - marginX * 2),
-        contentHeight: Math.max(120, height - marginTop - marginBottom - foot),
-      }
-      return
-    }
-    // WebGL 使用固定 640×920 逻辑页，再由相机适配视口；分页输入必须与纹理绘制
-    // 使用同一组边距，否则页面底部会多一行/少一行。
-    const foot = Math.max(1, Math.round(layoutFontSize.value * 1.6))
-    const contentWidth = PAGE_TEXTURE_WIDTH - PAGE_TEXTURE_MARGIN_INNER - PAGE_TEXTURE_MARGIN_OUTER
-    layout.value = {
-      pageWidth: PAGE_TEXTURE_WIDTH,
-      pageHeight: PAGE_TEXTURE_HEIGHT,
-      paddingX: PAGE_TEXTURE_MARGIN_INNER,
-      paddingY: PAGE_TEXTURE_MARGIN_TOP,
-      contentWidth,
-      contentHeight: Math.max(120, PAGE_TEXTURE_HEIGHT - PAGE_TEXTURE_MARGIN_TOP - PAGE_TEXTURE_MARGIN_BOTTOM - foot),
-    }
-    return
-  }
-  if (props.variant === 'sheet') {
-    // 纸面铺满舞台可用区：内边留白从宿主盒子扣掉。
-    // 不能读 .real-book-viewport 的 clientWidth：那个 flex 项的基础尺寸由纸面自身撑出，
-    // 拿它当输入会自反馈，纸面越量越小。
-    const box = typeof getComputedStyle === 'function' ? getComputedStyle(host) : null
-    const padX = Number.parseFloat(box?.paddingLeft ?? '') + Number.parseFloat(box?.paddingRight ?? '')
-    const padY = Number.parseFloat(box?.paddingTop ?? '') + Number.parseFloat(box?.paddingBottom ?? '')
-    const sheetWidth = Math.max(320, Math.min(1600, width - (Number.isFinite(padX) ? padX : 48)))
-    const sheetHeight = Math.max(320, height - (Number.isFinite(padY) ? padY : 28))
-    // 页边距档位在比例留白上加减：窄收紧、宽放宽；钳在 16–104 避免贴边或挤成一条。
-    const marginExtra = props.pageMargin === 'narrow' ? -12 : props.pageMargin === 'wide' ? 18 : 0
-    const paddingX = Math.round(Math.min(104, Math.max(16, sheetWidth * 0.06 + marginExtra)))
-    const paddingY = Math.round(Math.min(56, Math.max(28, sheetHeight * 0.055)))
-    const innerWidth = Math.max(160, sheetWidth - paddingX * 2)
-    // 栏宽必须与 CSS 的等分结果逐像素一致，否则离屏量出的断行与真实渲染错位、整章漂页。
-    const columnWidth = Math.max(120, (innerWidth - columnGapPx.value * (pageColumns.value - 1)) / pageColumns.value)
-    layout.value = {
-      pageWidth: sheetWidth,
-      pageHeight: sheetHeight,
-      paddingX,
-      paddingY,
-      contentWidth: columnWidth,
-      contentHeight: Math.max(120, sheetHeight - paddingY * 2 - headHeightPx.value - sheetFootHeightPx.value),
-    }
-    return
-  }
-  // 书尽量铺满可用宽度，只留一圈窄桌边：阅读面积优先。
-  // 默认俯仰会把投影再放大，因此按 0.88 预留，而不是把整行宽度都塞给书页。
-  const availableHeight = Math.floor(height * 0.99) - REALBOOK_STAGE_PADDING_Y_PX
-    - maxStackLiftPx.value - blockBandPx.value
-  const widthLimit = Math.floor((width * 0.88 / 2) * 0.99)
-  // 开本按参考图取接近正方形的单页（宽高约 1:1）：摊开后是一本横向的宽书，
-  // 和参考图里「双页几乎占满画面宽度、上下留出桌面」的构图一致。
-  // 宽度同时受高度约束：只按宽度算会在矮窗口里把书压成横向卡片。
-  const heightLimit = Math.floor(availableHeight / BOOK_PAGE_ASPECT)
-  const pageWidth = Math.max(260, Math.min(widthLimit, heightLimit))
-  const pageHeight = Math.max(320, Math.min(
-    Math.floor(pageWidth * BOOK_PAGE_ASPECT),
-    availableHeight,
-  ))
-  const paddingX = Math.round(pageWidth * 0.08)
-  // 垂直内边距与 CSS 共用同一变量：JS 算版心、CSS 排版，两处不一致就会裁字。
-  const paddingY = Math.round(pageHeight * 0.055)
-  layout.value = {
-    pageWidth,
-    pageHeight,
-    paddingX,
-    paddingY,
-    contentWidth: Math.max(120, pageWidth - paddingX * 2),
-    // 版心扣掉页眉页脚：它们占走的正是正文能用的高度。
-    contentHeight: Math.max(120, pageHeight - paddingY * 2 - headHeightPx.value - footHeightPx.value),
-  }
-}
-
-/** 排版签名：字号、行距、版面、段落集合任一变化就整表重算。 */
-const paginator = shallowRef<ReturnType<typeof createRealBookPaginator> | null>(null)
-/** 字体是否已经等过一次：没有 WebFont 的环境（jsdom）视为已就绪。 */
-const fontsPrimed = ref(typeof document === 'undefined' || !document.fonts?.load)
-let rebuildPending = false
-
-/** 待落位：换章后要回到旧位置，等页表重排完再执行。 */
-let pendingRestore = false
-/** 落位锚点不在当前页表时允许再等一次重排（换批的段落 props 晚一拍到达）；0 表示还没等过。 */
-let restoreWaitRebuilds = 0
-
-/**
- * 锚点这一段是否已经在当前页表里（连排窗口按合并下标算）。
- *
- * 分批窗口换批时父层先换段落、再抬 restoreToken，两侧谁先落地不确定：
- * token 先到时舞台手里还是上一批的段落，此时按锚点落位必然找不到这一段。
- */
-function anchorInPageTable(anchor: RealBookAnchor): boolean {
-  if (continuousWindow.value) return mergedIndexForOriginal(anchor.paragraph, anchor.chapterId) >= 0
-  return inputIndexOf(anchor.paragraph) >= 0
-}
-
-function applyRestore(): void {
-  if (!pendingRestore) return
-  // 目标段还不在页表里：含它的那一批还没到，先别清标记、也别退回页首——
-  // 清掉标记会让下一次重排走「沿用旧页锚点」，旧页锚点（换批后常是第 0 段）
-  // 会被父层当成「读者回到章首」而把窗口滑回去。
-  if (props.startAnchor && !anchorInPageTable(props.startAnchor) && restoreWaitRebuilds < 3) {
-    // 含这一段的那一批还没到（父层先换批、再抬 restoreToken，同帧落地时顺序不定）。
-    // 先别清标记、也别退回页首：清掉标记会让下一次重排走「沿用旧页锚点」，
-    // 而旧页锚点（换批后常常是第 0 段）会被父层当成「读者回到章首」把窗口滑回去。
-    // 等有限次重排，等不到就按现有页表落位，别把舞台卡在「待落位」上。
-    restoreWaitRebuilds += 1
-    return
-  }
-  restoreWaitRebuilds = 0
-  pendingRestore = false
-  if (props.startAnchor) {
-    goToAnchor(props.startAnchor)
-    return
-  }
-  if (props.startRatio > 0) {
-    const step = pageStep.value
-    const sheetCount = Math.max(1, Math.ceil(pages.value.length / step))
-    const target = Math.round(props.startRatio * Math.max(0, sheetCount - 1)) * step
-    goToPage(target, false)
-    return
-  }
-  // 清空旧章锚点且比例为 0 表示从新章章首开始；不能沿用舞台上一次的页码。
-  goToPage(0, false)
-}
-
-/**
- * 把 Reader 的原始段落下标映射成排版器输入下标，并量出每张卡的真实高度。
- * 无布局环境（jsdom）或卡还没挂载时退回估算，保证页表仍可计算。
- */
-function measuredNoteBlocks(): RealBookNoteBlock[] {
-  if (!props.showNotes || !props.notes.length) return []
-  const root = noteMeasureRef.value
-  if (root) root.style.width = `${layout.value.contentWidth}px`
-  const measured = new Map<string, number>()
-  if (root) {
-    for (const el of root.querySelectorAll<HTMLElement>('[data-measure-note-id]')) {
-      const id = el.dataset.measureNoteId
-      const height = el.getBoundingClientRect().height
-      if (id && Number.isFinite(height) && height > 0) measured.set(id, height)
-    }
-  }
-  const out: RealBookNoteBlock[] = []
-  for (const note of props.notes) {
-    const paragraph = inputIndexOf(note.paragraph)
-    if (paragraph < 0) continue
-    const height = measured.get(note.id)
-      ?? estimateInlineNoteHeight(note.text, layout.value.contentWidth, layoutFontSize.value, note.tags?.length ?? 0)
-    out.push({
-      id: note.id,
-      paragraph,
-      anchorOffset: note.offset,
-      height: height + INLINE_NOTE_GAP_PX,
-    })
-  }
-  return out
-}
-
-/** 参考站分页是异步的：字体分片、图片尺寸和笔记排版都可能等待。 */
-let referencePageToken = 0
-/** 参考分页进行中时旧页表仍在屏上：跨批事件与批注 reveal 都要等新页表落定。 */
-let referenceRebuildPending = false
-
-async function rebuildReferencePages(): Promise<void> {
-  if (!fontsPrimed.value) {
-    rebuildPending = true
-    return
-  }
-  const token = ++referencePageToken
-  referenceRebuildPending = true
-  const previousAnchor = pendingRestore ? null : positionAnchor ?? anchorOf(pages.value[currentPage.value])
-  try {
-    const { pages: nextPages } = await paginateReferenceChapter({
-      chapterTitle: continuousWindow.value ? props.bookTitle || props.chapterTitle : props.chapterTitle,
-      chapterOpenings: chapterOpenings.value,
-      // 超长章非首批只是同一章的续排：不再重复书名页、空白页与章题。
-      frontMatter: props.chapterHeading,
-      paragraphs: props.paragraphs,
-      paragraphIndexes: props.paragraphIndexes,
-      notes: props.showNotes ? props.notes : [],
-      showNotes: props.showNotes,
-      layout: {
-        pageWidth: layout.value.pageWidth,
-        pageHeight: layout.value.pageHeight,
-        marginTop: phone.value ? 44 : 78,
-        marginBottom: phone.value ? 44 : 100,
-        marginInner: phone.value ? 24 : 80,
-        marginOuter: phone.value ? 24 : 58,
-        fontSize: layoutFontSize.value,
-        lineHeight: props.lineHeight,
-        family: props.fontFamily,
-        singlePage: phone.value,
-      },
-    })
-    if (token !== referencePageToken) return
-    paginator.value = null
-    verticalLayout.value = null
-    pages.value = nextPages
-    ;(window as unknown as Record<string, unknown>).__rbRefPages = nextPages.map((page) => ({
-      special: page.special ?? '',
-      label: page.label ?? '',
-      items: page.items.length,
-      textItems: page.items.filter((item) => item.kind === 'text').map((item) => item.lines?.length ?? 0),
-      images: page.items.filter((item) => item.kind === 'image').length,
-      notes: page.items.filter((item) => item.kind === 'note').length,
-    }))
-    if (pendingRestore) {
-      applyRestore()
-    } else {
-      // 分页是异步的：等待期间读者可能已经翻页，落位要用最新锚点，不能回到起排时那一页。
-      const latestAnchor = positionAnchor ?? previousAnchor
-      if (latestAnchor && (continuousWindow.value || inputIndexOf(latestAnchor.paragraph) >= 0)) {
-        goToAnchor(latestAnchor)
-      } else if (currentPage.value >= pages.value.length) {
-        currentPage.value = Math.max(0, pages.value.length - 1)
-      }
-    }
-    referenceRebuildPending = false
-    applyReveal()
-    emit('update:page-count', pages.value.length)
-    emit('update:page', currentPage.value)
-  } catch (error) {
-    console.error('[realbook] reference pagination failed', error)
-  } finally {
-    if (token === referencePageToken) referenceRebuildPending = false
-  }
-}
-
-function rebuildVerticalPages(): void {
-  if (!fontsPrimed.value) {
-    rebuildPending = true
-    return
-  }
-  ++referencePageToken
-  referenceRebuildPending = false
-  const oldAnchor = pendingRestore ? null : positionAnchor ?? anchorOf(pages.value[currentPage.value])
-  try {
-    const ctx = document.createElement('canvas').getContext('2d')
-    if (!ctx) throw new Error('无法创建竖排字体度量画布')
-    const { pageWidth: width, pageHeight: height } = layout.value
-    const em = layoutFontSize.value
-    const columnWidth = em
-    const family = props.fontFamily
-    const marginX = phone.value ? Math.min(24, width * 0.12) : PAGE_TEXTURE_MARGIN_OUTER
-    const marginY = phone.value ? Math.min(44, height * 0.15) : PAGE_TEXTURE_MARGIN_TOP
-    const chapters = continuousWindow.value?.chapters.map((chapter) => ({
-      chapterId: chapter.meta.id,
-      title: chapter.meta.title,
-      paragraphs: chapter.paragraphs.map((text, index) => ({
-        text, paragraph: chapter.paragraphIndexes[index] ?? index, inputIndex: chapter.start + index,
-      })),
-    })) ?? [{
-      chapterId: props.currentChapterId || 'chapter',
-      // 分批窗口只有第一批带章题：每换一批都重排一张章名大标题页会很跳。
-      title: props.chapterHeading ? props.chapterTitle : '',
-      paragraphs: props.paragraphs.map((text, index) => ({ text, paragraph: props.paragraphIndexes[index] ?? index, inputIndex: index })),
-    }]
-    const notes = !props.showNotes ? [] : props.verticalNotes ?? props.notes.map((note) => ({ ...note, chapterId: props.currentChapterId || 'chapter' }))
-    const result = paginateVerticalRealBook({
-      chapters, notes, em,
-      measureHorizontal(text, size) {
-        ctx.font = `400 ${size}px ${family}`
-        return ctx.measureText(text).width
-      },
-      provider: createVerticalCanvasMetricsProvider(ctx, { family, columnWidth, fontEpoch }),
-      config: {
-        columnWidth, columnGap: em * (Math.max(1.2, props.lineHeight) - 1),
-        indent: props.paragraphIndent ? em * 2 : 0, hangLimit: Math.min(marginY, em * 0.45), squeezeLimit: 0.18,
-      },
-      paper: {
-        width, height, firstPageSide: 'left',
-        margins: { inner: phone.value ? marginX : PAGE_TEXTURE_MARGIN_INNER, outer: marginX,
-          top: marginY, bottom: phone.value ? marginY : PAGE_TEXTURE_MARGIN_BOTTOM },
-      },
-    })
-    stopFlipAnimation()
-    paginator.value = null
-    verticalLayoutError.value = ''
-    verticalLayout.value = { ...result, font: { em, columnWidth, family, fontEpoch } }
-    pages.value = result.pages
-    // e2e 探针：分批窗口只能靠「这一批覆盖哪些原始段」判断，页面文字层读不出段落边界。
-    ;(window as unknown as Record<string, unknown>).__rbVertProbe = {
-      pages: result.pages.length,
-      paragraphs: props.paragraphIndexes.length,
-      first: props.paragraphIndexes[0] ?? -1,
-      last: props.paragraphIndexes[props.paragraphIndexes.length - 1] ?? -1,
-    }
-    if (pendingRestore) applyRestore()
-    else if (oldAnchor) goToAnchor(oldAnchor)
-    else currentPage.value = alignPageIndex(currentPage.value)
-    applyReveal()
-    emit('update:page-count', pages.value.length)
-    emit('update:page', currentPage.value)
-  } catch (error) {
-    console.error('[realbook] vertical pagination failed', error)
-    verticalLayoutError.value = error instanceof Error ? error.message : '未知错误'
-    verticalLayout.value = null
-    void rebuildReferencePages()
-  }
-}
-
-function rebuildPages(): void {
-  const measure = measureRef.value
-  if (!measure) return
-  if ((verticalRequested.value || verticalBook.value) && !pendingRestore && webglRef.value?.isBusy?.()) {
-    if (rebuildAfterTurn === undefined) rebuildAfterTurn = setTimeout(() => {
-      rebuildAfterTurn = undefined
-      rebuildPages()
-    }, 80)
-    return
-  }
-  // 同一套竖排页表供 WebGL 与平面降级使用，显卡状态不参与断列。
-  if (verticalRequested.value) {
-    rebuildVerticalPages()
-    return
-  }
-  verticalLayoutError.value = ''
-  // WebGL 真实书籍：横排交给参考站的 layout.paginate；CSS 横排仍用惰性分页器。
-  if (effectiveRenderer.value && props.variant === 'book') {
-    void rebuildReferencePages()
-    return
-  }
-  // 首屏量断行必须等正文分片就位：字体没落下来时量出的是回退字体的页表，
-  // 页数和断行都会在分片载入后跳一次——翻页翻到一半页数变了就是这么来的。
-  if (!fontsPrimed.value) {
-    rebuildPending = true
-    return
-  }
-  ++referencePageToken
-  referenceRebuildPending = false
-  const previousAnchor = pendingRestore ? null : positionAnchor ?? anchorOf(pages.value[currentPage.value])
-  verticalLayout.value = null
-  const { contentHeight } = layout.value
-  // 「注」标记会占一个全角字符的宽度；量断行必须带上它，否则页表会少算一行。
-  const noteOffsetsByInput = new Map<number, number[]>()
-  if (props.showNotes) {
-    for (const note of props.notes) {
-      const paragraph = inputIndexOf(note.paragraph)
-      if (paragraph < 0) continue
-      const list = noteOffsetsByInput.get(paragraph)
-      if (list) list.push(note.offset)
-      else noteOffsetsByInput.set(paragraph, [note.offset])
-    }
-  }
-  const created = createRealBookPaginator(
-    props.paragraphs,
-    (text, index) => {
-      // 图片段落按「占多少行」参与分页：显示高度按版心宽度换算，图注再占一行。
-      const image = parseChapterImage(text)
-      if (image) {
-        const displayHeight = chapterImageHeight(image, layout.value.contentWidth, layout.value.contentHeight * 0.7)
-        const count = Math.max(1, Math.ceil(displayHeight / Math.max(1, lineHeightPx.value)) + (image.caption ? 1 : 0))
-        return Array.from({ length: count }, () => ({ start: 0, end: 0 }))
-      }
-      return measureLines(text, measure, noteOffsetsByInput.get(index) ?? [])
-    },
-    { pageHeight: contentHeight, lineHeight: lineHeightPx.value, paragraphGap: paragraphGapPx.value },
-    measuredNoteBlocks(),
-  )
-  paginator.value = created
-  created.ensure(Math.max(0, currentPage.value))
-  pages.value = created.pages
-  if (pendingRestore) applyRestore()
-  else if (previousAnchor) goToAnchor(previousAnchor)
-  applyReveal()
-  emit('update:page-count', pages.value.length)
-  emit('update:page', currentPage.value)
-}
-
-/** 原始段落下标 → 输入数组下标（排版器只认输入下标）。 */
-function inputIndexOf(paragraph: number): number {
-  return props.paragraphIndexes.indexOf(paragraph)
-}
-
-function anchorOf(page: RealBookPage | undefined): RealBookAnchor | null {
-  if (page && verticalLayout.value) return verticalLayout.value.sourceAnchor(verticalLayout.value.pages.indexOf(page))
-  if (!page || !page.items.length) return null
-  const win = continuousWindow.value
-  if (win) {
-    // 连排：page.paragraph 是合并下标 → 回落到所属章的局部段落 + chapterId。
-    const { win: w, local } = localOfMerged(win, page.paragraph)
-    const chapter = win.chapters[w]
-    return { paragraph: chapter?.paragraphIndexes[local] ?? local, offset: page.offset, chapterId: chapter?.meta.id }
-  }
-  const original = props.paragraphIndexes[page.paragraph]
-  if (original === undefined) return null
-  return { paragraph: original, offset: page.offset }
-}
-
-function syncAnchor(): void {
-  // 落位未落地时当前页还是旧页表的页：此时报出的锚点是旧位置（换批后常常是「新批第 0 段」），
-  // 父层会把它当成「读者回到章首」而把批次迁回去。等 applyRestore 落位后再报。
-  if (pendingRestore) return
-  const index = verticalBook.value && !phone.value && currentPage.value > 0 ? currentPage.value - 1 : currentPage.value
-  const anchor = anchorOf(pages.value[index])
-  if (anchor) {
-    positionAnchor = anchor
-    emit('update:anchor', anchor)
-  }
-}
-
-/**
- * 把页下标对齐到整页并对齐页表：书页按整页翻，目标页永远落在这一页的第一栏。
- *
- * 页表是惰性排的，`ensure` 会顺手把目标页排出来并更新 `pages`。
- */
-function alignPageIndex(index: number): number {
-  const created = paginator.value
-  if (!created) {
-    const step = pageStep.value
-    let aligned = step > 1 ? Math.floor(Math.max(0, index) / step) * step : Math.max(0, index)
-    // 左订、右订都用偶数逻辑页作开页槽；右订只反转物理方向。
-    if (verticalBook.value && !phone.value) return Math.ceil(Math.min(aligned, Math.max(0, pages.value.length - 1)) / 2) * 2
-    if (!phone.value && aligned % 2 === 1) aligned = Math.min(aligned + 1, Math.max(0, pages.value.length - 1))
-    return Math.max(0, Math.min(aligned, Math.max(0, pages.value.length - 1)))
-  }
-  const step = pageStep.value
-  const aligned = step > 1 ? Math.floor(Math.max(0, index) / step) * step : Math.max(0, index)
-  const count = created.ensure(aligned + step)
-  pages.value = created.pages
-  return Math.max(0, Math.min(aligned, count - 1))
-}
-
-function goToPage(index: number, animate: boolean): void {
-  const created = paginator.value
-  if (!created && !pages.value.length) return
-  const target = alignPageIndex(index)
-  if (target === currentPage.value) {
-    syncAnchor()
-    emit('update:page-count', pages.value.length)
-    emit('update:page', target)
-    return
-  }
-  if (effectiveRenderer.value || verticalBook.value || !animate || reducedMotion() || props.variant === 'sheet') {
-    currentPage.value = target
-    if (created) pages.value = created.pages
-    syncAnchor()
-    emit('update:page-count', pages.value.length)
-    emit('update:page', target)
-    return
-  }
-  // 翻页中态：那页纸卷起来，落定后才换页内容。
-  startFlipRun(target > currentPage.value ? 1 : -1, target)
-}
 
 /** 这一侧还能不能再起一张纸：链尾之后还有页可翻。 */
 function flipTargetFor(direction: 1 | -1): number | null {
@@ -1263,14 +581,14 @@ function stopFlipAnimation(): void {
  */
 function forwardPastLastPage(): void {
   // 新批还在异步分页时旧页表末页会重复发事件；放行会连跳两批、跳过整段正文。
-  if (pendingRestore || referenceRebuildPending) return
+  if (isPendingRestore() || isReferenceRebuildPending()) return
   if (props.batchTail) emit('batch-forward')
   else emit('next-chapter')
 }
 
 /** 页表翻到首页：分批窗口里往回换一批；第一批到头就什么都不做。 */
 function backwardPastFirstPage(): void {
-  if (pendingRestore || referenceRebuildPending) return
+  if (isPendingRestore() || isReferenceRebuildPending()) return
   if (props.batchHead) emit('batch-backward')
 }
 
@@ -1279,7 +597,7 @@ function backwardPastFirstPage(): void {
  * 否则照旧交给父级换上一章（WebGL 本来就有这个行为，不能顺手删掉）。
  */
 function onWebglPrevChapter(): void {
-  if (pendingRestore || referenceRebuildPending) return
+  if (isPendingRestore() || isReferenceRebuildPending()) return
   if (props.batchHead) {
     emit('batch-backward')
     return
@@ -1361,127 +679,6 @@ function instantFlip(): boolean {
   return verticalBook.value || reducedMotion() || props.variant === 'sheet'
 }
 
-function pageForOriginalOffset(inputIndex: number, offset: number): number {
-  let lastMatchingPage: number | undefined
-  for (const [index, page] of pages.value.entries()) for (const item of page.items) {
-    if (item.paragraph !== inputIndex) continue
-    if (item.kind === 'image') return index
-    if (item.kind !== 'text') continue
-    lastMatchingPage = index
-    if ((offset >= item.start && offset < item.end) || (offset === item.start && item.start === item.end)) return index
-  }
-  return lastMatchingPage ?? findPageForInput(pages.value, inputIndex, offset)
-}
-
-/** 按锚点跳页：真实书籍与经典模式互转位置的唯一接口。 */
-function goToAnchor(anchor: RealBookAnchor | null): void {
-  if (!anchor) return
-  // 连排：anchor.paragraph 是所属章的局部段落 + chapterId；单章：原始段落下标。
-  const win = continuousWindow.value
-  const chapterId = anchor.chapterId || props.currentChapterId
-  const inputIndex = win
-    ? mergedIndexForOriginal(anchor.paragraph, chapterId)
-    : inputIndexOf(anchor.paragraph)
-  if (inputIndex < 0) return
-  const created = paginator.value
-  if (created) {
-    // 先排到目标段所在位置，再查页——页表是惰性排的，没排到的段还不在页表里。
-    created.ensureThroughParagraph(inputIndex)
-    pages.value = created.pages
-  }
-  const offset = Math.max(0, Math.min(anchor.offset, props.paragraphs[inputIndex]?.length ?? 0))
-  const target = verticalLayout.value?.pageForInput({ paragraph: inputIndex, offset })
-    ?? pageForOriginalOffset(inputIndex, offset)
-  if (props.variant !== 'book') {
-    goToPage(target, false)
-    return
-  }
-  if (!pages.value.length) return
-  currentPage.value = alignPageIndex(target)
-  positionAnchor = { ...anchor, offset, chapterId: chapterId || anchor.chapterId }
-  emit('update:anchor', positionAnchor)
-  emit('update:page-count', pages.value.length)
-  emit('update:page', currentPage.value)
-}
-
-/**
- * 新写/编辑批注后：找到批注卡片实际所在的页。锚点落在段落末尾时，
- * `findPageForInput` 可能仍指向正文最后一页，而卡片已被挤到下一页，
- * 所以这里优先按 noteId 查页。
- */
-function applyReveal(): void {
-  const token = props.revealNoteToken
-  if (token <= 0 || token === lastRevealToken) return
-  if (!props.showNotes) return
-  const note = (verticalBook.value ? props.verticalNotes ?? props.notes : props.notes).find((item) => item.id === props.revealNoteId)
-  // 跨批时新批注 props / 页表可能晚一拍：先不消费 token，等重排完成后 applyReveal 再定位卡片页。
-  if (!note || referenceRebuildPending) return
-  const inputIndex = continuousWindow.value
-    ? mergedIndexForOriginal(note.paragraph, props.currentChapterId)
-    : inputIndexOf(note.paragraph)
-  if (inputIndex < 0) return
-  lastRevealToken = token
-  const created = paginator.value
-  if (created) {
-    created.ensureThroughParagraph(inputIndex)
-    pages.value = created.pages
-  }
-  const notePage = verticalLayout.value?.pagesForObject(note.id)[0] ?? pages.value.findIndex((page) =>
-    page.items.some((item) => item.kind === 'note' && item.noteId === note.id),
-  )
-  if (notePage >= 0) {
-    goToPage(notePage, false)
-    return
-  }
-  goToAnchor({ paragraph: note.paragraph, offset: note.offset })
-}
-
-function clampZoom(value: number): number {
-  return Math.min(maxZoom.value, Math.max(minZoom.value, Math.round(value * 1000) / 1000))
-}
-
-// 滚轮只在父层处理一次：WebGL 子舞台不再绑 wheel（此前 macOS 无修饰滚轮
-// 子舞台翻一页、冒泡到父层再翻一页，一次滚轮双翻）。子舞台在 viewport 内，
-// 事件冒泡到这里统一缩放/翻页，CSS 回退与 WebGL 同一路径。
-function onWheel(e: WheelEvent): void {
-  const host = hostRef.value
-  if (!host) return
-  const viewport = { clientWidth: host.clientWidth, clientHeight: host.clientHeight }
-  const intent = readerWheelIntent(e, viewport)
-  if (intent.kind === 'zoom') {
-    zoom.value = clampZoom(zoom.value * intent.factor)
-    e.preventDefault()
-    return
-  }
-  // pan: on desktop, wheel without modifier pans (turns pages)
-  if (Math.abs(intent.y) < 8) return
-  e.preventDefault()
-  if (intent.y > 0) nextPage()
-  else prevPage()
-}
-
-function zoomIn(): void {
-  zoom.value = clampZoom(effectiveRenderer.value ? zoom.value * 1.25 : zoom.value + 0.1)
-}
-
-function zoomOut(): void {
-  zoom.value = clampZoom(effectiveRenderer.value ? zoom.value * 0.8 : zoom.value - 0.1)
-}
-
-function resetZoom(): void {
-  zoom.value = defaultZoom.value
-}
-
-/**
- * 适应屏幕：整本书收进视口。
- *
- * WebGL 的倍率以「整书适配」为 100%（`cameraPose` 里 `dist = fitDistance / zoom`），
- * 所以适应屏幕就是 1；CSS 3D 回退的 1 也是舞台原尺寸。参考站底栏的 fit-book
- * 与 0 键是同一个动作——复原（90%）比整书略微推近，两者不是一回事。
- */
-function fitBook(): void {
-  zoom.value = clampZoom(1)
-}
 
 function onWebglPageTurn(direction: 1 | -1): void {
   if (direction === 1) nextPage()
@@ -1649,342 +846,6 @@ function toggleOpen(): void {
   webglRef.value?.toggleOpen()
 }
 
-/** 一页里要渲染的文字片段。 */
-interface PageTextPiece {
-  kind: 'text'
-  key: string
-  paragraph: number
-  original: number
-  start: number
-  end: number
-  continued: boolean
-  lines: readonly RealBookLine[]
-  segs: NoteTextPart[]
-}
-
-interface PageNotePiece {
-  kind: 'note'
-  key: string
-  note: RealBookNote
-}
-
-/** CSS 3D 回退里的页内图片块。 */
-interface PageImagePiece {
-  kind: 'image'
-  key: string
-  file: string
-  width: number
-  height: number
-  caption: string
-  displayHeight: number
-}
-
-type PagePiece = PageTextPiece | PageNotePiece | PageImagePiece
-
-/** CSS 3D 回退的图片地址：与 WebGL 同一套 spbf-image 协议。 */
-function bookImageSrc(file: string): string {
-  if (!props.bookId || !file) return ''
-  return `spbf-image://i/${encodeURIComponent(props.bookId)}/${encodeURIComponent(file)}`
-}
-
-function blockOfNote(noteId: string, key: string): PageNotePiece | null {
-  const note = props.notes.find((item) => item.id === noteId)
-  return note ? { kind: 'note', key, note } : null
-}
-
-function piecesOf(page: RealBookPage | undefined): PagePiece[] {
-  if (!page) return []
-  const out: PagePiece[] = []
-  for (const item of page.items) {
-    if (item.kind === 'image') {
-      out.push({
-        kind: 'image',
-        key: `img-${item.paragraph}-${item.anchorOffset}`,
-        file: item.file,
-        width: item.width,
-        height: item.height,
-        caption: item.caption,
-        displayHeight: item.displayHeight,
-      })
-      continue
-    }
-    if (item.kind === 'note') {
-      const block = blockOfNote(item.noteId, `note-${item.noteId}-${item.paragraph}`)
-      if (block) out.push(block)
-      continue
-    }
-    const paragraphText = props.paragraphs[item.paragraph] ?? ''
-    const image = parseChapterImage(paragraphText)
-    if (image) {
-      // 图片段落被拆到续页时只画一次：后面的片段是空占位。
-      if (!item.continued) {
-        out.push({
-          kind: 'image',
-          key: `img-${item.paragraph}`,
-          file: image.file,
-          width: image.width,
-          height: image.height,
-          caption: image.caption,
-          displayHeight: chapterImageHeight(image, layout.value.contentWidth, layout.value.contentHeight * 0.7),
-        })
-      }
-      continue
-    }
-    const original = props.paragraphIndexes[item.paragraph]
-    if (original === undefined) continue
-    const text = paragraphText
-    const slice = text.slice(item.start, item.end)
-    const local = props.highlights
-      .filter((h) => h.index === original)
-      .map((h) => ({
-        start: Math.max(0, h.start - item.start),
-        end: Math.max(0, h.end - item.start),
-        color: h.color,
-      }))
-      .filter((h) => h.end > h.start)
-    // 「注」标记只在真正包含锚点的那一段片段里出现；跨页续排时不能每页都挂一个。
-    const marks = (noteMarksByParagraph.value.get(original) ?? [])
-      .map((mark) => ({ id: mark.id, offset: mark.offset - item.start }))
-      .filter((mark) => mark.offset >= 0 && mark.offset <= slice.length && (mark.offset > 0 || item.start === 0))
-    out.push({
-      kind: 'text',
-      key: `${item.paragraph}-${item.start}-${item.end}`,
-      paragraph: item.paragraph,
-      original,
-      start: item.start,
-      end: item.end,
-      continued: item.continued,
-      lines: item.lines ?? [{ start: item.start, end: item.end }],
-      segs: decorateTextWithNotes(slice, props.searchQuery, local, marks),
-    })
-  }
-  return out
-}
-
-/**
- * 摊开的两页各自显示第几页（0-based 页下标）。
- *
- * 翻页中要按纸的走向分开对待：纸正抬起的那一侧立刻换成翻页后的内容——纸一离开，
- * 下面露出来的就该是下一页（否则抬起的纸底下压着和自己一模一样的同一页，看着像没动）；
- * 纸要落下的那一侧保持旧内容到落定为止——它此刻还被纸压着，提前换等于凭空抠掉一页。
- */
-const flipHead = computed(() => flips.value[0] ?? null)
-const flipTail = computed(() => flips.value[flips.value.length - 1] ?? null)
-/**
- * 静态页此刻摊开的是哪一页。
- *
- * 空中有纸时按**整条纸链**算：抬起的那一侧显示最终落点（每张纸都是从它上面掀起来的），
- * 落下的那一侧一直停在翻页前的内容，直到最前面那张纸落定才换——两张纸同时飞的时候
- * 中间那张的落点还压在旧内容上，提前换会让纸底下凭空多出一页。
- */
-const slotPage = computed(() => flipTail.value?.to ?? currentPage.value)
-const leftViewIndex = computed(() => {
-  const head = flipHead.value
-  if (!head) return currentPage.value - 1
-  return head.direction === 1 ? head.from - 1 : slotPage.value - 1
-})
-const rightViewIndex = computed(() => {
-  const head = flipHead.value
-  if (!head) return currentPage.value
-  return head.direction === 1 ? slotPage.value : head.from
-})
-const leftViewPieces = computed(() => piecesOf(pages.value[leftViewIndex.value]))
-const rightViewPieces = computed(() => piecesOf(pages.value[rightViewIndex.value]))
-
-/**
- * 正被翻动的那张纸：往后翻它是右页、往前翻它是左页，正反面是同一张纸。
- *
- * 正面是抬起的那一页（旧右页 / 旧左页）。背面只画纸：纸背若是半透明字影，
- * 铺在落点那一页上会读成一块灰影，翻页时看着像左边多了个影子。背面保持
- * 不透明纸面，落定后静态页再一次性换成新内容，读者不会看到半透明旧字。
- */
-const flipSheetIndex = computed(() => {
-  const head = flipHead.value
-  if (!head) return currentPage.value
-  return head.direction === -1 ? head.from - 1 : head.from
-})
-const flipSheetPieces = computed(() => piecesOf(pages.value[flipSheetIndex.value]))
-/**
- * 翻动纸背的内容：一张纸的正面是右页，背面就是落到对面后露出的左页。
- *
- * 之前因为“纸背透字会在落点页上叠出灰影”把背面正文整层去掉了，结果翻页中
- * 看到一整块空白纸板——这正是僵硬感的来源之一。正确的做法不是不画，而是
- * 只在转角越过 90° 后画**另一页**内容，并沿纸面镜像；正反面互斥后不会再重影。
- */
-const flipBackIndex = computed(() => {
-  const head = flipHead.value
-  if (!head) return -1
-  return head.direction === 1 ? head.from + 1 : head.from - 2
-})
-const flipBackPieces = computed(() => piecesOf(pages.value[flipBackIndex.value]))
-/** 飞页页眉也随纸的侧面：左页印书名、右页印章节名。 */
-const flipSheetHeader = computed(() => (flipSheetIndex.value % 2 === 1 ? leftHeader.value : rightHeader.value))
-const flipBackHeader = computed(() => (flipBackIndex.value % 2 === 1 ? leftHeader.value : rightHeader.value))
-
-/**
- * 把分页结果投影成 WebGL 纹理数据。
- *
- * 注意这里不再走 `decorateTextWithNotes` 的 DOM 片段，而是把整段文本和行区间
- * 一起交给纹理层，让 Canvas 按与分页完全相同的断行绘制。
- */
-function texturePageOf(index: number, header = props.chapterTitle): RealBookTexturePage | null {
-  const page = pages.value[index]
-  if (!page) return null
-  if (page.special) {
-    return { pageNumber: index + 1, chapterTitle: '', header: '', special: page.special, label: '', items: [], source: page.source }
-  }
-  const vertical = verticalLayout.value
-  const verticalPage = vertical?.paper.pages[index]
-  if (!page.items.length && !verticalPage) return null
-  const items: Array<RealBookTexturePage['items'][number]> = []
-  const sourceMarks: Array<{ start: number; end: number; color: string }> = []
-  for (const item of page.items) {
-    if (item.kind === 'image') {
-      items.push({
-        kind: 'image',
-        file: item.file,
-        width: item.width,
-        height: item.height,
-        caption: item.caption,
-        displayHeight: item.displayHeight,
-      })
-      continue
-    }
-    if (item.kind === 'note') {
-      const note = (verticalPage ? props.verticalNotes ?? props.notes : props.notes).find((candidate) => candidate.id === item.noteId)
-      // 便签片段数据（lines/continued/continues/textColor）原样透传，纹理层交给上游 renderPage 内联绘制。
-      if (note) {
-        items.push({
-          kind: 'note',
-          note,
-          height: item.height,
-          continued: item.continued,
-          continues: item.continues,
-          lines: item.lines,
-          textColor: item.textColor,
-        })
-      }
-      continue
-    }
-    const paragraphText = props.paragraphs[item.paragraph] ?? ''
-    const image = parseChapterImage(paragraphText)
-    if (image) {
-      items.push({
-        kind: 'image',
-        file: image.file,
-        width: image.width,
-        height: image.height,
-        caption: image.caption,
-        displayHeight: chapterImageHeight(image, layout.value.contentWidth, layout.value.contentHeight * 0.7),
-      })
-      continue
-    }
-    const original = props.paragraphIndexes[item.paragraph]
-    if (original === undefined) continue
-    const chapterId = chapterIdOf(item.paragraph) ?? (props.currentChapterId || 'chapter')
-    const highlights = (verticalPage && props.verticalHighlights
-      ? props.verticalHighlights.filter((highlight) => highlight.chapterId === chapterId)
-      : props.highlights)
-      .filter((highlight) => highlight.index === original)
-      .map((highlight) => ({ start: highlight.start, end: highlight.end, color: highlight.color }))
-    const noteAnchors = verticalPage && props.verticalNotes && props.showNotes
-      ? props.verticalNotes.filter((note) => note.chapterId === chapterId && note.paragraph === original).map(({ id, offset }) => ({ id, offset }))
-      : noteMarksByParagraph.value.get(original) ?? []
-    const noteMarks = noteAnchors.map((mark) => mark.offset)
-    const chapterSource = verticalPage ? { chapterId, sourceParagraph: original, inputIndex: item.paragraph, noteAnchors } : {}
-    const base = page.paragraphStarts?.get(item.paragraph)
-    if (base !== undefined) {
-      for (const highlight of highlights) sourceMarks.push({ start: base + highlight.start, end: base + highlight.end, color: highlight.color ?? 'yellow' })
-    }
-    items.push({
-      kind: 'text',
-      text: props.paragraphs[item.paragraph] ?? '',
-      originalIndex: original,
-      ...chapterSource,
-      // 章内字符坐标：纹理层据此把这一段的每一行对到参考站排出的真实位置。
-      chapterStart: base,
-      start: item.start,
-      end: item.end,
-      continued: item.continued,
-      lines: item.lines ?? [{ start: item.start, end: item.end }],
-      highlights,
-      noteMarks,
-    })
-  }
-  return {
-    pageNumber: index + 1,
-    chapterTitle: props.chapterTitle,
-    // 章首页不印页眉：参考站由 chapterStart 隐去，否则大标题上方还会重复一行章名。
-    header: page.source?.chapterStart ? '' : header,
-    label: page.label,
-    items,
-    source: page.source,
-    sourceMarks,
-    vertical: verticalPage && vertical ? { page: verticalPage, ...vertical.font } : undefined,
-  }
-}
-
-/** 参考站的书页页眉：左页印书名，右页印章节名；手机单页印章节名。 */
-// 连排时页眉随页所在章变（同一本物理书翻到不同章印不同章名）；单章则左书名、右章名。
-/**
- * 章首标题块：每个章的第一个输入段落前插一条 h1。
- *
- * 参考站的章首页是「大留白 + 居中大字」，靠的是 `chapterHeading`/`h1` 块，
- * 而 spbf 的章节正文只有段落、标题存在章元信息里。不注入这一块，章首页
- * 就只剩顶格正文——参考图里最像「书」的那一页反而没有了。
- * 单章一本时只有第 0 段；整本连排时每章各一个（窗口章的 start）。
- */
-const chapterOpenings = computed<Array<{ paragraph: number; title: string }>>(() => {
-  if (!props.chapterHeading) return []
-  const win = continuousWindow.value
-  if (!win) {
-    return props.chapterTitle.trim() ? [{ paragraph: 0, title: props.chapterTitle }] : []
-  }
-  return win.chapters
-    .filter((chapter) => chapter.total > 0 && chapter.meta.title.trim().length > 0)
-    .map((chapter) => ({ paragraph: chapter.start, title: chapter.meta.title }))
-})
-const leftHeader = computed(() => (continuousWindow.value
-  ? chapterTitleForMergedIndex(leftViewIndex.value)
-  : props.bookTitle || props.chapterTitle))
-const rightHeader = computed(() => (continuousWindow.value
-  ? chapterTitleForMergedIndex(phone.value ? slotPage.value : rightViewIndex.value)
-  : props.chapterTitle))
-const webglLeftPage = computed(() => (phone.value ? null : texturePageOf(leftViewIndex.value, leftHeader.value)))
-const webglRightPage = computed(() => (phone.value
-  ? texturePageOf(slotPage.value, rightHeader.value)
-  : texturePageOf(rightViewIndex.value, rightHeader.value)))
-/**
- * 交给 WebGL 层的飞页列表（从旧到新）。
- *
- * 每张纸自带正反面该印哪一页：正面是起手朝上的那一页，背面是落定后朝上的那一页。
- * 单页模式下没有"对面"，正面就是当前页、背面就是落点页。
- */
-/** WebGL 的整本页纹理源：BookModel 按页号取，不再只喂当前左右两页。 */
-const webglPageAt = computed(() => (index: number) => texturePageOf(
-  index,
-  // 连排：每张纸印自己所属章的章名；单章：手机/右页印章名、左页印书名。
-  continuousWindow.value ? chapterTitleForMergedIndex(pages.value[index]?.paragraph ?? 0) : (phone.value || index % 2 === 0 ? rightHeader.value : leftHeader.value),
-))
-/** 当前摊开的叶序号：双页模式 currentPage 是右页，除以 2 就是左侧页数。 */
-const webglTurned = computed(() => (phone.value ? currentPage.value : Math.floor(currentPage.value / 2)))
-const flatStyle = computed<RealBookTextureStyle>(() => ({
-  fontSize: layoutFontSize.value, lineHeight: props.lineHeight, fontFamily: props.fontFamily,
-  paragraphGap: props.paragraphGap, pageWidth: layout.value.pageWidth, pageHeight: layout.value.pageHeight,
-  paper: realbookColors.value.paper, ink: webglInk.value, muted: webglMuted.value,
-  searchQuery: props.searchQuery, referencePageRender: false,
-  highlightColors: props.highlightColor ? { [props.highlightColor]: `rgba(${parseInt(props.highlightColor.slice(1,3),16)},${parseInt(props.highlightColor.slice(3,5),16)},${parseInt(props.highlightColor.slice(5,7),16)},${props.highlightOpacity/100})` } : undefined,
-}))
-const flatPages = computed(() => {
-  const logicalFirst = phone.value || currentPage.value === 0 ? currentPage.value : currentPage.value - 1
-  const first = webglPageAt.value(logicalFirst)
-  if (phone.value) return [{ side: 'left' as const, page: first }]
-  if (currentPage.value === 0) return [{ side: 'left' as const, page: first }, { side: 'right' as const, page: null }]
-  return [
-    { side: 'right' as const, page: first },
-    { side: 'left' as const, page: webglPageAt.value(currentPage.value) },
-  ]
-})
 
 /** BookModel 落定：父层才换页、换标签与锚点。 */
 function onWebglSpreadChanged(turned: number): void {
@@ -2006,6 +867,7 @@ function onWebglSpreadChanged(turned: number): void {
   }
   emit('update:page', next)
 }
+
 
 /**
  * 卷页竖带：角度与位置由 `flipPoses` 算（折线积分），这里只铺成 style。
@@ -2147,28 +1009,7 @@ const flipCast = computed(() => {
     ? { right: lift, left: land, rightWidth: liftWidth, leftWidth: landWidth }
     : { right: land, left: lift, rightWidth: landWidth, leftWidth: liftWidth }
 })
-const pageCount = computed(() => pages.value.length)
-/** 参考站 layout 的正文页数（标题/空白页不计入页码）。 */
-const contentPageCount = computed(() => pages.value.filter((page) => !page.special).length)
-const currentLabel = computed(() => {
-  const page = pages.value[currentPage.value]
-  // 分批窗口的页数只是当前批的页数，不能冒充整章总页数。
-  if (props.batchHead || props.batchTail) return `第 ${currentPage.value + 1} 页`
-  if (page?.label && contentPageCount.value > 0) return `第 ${page.label} / ${contentPageCount.value} 页`
-  return `第 ${Math.min(currentPage.value + 1, pageCount.value || 1)} / ${Math.max(1, pageCount.value)} 页`
-})
-/** 页码跟着「这一侧此刻显示哪一页」走：抬起的那一侧已经换成新页，号也得跟着换。 */
-const leftPageNumber = computed(() => (leftViewPieces.value.length ? leftViewIndex.value + 1 : 0))
-const rightPageNumber = computed(() => (rightViewPieces.value.length ? rightViewIndex.value + 1 : 0))
 
-/** 书页模式：这一张纸上从左到右的每一栏内容（单栏只有一栏）。 */
-const sheetFocusAnchor = ref(-1)
-const sheetParagraphFocus = computed(() => props.focusMode !== 'off' && props.focusMode !== 'line')
-const sheetPieces = computed<PagePiece[][]>(() => {
-  const out: PagePiece[][] = []
-  for (let i = 0; i < pageColumns.value; i += 1) out.push(piecesOf(pages.value[currentPage.value + i]))
-  return out
-})
 /**
  * 有没有下一页：页表是惰性排的，先排到下一页再判断。
  * 排出来的页会被紧接着的翻页直接复用，不额外排版。
@@ -2181,9 +1022,6 @@ const hasNextPage = computed(() => {
   if (!created) return target - (verticalBook.value && !phone.value ? 1 : 0) < pages.value.length
   return created.ensure(target) > target
 })
-const sheetPageCount = computed(() => Math.max(1, Math.ceil(pages.value.length / pageStep.value)))
-const sheetPageIndex = computed(() => Math.floor(currentPage.value / pageStep.value))
-const sheetLabel = computed(() => `第 ${Math.min(sheetPageIndex.value + 1, sheetPageCount.value)} / ${sheetPageCount.value} 页`)
 
 /**
  * 书厚伪页：左右两半各一条纸堆，层数由当前页在章内的比例驱动。
@@ -2194,58 +1032,12 @@ const sheetLabel = computed(() => `第 ${Math.min(sheetPageIndex.value + 1, shee
  * 让纸堆跳变；只有翻页才重新分配左右厚度。
  */
 /**
- * 每层纸的纵深（px）。参考图是一本厚书：书脚露出的纸垛接近半指高，
- * 一层 3.4px，整本最多 12 层约 41px，书脚才读得出「一摞纸」。
- */
-const BLOCK_DEPTH_PER_LAYER_PX = 3.4
-
-/**
- * 真实书籍的开本：单页宽高比。参考图是一本接近正方形的书（单页约 1:1），
- * 摊开后的双页近乎占满画面宽度，上下留出一条桌面——这就是它「方」的来源。
- */
-const BOOK_PAGE_ASPECT = 1
-
-/**
- * V 形摊开角（deg）：两页以书脊为轴向外掀起的角度。
- * 翻页的起翻角与落位角都由它推出来——两处必须同一个数，否则落定时会错开一个折角。
- *
- * 参考图里摊开的纸几乎是平的，只在书脊有一条极浅的折痕；9° 的 V 形会把书脊
- * 读成一道深谷，所以压到 4°。透视下两页外缘仍会微微向观者掀起来。
- */
-const BEND_DEG = 4
-
-/**
- * 翻动页转轴到摊开中心线的距离（px）。
- *
- * 书心不占宽度（见 `.real-book-gutter`）：两页以各自的装订边为 3D 轴心，
- * 内缘正好落在中心线上，所以翻动页就直接绕中心线翻。
- */
-const FLIP_ANCHOR_OFFSET_PX = 0
-
-/**
- * 底栏让位（px）：真实书籍的图标底栏常驻在视口底部，
- * 书要在它上方留出一段，封面下沿、纸垛切口的层线才看得见，
- * 不会被底栏压住。参考图里书脚与底栏之间也有一段空桌。
- */
-const REALBOOK_BAR_CLEARANCE_PX = 56
-
-/**
- * 俯仰角到纸垛可见高度的换算：以 16° 为基准（此时纸垛的屏幕高度≈纸垛纵深），
- * 俯仰越深，纸垛与页面拱起在屏幕上越高。35° 约为 2.05 倍。
- * 参考图 2 是浅俯仰（纸垛只露一窄条），参考图 1 是深俯仰（纸垛与拱起都很高），
- * 两张图对应的是同一条连续曲线。
- */
-const MAX_PITCH_VIEW_FACTOR = Math.sin(35 * Math.PI / 180) / Math.sin(16 * Math.PI / 180)
-
-/**
  * 这本书在最深俯仰下页面被纸垛抬起的最大高度（px）。
  * 页面抬起会把整本书向上顶，版面上要同时让出顶部这一截和书脚的一小截。
  */
 const maxStackLiftPx = computed(() =>
   Math.round(spineTotalLayers(props.totalChars) * BLOCK_DEPTH_PER_LAYER_PX * MAX_PITCH_VIEW_FACTOR))
 
-/** 书脚让位：封面包边 + 投影 + 常驻底栏。 */
-const REALBOOK_STAGE_PADDING_Y_PX = 28
 const blockBandPx = computed(() => REALBOOK_BAR_CLEARANCE_PX + 20)
 
 const readRatio = computed(() => pageRatio(currentPage.value, Math.max(1, pageCount.value)))
@@ -2334,18 +1126,6 @@ const stageStyle = computed(() => ({
   '--rb-letter-spacing': `${props.letterSpacing ?? 0}px`,
 }))
 
-const measureStyle = computed(() => ({
-  width: `${layout.value.contentWidth}px`,
-  fontSize: `${layoutFontSize.value}px`,
-  lineHeight: `${lineHeightPx.value}px`,
-  fontFamily: props.fontFamily,
-  // 文字间距参与断行：量测与渲染必须同距，否则行区间与可见文本错位。
-  letterSpacing: props.letterSpacing ? `${props.letterSpacing}px` : undefined,
-  // 正文段落有 2em 首行缩进（.real-book-para）；量断行不带它，首行就会多盛两个字，
-  // 算出的行数比实际少一行，最后一页的末行会被栏底裁掉。
-  textIndent: '2em',
-}))
-
 // 只盯会改变排版的输入；版面尺寸由 ResizeObserver 负责，避免 layout 自身变化触发重排死循环。
 // 页眉页脚占高显式进签名：它们在 CSS 里只是页内装饰，但占走的是正文高度。
 watch(
@@ -2414,9 +1194,7 @@ watch(() => props.startAnchor, (anchor) => {
 watch(() => props.restoreToken, () => {
   turnQueue.value = []
   peel.value = null
-  pendingRestore = true
-  restoreWaitRebuilds = 0
-  positionAnchor = null
+  markPendingRestore(true)
   void nextTick(() => rebuildPages())
 })
 watch(() => props.revealNoteToken, () => {
@@ -2460,11 +1238,10 @@ onMounted(() => {
     rebuildPages()
   })
   if (observer && hostRef.value) observer.observe(hostRef.value)
-  pendingRestore = true
+  markPendingRestore()
   // 首屏先等正文用到的分片落下来，再量断行；否则页表会先按回退字体算一版。
   void ensureBookFont().then(() => {
     fontsPrimed.value = true
-    rebuildPending = false
     return nextTick(() => {
       updateLayout()
       rebuildPages()
@@ -2478,7 +1255,7 @@ onMounted(() => {
         fontReloadTimer = 0
         // 翻页中重排会改页数、改落点，等纸落定后再排。
         if (flips.value.length && attempt < 40) { retry(attempt + 1); return }
-        fontEpoch++
+        bumpFontEpoch()
         updateLayout()
         rebuildPages()
       }, 120)
@@ -2511,9 +1288,7 @@ onBeforeUnmount(() => {
   fontListener = null
   if (fontReloadTimer) clearTimeout(fontReloadTimer)
   fontReloadTimer = 0
-  if (rebuildAfterTurn !== undefined) clearTimeout(rebuildAfterTurn)
-  ++referencePageToken
-  referenceRebuildPending = false
+  disposePagination()
   stopFlipAnimation()
   for (const id of [...runTimers.keys()]) clearRunTimer(id)
   if (keydownListener) {
@@ -2522,28 +1297,6 @@ onBeforeUnmount(() => {
   }
 })
 
-/** 已读上界：右页最后一段的末尾（段落下标 + 段内偏移），与经典模式同构。 */
-function readEnd(): { paragraphIndex: number; characterOffset: number } | null {
-  // 书页一页折几栏：已读上界要取这张纸最后一栏的末尾。
-  const step = pageStep.value
-  const page = pages.value[currentPage.value + step - 1]
-    ?? pages.value[currentPage.value]
-    ?? pages.value[currentPage.value - 1]
-  if (!page) return null
-  const prior = verticalBook.value && !phone.value && currentPage.value > 0 ? pages.value[currentPage.value - 1] : undefined
-  const last = [...(prior === page ? [] : prior?.items ?? []), ...page.items].reverse()
-    .find((item): item is RealBookTextItem =>
-      item.kind === 'text' && (!verticalBook.value || !continuousWindow.value || chapterIdOf(item.paragraph) === props.currentChapterId))
-  if (!last) return null
-  if (continuousWindow.value) {
-    // 连排：last.paragraph 是合并下标 → 回落到所属章的局部段落，进度据此写到正确章。
-    if (verticalBook.value && (chapterIdOf(last.paragraph) ?? props.currentChapterId) !== props.currentChapterId) return null
-    return { paragraphIndex: props.paragraphIndexes[last.paragraph] ?? localParagraphOf(last.paragraph), characterOffset: last.end }
-  }
-  const original = props.paragraphIndexes[last.paragraph]
-  if (original === undefined) return null
-  return { paragraphIndex: original, characterOffset: last.end }
-}
 
 defineExpose({
   nextPage,

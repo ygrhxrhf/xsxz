@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
+import { librarySurface } from '../testSupport/librarySurface'
 
 describe('Library comfortable card contract', () => {
   it('keeps the fixed grid, generated cover, and keyboard-open structure', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('grid-template-columns: repeat(auto-fill, minmax(168px, 1fr))')
     expect(source).toContain('aspect-ratio: 5 / 7')
     expect(source).toContain('width: 7px')
@@ -26,7 +26,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('keeps six first-load skeletons and fixed empty-state actions', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('v-if="initialLoading"')
     expect(source).toContain('v-for="index in 6"')
     expect(source).toContain('aria-label="正在加载书库"')
@@ -59,7 +59,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('keeps the web shelf section wired to the shelf channels', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('class="web-shelf"')
     expect(source).toContain('网页书架')
     expect(source).toContain('emit(\'open-web-book\', book.lastChapter.url || book.catalogUrl)')
@@ -78,7 +78,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('keeps 最近在读 as one horizontal row shared by library books and web books', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     // 两种来源一起按 progress.updatedAt 排，网页书也在这一排里；不只留一本。
     expect(source).toContain("type ContinueItem =")
     expect(source).toContain("const web: ContinueItem[] = webBooks.value")
@@ -102,7 +102,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('keeps title, author, status, progress, and running result text visible', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('class="book-title" :title="b.title"')
     expect(source).toContain('v-if="b.author" class="book-author" :title="b.author"')
     expect(source).toContain('statusLabel(b.status)')
@@ -119,7 +119,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('keeps overlapping refreshes visible and rejects stale list responses', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('const refreshTracker = createLibraryRefreshTracker()')
     expect(source).toContain('const requestId = refreshTracker.begin()')
     expect(source).toContain('if (refreshTracker.isLatest(requestId)) {')
@@ -129,7 +129,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('routes the fixed more menu without hiding card running state', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     for (const text of ['前情提要', '检查更新', '重试失败章', '查看失败章', '移入回收站']) {
       expect(source).toContain(text)
     }
@@ -162,7 +162,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('matches search q against title, author, and tags, and focuses find with Ctrl/Meta+F', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('placeholder="按书名、作者或标签筛选"')
     expect(source).toContain('ref="searchInputRef"')
     expect(source).toContain('window.addEventListener(\'keydown\', onLibraryKeydown)')
@@ -174,7 +174,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('renders multi-select tag chips from all books and combines with search/status', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('collectLibraryTags')
     expect(source).toContain('v-if="libraryTags.length"')
     expect(source).toContain('class="lib-tag-chips"')
@@ -187,7 +187,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('opens a Chinese 编辑信息 dialog, validates title, and saves via updateMeta', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain("if (entry === 'edit') return { label: '编辑信息', key: entry }")
     expect(source).toContain("if (action === 'edit') openEdit(book)")
     expect(source).toContain('title="编辑信息"')
@@ -227,7 +227,7 @@ describe('Library comfortable card contract', () => {
     expect(cancelGuard).toContain('return')
     expect(cancelGuard).not.toContain('message.')
     expect(cancelGuard).not.toContain('setCover')
-    const saveBlock = source.slice(source.indexOf('async function saveEdit()'), source.indexOf('function statusLabel'))
+    const saveBlock = source.slice(source.indexOf('async function saveEdit()'), source.indexOf('/** 没有封面的书'))
     expect(saveBlock).toContain('window.api.library.updateMeta')
     const titleGuard = saveBlock.slice(saveBlock.indexOf('if (!title)'), saveBlock.indexOf('editSaving.value = true'))
     expect(titleGuard).toContain("message.error('书名不能为空')")
@@ -239,7 +239,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('shows 可能重复 n 组 in the header and opens a list-only duplicate modal', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('findLibraryDuplicateGroups')
     expect(source).toContain('const duplicateGroups = computed(() => findLibraryDuplicateGroups(books.value))')
     expect(source).toContain('v-if="duplicateGroups.length"')
@@ -262,7 +262,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('keeps the book-overview entry with a spoiler notice, a retry, and a read-only dialog', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     // 概览只在有正文或状态文案时占位，不给每张卡都塞一块空区域。
     expect(source).toContain('v-if="b.overview?.text || b.overview?.message"')
     expect(source).toContain('class="book-overview-toggle"')
@@ -284,7 +284,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('lets the user handle a wall in the browse page and resume only after that', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('const blockedByBook = ref<Record<string, DownloadBlocked>>({})')
     expect(source).toContain('unsubBlocked = window.api.download.onBlocked((payload) => {')
     expect(source).toContain('blockedByBook.value = { ...blockedByBook.value, [payload.bookId]: payload }')
@@ -309,7 +309,7 @@ describe('Library comfortable card contract', () => {
   })
 
   it('never turns a card hover into a full-book spoiler', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     // 悬停只是位置提示；全文概览只能由“查看全书概览”按钮明确点开。
     expect(source).not.toContain('showHoverOverview')
     expect(source).not.toContain('hoverOverview')
@@ -327,7 +327,7 @@ describe('Library comfortable card contract', () => {
    * 这里锁住「首批只渲染一屏，滚动再补」的行为，免得退货回全量 v-for。
    */
   it('renders the grid incrementally instead of mounting every card at once', async () => {
-    const source = await readFile(new URL('./Library.vue', import.meta.url), 'utf-8')
+    const source = await librarySurface()
     expect(source).toContain('const GRID_PAGE_SIZE = ')
     expect(source).toContain('const gridWindow = ref(GRID_PAGE_SIZE)')
     expect(source).toContain('const renderedGridBooks = computed(() =>')

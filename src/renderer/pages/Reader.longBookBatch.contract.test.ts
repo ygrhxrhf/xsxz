@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { readerSurface } from '../testSupport/readerSurface'
+import { realBookStageSurface } from '../testSupport/realBookStageSurface'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -14,7 +16,7 @@ async function readPage(name: string): Promise<string> {
 
 describe('超长章分批窗口接线', () => {
   it('竖排与横排 WebGL 超过一批段数时分批，CSS 横排保持惰性分页', async () => {
-    const reader = await readPage('Reader.vue')
+    const reader = await readerSurface()
     const start = reader.indexOf('const realBookBatchedChapter = computed(')
     expect(start).toBeGreaterThan(0)
     const block = reader.slice(start, start + 500)
@@ -24,12 +26,12 @@ describe('超长章分批窗口接线', () => {
     expect(block).toContain('realBookParagraphTexts.value.length > REALBOOK_BATCH_SIZE')
     expect(reader).toContain('@update:webgl-failed="realBookWebglFailed = $event"')
     // 分批时不再拼连排窗口：两种窗口同时开，段落会重复喂给同一张页表。
-    expect(reader).toContain('!realBookBatchedChapter.value &&\n    !!realBookWindow.value')
-    expect(reader).toContain('if (realBookBatchedChapter.value) {\n    realBookWindow.value = null')
+    expect(reader).toContain('!realBookBatchedChapter.value &&\n      !!realBookWindow.value')
+    expect(reader).toContain('if (realBookBatchedChapter.value) {\n      realBookWindow.value = null')
   })
 
   it('喂给舞台的是当前批的段落与原始段落下标，不是整章', async () => {
-    const reader = await readPage('Reader.vue')
+    const reader = await readerSurface()
     const start = reader.indexOf('const effectiveRealBookParagraphs = computed<string[]>(() =>')
     const block = reader.slice(start, start + 700)
     expect(block).toContain('realBookBatch.value.paragraphs')
@@ -40,7 +42,7 @@ describe('超长章分批窗口接线', () => {
   })
 
   it('舞台拿得到「批首之前 / 批尾之后还有正文」，并且只在第一批带章题', async () => {
-    const reader = await readPage('Reader.vue')
+    const reader = await readerSurface()
     expect(reader).toContain(':batch-head="realBookBatchHead"')
     expect(reader).toContain(':batch-tail="realBookBatchTail"')
     expect(reader).toContain(':chapter-heading="!realBookBatch || realBookBatch.start === 0"')
@@ -53,7 +55,7 @@ describe('超长章分批窗口接线', () => {
   })
 
   it('舞台把末页/首页翻到头交给父级换批，WebGL 书体也一样', async () => {
-    const stage = await readPage('RealBookStage.vue')
+    const stage = await realBookStageSurface()
     expect(stage).toContain('batchTail?: boolean')
     expect(stage).toContain('batchHead?: boolean')
     expect(stage).toContain('chapterHeading?: boolean')
@@ -72,7 +74,8 @@ describe('超长章分批窗口接线', () => {
     expect(stage).toContain('if (!props.chapterHeading) return []')
     expect(stage).toContain('if (props.batchHead || props.batchTail)')
     // 异步换批期间旧页表重复发跨批事件会跳过正文；批注 reveal 也不能提前消费 token。
-    expect(stage).toContain('if (pendingRestore || referenceRebuildPending) return')
+    // 待落位/异步分页状态归 realBookStagePagination，舞台经只读口守卫，口径不变。
+    expect(stage).toContain('if (isPendingRestore() || isReferenceRebuildPending()) return')
     expect(stage).toContain('if (!note || referenceRebuildPending) return')
     expect(stage).toContain("emit('update:webgl-failed', true)")
     expect(stage).toContain(':batch-head="batchHead"')
@@ -86,14 +89,14 @@ describe('超长章分批窗口接线', () => {
   })
 
   it('切渲染器或方向刚开启分批时按当前锚点迁批，横排不提前迁窗', async () => {
-    const reader = await readPage('Reader.vue')
+    const reader = await readerSurface()
     expect(reader).toContain('function restoreRealBookAnchorAfterModeSwitch()')
     expect(reader.match(/restoreRealBookAnchorAfterModeSwitch\(\)/g)?.length).toBeGreaterThanOrEqual(3)
-    expect(reader).toContain("realBookTextOrientation.value === 'vertical') {\n    followRealBookBatch")
+    expect(reader).toContain("realBookTextOrientation.value === 'vertical') {\n      followRealBookBatch")
   })
 
   it('经典窗口只装饰当前渲染段，不再预先生成整章装饰片段', async () => {
-    const reader = await readPage('Reader.vue')
+    const reader = await readerSurface()
     expect(reader).not.toContain('plainDecoratedParas')
     expect(reader).toContain(
       'const indexes = visibleIndexesInRange(visibleParaIndexes.value, start, count)',

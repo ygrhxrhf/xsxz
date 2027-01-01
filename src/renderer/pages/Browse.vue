@@ -1,24 +1,27 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NDrawer, NDrawerContent, NInputNumber, NProgress, NTag, useMessage } from 'naive-ui'
-import { DEFAULT_TTS_PREFS, DEFAULT_WEB_READING_PREFS } from '@shared/types'
-import type { BookListItem, BrowseFavorite, BrowseReadingPage, BrowseState, BrowseFindResult, DownloadPreview, DownloadProgress, FailCode, MirrorProgress, PreviewPageKind, ReaderPrefs, WebAnnotation, WebReadingPrefs, WebShelfBook } from '@shared/types'
-import { libraryCoverSrc } from './libraryCard'
-import { adjacentVisualPage, scrollTopForVisualPage, visualPageCount, visualPageIndex, visualPageLabel } from './readerPager'
-import { autoPageIntervalMs, columnPageCount, columnPageForOffset, columnPageIndex, columnScrollLeft } from './readingColumns'
-import { approximateBookRatioFromIndex, clampRatio, paragraphIndexAtViewportCenter, readerScrollBehavior, selectionPopupPosition, shouldAutoHideReaderTools, wheelPageDirection } from './readerHelpers'
-import { createAutoScroll } from './readingAutoScroll'
-import { selectionRangeOffsets } from './selectionOffsets'
-import { useTts } from './useTts'
+import { DEFAULT_WEB_READING_PREFS } from '@shared/types'
+import type { BrowseFindResult, BrowseReadingPage, BrowseState } from '@shared/types'
+import { visualPageLabel } from './readerPager'
+import { approximateBookRatioFromIndex } from './readerHelpers'
 import { ttsBridge } from './ttsBridge'
 import WebReadingPanel from './browse/WebReadingPanel.vue'
 import { useWebReading } from './browse/useWebReading'
 import WebReadingMarksDrawer from './browse/WebReadingMarksDrawer.vue'
 import WebReadingCatalog from './browse/WebReadingCatalog.vue'
 import WebReadingAiGuide from './browse/WebReadingAiGuide.vue'
-import { SEL_ACTION_ICON, SELECTION_ACTIONS, WEB_SELECTION_ACTION_IDS, readPinned, webSelectionActionIds, type SelectionActionId } from './readerSelection'
+import { SEL_ACTION_ICON } from './readerSelection'
 import WebReadingSelectionPopup from './browse/WebReadingSelectionPopup.vue'
 import WebReadingFindBar from './browse/WebReadingFindBar.vue'
+import { useBrowseStartPage } from './browse/useBrowseStartPage'
+import { useBrowseDownload } from './browse/useBrowseDownload'
+import { useBrowseReadingViewport } from './browse/useBrowseReadingViewport'
+import { useBrowseWebMarks } from './browse/useBrowseWebMarks'
+import { useBrowseWebAi } from './browse/useBrowseWebAi'
+import { useBrowseAutoScroll } from './browse/useBrowseAutoScroll'
+import { useBrowseTts } from './browse/useBrowseTts'
+import { useBrowseCatalogPrefs } from './browse/useBrowseCatalogPrefs'
 
 const {
   READING_SECTION_LIMIT,
@@ -66,31 +69,7 @@ const state = ref<BrowseState>({
 })
 const toolbarCollapsed = ref(false)
 const readingStage = ref<HTMLElement | null>(null)
-const readingViewport = ref<HTMLElement | null>(null)
-const readingRatio = ref(0)
-const readingCenterParagraph = ref(-1)
-let webAiJobId = ''
-const catalogListEl = ref<InstanceType<typeof WebReadingCatalog> | null>(null)
-const autoScrolling = ref(false)
-const shelfSaving = ref(false)
-const ttsRate = ref(DEFAULT_TTS_PREFS.rate)
-const ttsAutoNext = ref(DEFAULT_TTS_PREFS.autoNextChapter)
-const ttsSource = ref<'system' | 'online'>(DEFAULT_TTS_PREFS.source)
-const ttsVoiceURI = ref(DEFAULT_TTS_PREFS.systemVoiceURI)
-let readingHideTimer: ReturnType<typeof setTimeout> | null = null
-let readingToolsLocked = false
-let lastToolActivityAt = Date.now()
-let readingSaveTimer: ReturnType<typeof setTimeout> | null = null
-let readingRestoreTimer: ReturnType<typeof setTimeout> | null = null
-/** 分栏滚动停下后吸回整页的短定时器。 */
-let columnSnapTimer: ReturnType<typeof setTimeout> | null = null
-/** 分栏自动翻页的节拍器。 */
-let autoPageTimer: ReturnType<typeof setTimeout> | null = null
-let readingParagraphIndex = 0
-/** 位置恢复期间不写回，避免把恢复动作当成用户滚动。 */
-let readingRestoring = false
-let autoScrollRaf: number | null = null
-let lastAutoTickAt = 0
+
 const findOpen = ref(false)
 const findQuery = ref('')
 const findInput = ref<HTMLInputElement | null>(null)
@@ -101,33 +80,110 @@ let resumeAttempted = false
 const resumeError = ref('')
 let browseUrlForHide = ''
 let hideCountTimer: ReturnType<typeof setInterval> | null = null
-/**
- * 翻页模式下的栏数：1 单栏、2 双栏；滚动模式不分栏。
- * 窗口窄到每栏可读宽度低于下限时双栏临时回单栏（不改偏好），恢复宽了自动回双栏。
- */
-const MIN_COLUMN_WIDTH = 300
 /** 听书浮层的占位高度：浮层贴底 22px + 自身高度，留够不压住按钮。 */
 const TTS_BAR_INSET = 76
-function measureColumnsFit(): void {
-  if (!readingPaged.value || webReading.value.columns !== 2) {
-    columnsFallback.value = false
-    return
-  }
-  const article = readingArticleEl()
-  if (!article) return
-  const cs = getComputedStyle(article)
-  const pad = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0)
-  const gap = Number.parseFloat(cs.columnGap) || 0
-  const width = (article.clientWidth - pad - gap) / 2
-  const next = width < MIN_COLUMN_WIDTH
-  columnsFallback.value = next
-  if (next) {
-    // 栏数变了，同一 scrollLeft 落到不同段落：翻回布局落地后按段落锚点还原，
-    // 不然 resize 跨阈值会把读者弹到别的段落。
-    const anchorIndex = resolveParagraphAnchor()
-    void nextTick(() => { syncReadingPage(); snapColumnPage(); if (anchorIndex >= 0) scrollToColumnParagraph(anchorIndex) })
-  }
-}
+
+// ---------------------------------------------------------------------------
+// 按域拆出的 composable 接线：实现都在 browse/useBrowse*.ts，这里只注入依赖。
+// 名字保持原样，模板与调用点都不用改；跨域回调里指向后面才接线的，用箭头函数
+// 延迟取（调用发生在运行时，那时接线早已完成）。go / changeChapter 等本文件
+// 的函数声明会被提升，可以直接传。
+// ---------------------------------------------------------------------------
+
+const {
+  recentBooks, startInput, loadStartRecent, openRecent,
+  browseFavorites, showStartPage, favoriteDraft, startPageVisible,
+  hostOf, favoriteColor, favoriteInitial, currentFavorite, ensureFavorites,
+  toggleCurrentSiteFavorite, openStartPage, openFavoriteManager, openFavorite,
+  startFavoriteDraft, cancelFavoriteDraft, saveFavoriteDraft, removeFavorite,
+} = useBrowseStartPage({ message, address, state, readingPage, currentHost, go, emit })
+
+const {
+  downloading, retryingFailed, downloadProgress, showProgress, showPreview,
+  previewing, downloadPreview, previewFailure,
+  showMirror, mirrorProgress, mirrorBusy, mirrorMaxBooks, mirrorMaxPages,
+  mirrorError, mirrorRunning, mirrorRecentResults, mirrorStatusText, mirrorCanResume,
+  canOpenDownloadedBook, progressEnded, failedChapterRows,
+  openThisBook, restoreProgressDrawer, autoDownloadCurrent,
+  startDownload, confirmDownload, cancelDownload,
+  openMirror, startMirrorJob, cancelMirrorJob, retryFailedChapters,
+} = useBrowseDownload({ message, address, state, emit })
+
+const {
+  readingViewport, readingRatio, readingCenterParagraph, readingToolsLocked, measureColumnsFit,
+  clearReadingHideTimer, scheduleReadingTools, toggleReadingToolsLock,
+  readingViewportEl, activeSectionEl, snapColumnPage, currentReadingAnchor,
+  scrollToColumnParagraph, appendNextSection, syncReadingPage, restoreReadingPosition,
+  saveReadingPosition, turnReadingPage, onReadingWheel, onReadingScroll,
+  getReadingParagraphIndex, setReadingParagraphIndex, setReadingRestoring,
+  unlockReadingTools, clearReadingSaveTimer, clearReadingPositionTimers,
+} = useBrowseReadingViewport({
+  READING_SECTION_LIMIT, readingPage, readingPanel, catalogOpen, readingToolsVisible,
+  webReading, readingPaged, readingColumns, columnsFallback, readingSections,
+  appendingSection, prependingSection, readingAppendError, readingTailNext,
+  readingHeadPrevious, readingParagraphs, readingChapterTitle, readingPageIndex,
+  readingPageCount, selPopup, webAiTitle, webAiResult,
+  closeSelectionTools: (clear) => closeSelectionTools(clear),
+  closeInBookFind: () => closeInBookFind(),
+  reloadWebMarks: () => reloadWebMarks(),
+  resolveWebBookDownloaded: () => resolveWebBookDownloaded(),
+  ensureReadingCatalog: () => ensureReadingCatalog(),
+  notifyShelfChaptersAhead, prefetchNeighborChapter, changeChapter,
+  stopAutoScroll: () => stopAutoScroll(),
+})
+
+const {
+  webSelActions, runWebSelectionAction,
+  reloadWebMarks, onReadingMouseup, closeSelectionTools, saveWebNote, toggleWebBookmark,
+  saveMarkNote, removeWebMark, relocateLostMarkToSelection, jumpToWebMark,
+  exportAllWebMarks, openInBookFind, closeInBookFind, jumpInBookFind,
+} = useBrowseWebMarks({
+  message, readingPage, webMarks, webMarkLostIds, marksOpen, markNoteEditingId,
+  markNoteDraft, relocatingMarkId, selPopup, noteEditorOpen, noteEditorDraft,
+  inBookFindOpen, inBookFindQuery, inBookFindIndex, inBookFindHits, currentMarkUrl,
+  currentWebHighlights, readingParagraphs, readingNormalizedBody, readingParagraphStarts,
+  activeSectionEl, getReadingParagraphIndex,
+  askWebAi: (kind) => askWebAi(kind),
+})
+
+const {
+  stopWebAi, askWebAi, saveWebAiAsNote, resolveWebBookDownloaded,
+  toggleWebAiPanel, downloadFromReadingMode, openDownloadedBook,
+  onWebAiChunk, onWebAiDone,
+} = useBrowseWebAi({
+  message, selPopup, webMarks, currentMarkUrl, webAiResult, webAiTitle,
+  webAiLoading, webAiPanelOpen, webBookDownloadedId, webBookDownloadChecked,
+  readingChapter, readingPage, readingPanel, downloadProgress, closeSelectionTools, startDownload, emit,
+})
+
+const { autoScrolling, autoPageDelay, startAutoScroll, stopAutoScroll, toggleAutoScroll } =
+  useBrowseAutoScroll({
+    message, readingPage, webReading, readingColumns, readingChapter, autoScrollSpeed,
+    readingViewportEl, syncReadingPage, saveReadingPosition, turnReadingPage, changeChapter,
+  })
+
+const {
+  ttsRate, ttsAutoNext, ttsSource, ttsVoiceURI, scrollToParagraph, tts,
+  toggleTts, stopTts, ttsSpeaking, ttsSpokenPara, ttsSleepMinutes, setTtsSleepMinutes,
+} = useBrowseTts({
+  message, readingPage, readingParagraphs, readingChapter, readingColumns,
+  readingViewportEl, activeSectionEl, scrollToColumnParagraph, stopAutoScroll,
+  switchReadingChapter, getReadingParagraphIndex,
+})
+
+const {
+  catalogListEl, shelfSaving, ensureReadingCatalog, openCatalog,
+  jumpToCatalogChapter, addCurrentToShelf, setReaderPref, setWebReading,
+  setPageLayout, focusedParagraph,
+} = useBrowseCatalogPrefs({
+  message, readingPage, state, catalogOpen, catalogChapters, catalogIndex,
+  catalogBusy, readerPrefs, webReading, readingPaged, readingColumns,
+  readingPageIndex, readingCenterParagraph, autoScrolling, ttsSpeaking,
+  ttsSpokenPara, clearReadingHideTimer, switchReadingChapter, autoDownloadCurrent,
+  currentReadingAnchor, readingViewportEl, scrollToColumnParagraph, syncReadingPage,
+  measureColumnsFit, saveReadingPosition, scrollToParagraph, autoPageDelay,
+})
+
 /** 上一章 / 下一章：阅读页上下文优先，找不到时退回可见网页识别到的链接。 */
 const canPrevChapter = computed(() => Boolean(readingChapter.value?.previous || state.value.previousChapter))
 const canNextChapter = computed(() => Boolean(readingChapter.value?.next || state.value.nextChapter))
@@ -158,56 +214,9 @@ const slot = ref<HTMLElement | null>(null)
 let ro: ResizeObserver | null = null
 const unsubs: Array<() => void> = []
 
-// Download state
-const downloading = ref(false)
-const retryingFailed = ref(false)
-const downloadProgress = ref<DownloadProgress | null>(null)
-const showProgress = ref(false)
-const showPreview = ref(false)
-const previewing = ref(false)
-const downloadPreview = ref<DownloadPreview | null>(null)
-const previewFailure = ref<{ message: string; pageKind: PreviewPageKind; code?: FailCode } | null>(null)
 const adFilterEnabled = ref(true)
 const adFilterBusy = ref(false)
 let lastAdHost = ''
-
-// Mirror state（整站镜像：从分类 / 作者页批量入书库）
-const showMirror = ref(false)
-const mirrorProgress = ref<MirrorProgress | null>(null)
-const mirrorBusy = ref(false)
-const mirrorMaxBooks = ref(10)
-const mirrorMaxPages = ref(3)
-const mirrorError = ref('')
-const mirrorRunning = computed(() => mirrorBusy.value || mirrorProgress.value?.status === 'running')
-const mirrorRecentResults = computed(() => (mirrorProgress.value?.results ?? []).slice(-10))
-const mirrorStatusText = computed(() => {
-  const status = mirrorProgress.value?.status
-  if (status === 'running') return '镜像中'
-  if (status === 'done') return '已完成'
-  if (status === 'cancelled') return '已取消'
-  if (status === 'error') return '出错'
-  return ''
-})
-const mirrorCanResume = computed(() => {
-  const p = mirrorProgress.value
-  if (!p || p.status === 'running') return false
-  const planned = p.plan?.length ?? 0
-  if (planned === 0) return false
-  // 还有没跑完的书目，或上次有失败要重试；页面上停在哪一页不影响继续。
-  return p.failed > 0 || p.results.length < planned
-})
-
-const canOpenDownloadedBook = computed(() => {
-  const p = downloadProgress.value
-  return Boolean(p?.bookId) && (p!.status === 'done' || p!.status === 'error')
-})
-
-const progressEnded = computed(() => {
-  const status = downloadProgress.value?.status
-  return status === 'done' || status === 'error' || status === 'cancelled'
-})
-
-const failedChapterRows = computed(() => downloadProgress.value?.failedChapters ?? [])
 
 function currentHost(): string {
   try {
@@ -268,263 +277,6 @@ const siteLabel = computed(() => {
 /** 是否真有网页在原生视图里：about:blank 不算，起始页据此代替空白网页。 */
 const browsing = computed(() => Boolean(state.value.url && state.value.url !== 'about:blank'))
 
-const startGreeting = computed(() => {
-  const hour = new Date().getHours()
-  if (hour < 6) return '夜深了，读两页再睡'
-  if (hour < 12) return '早上好，挑一本开始'
-  if (hour < 18) return '下午好，续上昨天那章'
-  return '晚上好，慢慢读'
-})
-
-type StartRecent = {
-  key: string
-  title: string
-  meta: string
-  cover: string | null
-  kind: 'library' | 'web'
-  bookId?: string
-  url?: string
-}
-
-const recentBooks = ref<StartRecent[]>([])
-const startInput = ref<HTMLInputElement | null>(null)
-
-/** 起始页的「继续阅读」：本地书库 + 网页书架，按最近读过排序。 */
-async function loadStartRecent() {
-  let books: BookListItem[] = []
-  let shelfBooks: WebShelfBook[] = []
-  try {
-    // 两个来源各自兜底：启动瞬间书库还在建索引时，任意一个抛错都会把整排「继续阅读」清空，
-    // 看上去像“书架还是空的”。分开 catch 至少还能显示拿到的那部分。
-    const [library, shelf] = await Promise.all([
-      window.api.library.list().catch(() => ({ books: [] as BookListItem[] })),
-      window.api.shelf.list().catch(() => ({ ok: false as const })),
-    ])
-    books = library.books ?? []
-    if (shelf.ok) shelfBooks = shelf.books
-  } catch {
-    return
-  }
-  const local = books.slice(0, 6).map((book) => ({
-    sortAt: book.progress?.updatedAt || book.updatedAt,
-    item: {
-      key: `library-${book.id}`,
-      title: book.title,
-      meta: `${book.chapterCount} 章 · ${book.progress ? '继续上次进度' : '尚未开始'}`,
-      cover: libraryCoverSrc(book.id, book.coverPath),
-      kind: 'library' as const,
-      bookId: book.id,
-    },
-  }))
-  const web = shelfBooks.slice(0, 4).map((book) => ({
-    sortAt: book.progress?.updatedAt || book.updatedAt,
-    item: {
-      key: `web-${book.id}`,
-      title: book.title,
-      meta: book.lastChapter?.title ? `网页书架 · ${book.lastChapter.title}` : '网页书架',
-      cover: book.coverUrl || null,
-      kind: 'web' as const,
-      url: book.progress ? book.lastChapter.url : book.catalogUrl,
-    },
-  }))
-  recentBooks.value = [...local, ...web]
-    .sort((a, b) => b.sortAt.localeCompare(a.sortAt))
-    .slice(0, 5)
-    .map((entry) => entry.item)
-}
-
-function openRecent(item: StartRecent) {
-  if (item.kind === 'library' && item.bookId) {
-    emit('open-book', item.bookId)
-    return
-  }
-  if (item.url) emit('open-web-book', item.url)
-}
-
-// ---------------------------------------------------------------------------
-// 常用网站：沿用 settings.get / settings.set 落盘，不另开 IPC 频道
-// ---------------------------------------------------------------------------
-
-const browseFavorites = ref<BrowseFavorite[]>([])
-/** 起始页只是把原生网页视图藏起来：回到网页时页面还在，不重开也不丢滚动位置。 */
-const showStartPage = ref(false)
-const favoriteDraft = ref<{ url: string; title: string; originalUrl: string } | null>(null)
-/** 首字色块用固定色板：不拉站点图标，也就不受离线与跨域影响。 */
-const FAVORITE_COLORS = ['#4b93dd', '#3b9d77', '#b48436', '#c2689a', '#7c6fd0', '#2f9da8']
-
-const startPageVisible = computed(() => showStartPage.value && !readingPage.value)
-
-function hostOf(url: string): string {
-  try { return new URL(url).hostname.replace(/^www\./i, '') } catch { return url }
-}
-
-function favoriteColor(url: string): string {
-  let hash = 0
-  for (let i = 0; i < url.length; i += 1) hash = (hash * 31 + url.charCodeAt(i)) >>> 0
-  return FAVORITE_COLORS[hash % FAVORITE_COLORS.length]!
-}
-
-function favoriteInitial(item: BrowseFavorite): string {
-  return (item.title || hostOf(item.url)).trim().slice(0, 1).toUpperCase() || '·'
-}
-
-/** 同域名算同一个站点：站内翻章时星标不会一会儿亮一会儿灭。 */
-const currentFavorite = computed<BrowseFavorite | null>(() => {
-  if (startPageVisible.value) return null
-  const host = currentHost()
-  if (!host) return null
-  return browseFavorites.value.find((item) => hostOf(item.url) === host) ?? null
-})
-
-let favoritesLoad: Promise<void> | null = null
-
-/** 收藏只加载一次；写之前先等它落地，免得启动瞬间的点击盖掉已存列表。 */
-async function ensureFavorites(): Promise<void> {
-  if (!favoritesLoad) {
-    favoritesLoad = (async () => {
-      try {
-        const settings = await window.api.settings.get()
-        browseFavorites.value = settings.browseFavorites ?? []
-      } catch { /* 读不到就按空列表起页，不打断浏览 */ }
-    })()
-  }
-  await favoritesLoad
-}
-
-/** 先改本地再落盘：保存失败回滚，界面与磁盘不会各说一套。 */
-async function persistFavorites(next: BrowseFavorite[]): Promise<void> {
-  const previous = browseFavorites.value
-  browseFavorites.value = next
-  try {
-    await window.api.settings.set({ browseFavorites: next })
-  } catch (e: unknown) {
-    browseFavorites.value = previous
-    message.error(e instanceof Error ? e.message : '常用网站保存失败')
-  }
-}
-
-async function toggleCurrentSiteFavorite(): Promise<void> {
-  const host = currentHost()
-  const url = state.value.url
-  if (!host || !url || url === 'about:blank' || startPageVisible.value) {
-    message.warning('先打开一个网页，再把它存成常用网站')
-    return
-  }
-  await ensureFavorites()
-  const existing = currentFavorite.value
-  if (existing) {
-    await persistFavorites(browseFavorites.value.filter((item) => item.url !== existing.url))
-    message.success(`已取消收藏「${existing.title}」`)
-    return
-  }
-  const title = (state.value.title || host).trim().slice(0, 60) || host
-  await persistFavorites([...browseFavorites.value, { url, title, addedAt: new Date().toISOString() }])
-  message.success(`已收藏「${title}」`)
-}
-
-/** 回起始页：只藏视图、不卸载网页，回来还能接着读。 */
-function openStartPage(): void {
-  favoriteDraft.value = null
-  address.value = ''
-  showStartPage.value = true
-}
-
-/** 侧栏的「添加」：起始页既是唯一的管理面，就顺手把编辑框打开，少一次点击。 */
-function openFavoriteManager(): void {
-  openStartPage()
-  startFavoriteDraft()
-}
-
-function openFavorite(item: BrowseFavorite): void {
-  favoriteDraft.value = null
-  showStartPage.value = false
-  address.value = item.url
-  void go()
-}
-
-function startFavoriteDraft(item?: BrowseFavorite): void {
-  favoriteDraft.value = item
-    ? { url: item.url, title: item.title, originalUrl: item.url }
-    : { url: address.value, title: '', originalUrl: '' }
-}
-
-function cancelFavoriteDraft(): void {
-  favoriteDraft.value = null
-}
-
-async function saveFavoriteDraft(): Promise<void> {
-  const draft = favoriteDraft.value
-  if (!draft) return
-  await ensureFavorites()
-  let parsed: URL
-  try {
-    parsed = new URL(draft.url.trim())
-  } catch {
-    message.warning('网址要写成完整地址，例如 https://example.com')
-    return
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    message.warning('只支持 http / https 地址')
-    return
-  }
-  const url = parsed.toString()
-  const title = (draft.title.trim() || hostOf(url)).slice(0, 60)
-  const others = browseFavorites.value.filter((item) => item.url !== draft.originalUrl)
-  if (others.some((item) => item.url === url)) {
-    message.info('这个地址已经在常用网站里了')
-    return
-  }
-  const addedAt = browseFavorites.value.find((item) => item.url === draft.originalUrl)?.addedAt
-    || new Date().toISOString()
-  const entry: BrowseFavorite = { url, title, addedAt }
-  // 改名 / 换地址都在原位替换，卡片不会因为编辑一下跳到末尾。
-  await persistFavorites(draft.originalUrl
-    ? browseFavorites.value.map((item) => (item.url === draft.originalUrl ? entry : item))
-    : [...browseFavorites.value, entry])
-  favoriteDraft.value = null
-}
-
-async function removeFavorite(item: BrowseFavorite): Promise<void> {
-  await ensureFavorites()
-  await persistFavorites(browseFavorites.value.filter((entry) => entry.url !== item.url))
-  message.success(`已移除「${item.title}」`)
-}
-
-/** 网页里这五个动作各有自己的执行分支（id 与阅读器同名，图标同一套）。 */
-const WEB_SEL_LABELS: Record<string, string> = {
-  copy: '复制', highlight: '划线', note: '备注', translate: '翻译', 'explain-text': '解释这段',
-}
-const WEB_SEL_ORDER = ref<SelectionActionId[]>(webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned()))
-
-/**
- * 网页工具条的实测尺寸：五个图标 + 分隔线 + 归位 + 关闭，与阅读器同一种胶囊（26px 按钮、4px 间距、2px 内边距）。
- * 不能复用 SEL_BAR_SIZE（191 是阅读器带钉住项与划线样式按钮时的宽度），否则弹条会让出多余的空白。
- */
-const WEB_SEL_BAR_SIZE = { width: 187, height: 30 }
-
-function refreshWebSelOrder() {
-  WEB_SEL_ORDER.value = webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned())
-}
-
-/** 工具栏要的 label/aria 取自同一定义表，未命中的只在网页里出现，用自己的文案。 */
-const webSelActions = computed(() => WEB_SEL_ORDER.value.map((id) => {
-  const known = SELECTION_ACTIONS.find((action) => action.id === id)
-  const label = WEB_SEL_LABELS[id] ?? known?.label ?? id
-  return { id, label, aria: WEB_SEL_LABELS[id] ?? known?.aria ?? label }
-}))
-
-const webSelHandlers: Record<string, () => void> = {
-  copy: () => void copySelectedText(),
-  highlight: () => void addWebHighlight(),
-  note: openWebNoteEditor,
-  translate: () => void askWebAi('translate'),
-  'explain-text': () => void askWebAi('explain'),
-}
-
-function runWebSelectionAction(id: string) {
-  webSelHandlers[id]?.()
-}
-
 // 目录页弹层状态声明要在 syncNativeVisibility 的 watch 之前：
 // watch 的源数组在 setup 时立即求值，读到未声明的 ref 会 ReferenceError。
 const firstChapterOffer = ref<{ first: string } | null>(null)
@@ -549,17 +301,6 @@ function editCurrentSiteRule() {
     return
   }
   emit('edit-site-rule', host)
-}
-
-function openThisBook() {
-  const p = downloadProgress.value
-  if (!p?.bookId || !canOpenDownloadedBook.value) return
-  emit('open-book', p.bookId)
-  showProgress.value = false
-}
-
-function restoreProgressDrawer() {
-  if (downloadProgress.value) showProgress.value = true
 }
 
 /** 窗口尺寸变化：网页视图重算边界，阅读模式重算页码。 */
@@ -657,841 +398,6 @@ async function setZoom(delta: number | 'reset') {
   if (!res.ok) message.warning(res.message || '缩放失败')
 }
 
-function clearReadingHideTimer() {
-  if (readingHideTimer) { clearTimeout(readingHideTimer); readingHideTimer = null }
-}
-
-/** 工具条自动隐藏：锁常显或有浮层时不藏。 */
-function revealReadingTools(locked = readingToolsLocked) {
-  readingToolsVisible.value = true
-  lastToolActivityAt = Date.now()
-  clearReadingHideTimer()
-  if (locked || readingPanel.value || catalogOpen.value) return
-  readingHideTimer = setTimeout(() => {
-    readingHideTimer = null
-    const idleMs = Date.now() - lastToolActivityAt
-    if (shouldAutoHideReaderTools({ idleMs, overlayOpen: readingPanel.value || catalogOpen.value, selectionOpen: false, pointerInToolbar: false })) {
-      readingToolsVisible.value = false
-    } else {
-      revealReadingTools()
-    }
-  }, Math.max(0, 2600 - (Date.now() - lastToolActivityAt)))
-}
-
-function scheduleReadingTools() {
-  if (readingToolsLocked) { readingToolsVisible.value = true; return }
-  revealReadingTools()
-}
-
-function toggleReadingToolsLock() {
-  readingToolsLocked = !readingToolsLocked
-  readingToolsVisible.value = true
-  lastToolActivityAt = Date.now()
-  if (readingToolsLocked) clearReadingHideTimer()
-  else scheduleReadingTools()
-}
-
-function readingViewportEl(): HTMLElement | null {
-  return readingViewport.value
-}
-
-/** 页码、滚动比例都从真实滚动容器读，不用位移模拟。 */
-function readingArticleEl(): HTMLElement | null {
-  return readingViewportEl()?.querySelector('.web-reading-article') ?? null
-}
-
-/** 当前章的那一段 DOM：正文、标注、搜索都只在它里面找，不会串到下一章。 */
-function activeSectionEl(): HTMLElement | null {
-  const article = readingArticleEl()
-  if (!article) return null
-  return article.querySelector<HTMLElement>('.web-reading-section.is-active')
-    ?? article.querySelector<HTMLElement>('.web-reading-section')
-}
-
-function readingViewportWidth(): number {
-  return Math.max(1, readingViewportEl()?.clientWidth ?? 1)
-}
-
-/** 分栏模式下的总页数：横向内容有几个视口宽。 */
-function readingColumnPageCount(el: HTMLElement): number {
-  return columnPageCount(el.scrollWidth, Math.max(1, el.clientWidth))
-}
-
-/** 把横向滚动吸到整页：分栏排版停在两栏之间会露出半栏文字。 */
-function snapColumnPage(): void {
-  const el = readingViewportEl()
-  if (!el || !readingColumns.value) return
-  const width = Math.max(1, el.clientWidth)
-  const target = columnScrollLeft(columnPageIndex(el.scrollLeft, width), width)
-  if (Math.abs(el.scrollLeft - target) > 1) el.scrollLeft = target
-}
-
-/** 当前屏里阅读顺序最靠前的段落：先左栏，再从上到下。 */
-function columnParagraphIndex(): number {
-  const el = readingViewportEl()
-  const article = activeSectionEl()
-  if (!el || !article) return -1
-  const viewport = el.getBoundingClientRect()
-  const secondColumnFrom = viewport.left + viewport.width / 2
-  let best: { band: number; top: number; index: number } | null = null
-  const paragraphs = [...article.querySelectorAll('p')] as HTMLElement[]
-  for (const [index, node] of paragraphs.entries()) {
-    const rect = node.getBoundingClientRect()
-    if (rect.bottom <= viewport.top + 1 || rect.top >= viewport.bottom - 1) continue
-    if (rect.right <= viewport.left + 1 || rect.left >= viewport.right - 1) continue
-    const band = readingColumns.value === 2 && rect.left >= secondColumnFrom ? 1 : 0
-    const top = Math.max(0, rect.top - viewport.top)
-    if (!best || band < best.band || (band === best.band && top < best.top)) best = { band, top, index }
-  }
-  const index = best?.index ?? -1
-  readingCenterParagraph.value = index
-  return index
-}
-
-/** 当前读到第几段：分栏按屏取，滚动按视口中心取。 */
-function currentReadingAnchor(): number {
-  if (!readingPage.value) return -1
-  if (readingColumns.value) return columnParagraphIndex()
-  if (readingCenterParagraph.value >= 0) return readingCenterParagraph.value
-  return resolveParagraphAnchor()
-}
-
-/** 分栏模式：滚到某一段所在的那一屏。 */
-function scrollToColumnParagraph(index: number, behavior: ScrollBehavior = 'auto'): void {
-  const el = readingViewportEl()
-  if (!el) return
-  const width = Math.max(1, el.clientWidth)
-  const article = activeSectionEl()
-  const target = index >= 0 ? article?.querySelectorAll<HTMLElement>('p')[index] : undefined
-  const articleEl = readingArticleEl()
-  if (!target || !articleEl) {
-    el.scrollTo({ left: 0, behavior })
-    return
-  }
-  const pad = Number.parseFloat(getComputedStyle(articleEl).paddingLeft) || 0
-  const offset = target.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft - pad
-  el.scrollTo({ left: columnScrollLeft(columnPageForOffset(offset, width), width), behavior })
-}
-
-/** 当前屏起点附近是哪一章：连排时章界由滚动位置决定，而不是进场时那一章。 */
-function sectionAtViewport(): BrowseReadingPage | null {
-  const el = readingViewportEl()
-  const article = readingArticleEl()
-  if (!el || !article || readingSections.value.length < 1) return readingPage.value
-  const rect = el.getBoundingClientRect()
-  const sections = article.querySelectorAll<HTMLElement>('.web-reading-section')
-  let current: HTMLElement | null = sections[0] ?? null
-  if (readingColumns.value) {
-    // 分栏后章是横向铺开的：看当前屏左侧落在哪一节的横向范围里。
-    const probe = rect.left + Math.min(rect.width * 0.25, 160)
-    for (const node of sections) {
-      if (node.getBoundingClientRect().left <= probe) current = node
-      else break
-    }
-  } else {
-    const probe = rect.top + Math.min(el.clientHeight * 0.35, 260)
-    for (const node of sections) {
-      if (node.getBoundingClientRect().top <= probe) current = node
-      else break
-    }
-  }
-  const url = current?.dataset.section
-  return readingSections.value.find((section) => section.url === url) ?? readingPage.value
-}
-
-/** 视口跨过章界：把「当前章」换成新的一章，界面与写盘都跟着走，滚动位置不动。 */
-function activateSection(section: BrowseReadingPage | null): void {
-  if (!section || readingPage.value?.url === section.url) return
-  readingPage.value = section
-  readingChapterTitle.value = section.chapter?.title || section.title
-  readingParagraphIndex = 0
-  readingCenterParagraph.value = -1
-  webAiTitle.value = ''
-  webAiResult.value = ''
-  closeSelectionTools(false)
-  closeInBookFind()
-  void reloadWebMarks()
-  void resolveWebBookDownloaded()
-  void ensureReadingCatalog()
-  // 连读到末章且没有下一章：查书架目录快照，当前章之后还有章就提示一次
-  if (!section.chapter?.next) void notifyShelfChaptersAhead(section.url)
-}
-
-async function appendNextSection(): Promise<void> {
-  const next = readingTailNext.value
-  if (appendingSection.value || prependingSection.value || !next?.url) return
-  if (readingSections.value.some((section) => section.url === next.url)) return
-  appendingSection.value = true
-  readingAppendError.value = ''
-  try {
-    const res = await window.api.browse.readingPage(next.url)
-    if (!res.ok) { readingAppendError.value = res.message || '下一章没取到'; return }
-    readingSections.value = [...readingSections.value, res.page].slice(-READING_SECTION_LIMIT)
-    prefetchNeighborChapter()
-  } catch (e: unknown) {
-    readingAppendError.value = e instanceof Error ? e.message : '下一章没取到'
-  } finally {
-    appendingSection.value = false
-  }
-}
-
-/**
- * 连读向前续排：视口探到顶部就把上一章接上，不再「向上就到顶」。
- * 插进前面的章会把屏内所有内容推走，按当前章锚点把滚动位置原样补回来；
- * 章数窗口与向后一致（保留靠阅读方向那一头），锚点丢不到——接近顶部时当前章必是第一章。
- */
-async function prependPreviousSection(): Promise<void> {
-  const prev = readingHeadPrevious.value
-  const article = readingArticleEl()
-  if (prependingSection.value || appendingSection.value || !prev?.url || !article) return
-  if (readingSections.value.some((section) => section.url === prev.url)) return
-  prependingSection.value = true
-  try {
-    const headBefore = readingSections.value[0]?.url
-    const anchorUrl = readingPage.value?.url
-    const anchor = anchorUrl ? article.querySelector<HTMLElement>(`.web-reading-section[data-section="${CSS.escape(anchorUrl)}"]`) : null
-    const columns = readingColumns.value > 0
-    // 锚点的排版坐标（offsetTop/offsetLeft 不随滚动变）：插入新章把它往后推了多少，
-    // 就把滚动位置补回多少。读者在加载期间自己滚动的部分不受影响。
-    const anchorBefore = anchor ? (columns ? anchor.offsetLeft : anchor.offsetTop) : null
-    const res = await window.api.browse.readingPage(prev.url)
-    if (!res.ok) return
-    // 等待期间读者换了章或重开阅读页：屏内列表已被重置，这份响应接不上，直接丢弃
-    if (readingSections.value[0]?.url !== headBefore) return
-    readingSections.value = [res.page, ...readingSections.value].slice(0, READING_SECTION_LIMIT)
-    await nextTick()
-    const el = readingViewportEl()
-    if (!el) return
-    if (anchor && anchorBefore !== null) {
-      const delta = (columns ? anchor.offsetLeft : anchor.offsetTop) - anchorBefore
-      if (columns) el.scrollLeft += delta
-      else el.scrollTop += delta
-    } else if (columns) {
-      el.scrollTo({ left: 0 })
-    } else {
-      el.scrollTo({ top: 0 })
-    }
-    syncReadingPage()
-  } finally {
-    prependingSection.value = false
-  }
-}
-
-/** 滚到章首附近就把上一章接上来，让连读可以往回翻；分栏连读是横向的，认横向位置。 */
-function maybePrependPreviousSection(): void {
-  const el = readingViewportEl()
-  if (!el || prependingSection.value || appendingSection.value) return
-  const atStart = readingColumns.value > 0 ? el.scrollLeft <= 260 : el.scrollTop <= 260
-  if (!atStart) return
-  if (!readingHeadPrevious.value) return
-  void prependPreviousSection()
-}
-
-function syncReadingPage() {
-  const el = readingViewportEl()
-  if (!el) { readingPageIndex.value = 0; readingPageCount.value = 1; readingRatio.value = 0; return }
-  if (readingColumns.value) {
-    const width = Math.max(1, el.clientWidth)
-    const count = readingColumnPageCount(el)
-    readingPageCount.value = count
-    readingPageIndex.value = Math.min(count - 1, columnPageIndex(el.scrollLeft, width))
-    readingRatio.value = count > 1 ? readingPageIndex.value / (count - 1) : 0
-    return
-  }
-  readingPageCount.value = visualPageCount(el.scrollHeight, el.clientHeight)
-  readingPageIndex.value = visualPageIndex(el.scrollTop, el.scrollHeight, el.clientHeight)
-  readingRatio.value = clampRatio(el.scrollHeight > el.clientHeight ? el.scrollTop / (el.scrollHeight - el.clientHeight) : 0)
-}
-
-/** 视口中心最近的段落下标，作为位置记忆的锚点；分栏时取当前屏最靠前的段落。 */
-function resolveParagraphAnchor(): number {
-  if (readingColumns.value) {
-    const index = columnParagraphIndex()
-    return index >= 0 ? index : 0
-  }
-  const el = readingViewportEl()
-  const total = readingParagraphs.value.length
-  if (!el || total === 0) return 0
-  const article = activeSectionEl()
-  if (!article) return Math.round(readingRatio.value * Math.max(0, total - 1))
-  const containerTop = el.getBoundingClientRect().top
-  const centers = [...article.querySelectorAll('p')].map((node) => {
-    const rect = (node as HTMLElement).getBoundingClientRect()
-    return rect.top + rect.height / 2 - containerTop
-  })
-  const index = paragraphIndexAtViewportCenter({ viewportCenter: el.clientHeight / 2, paragraphCenters: centers })
-  readingCenterParagraph.value = index
-  return index >= 0 ? index : Math.round(readingRatio.value * Math.max(0, total - 1))
-}
-
-/** 恢复上次读到的段落；没有段落锚点时按滚动比例粗略还原。 */
-function restoreReadingPosition(position: { paragraphIndex: number; scrollRatio: number }) {
-  const el = readingViewportEl()
-  if (!el) { readingRestoring = false; return }
-  readingRestoring = true
-  if (readingColumns.value) {
-    if (position.paragraphIndex >= 0) scrollToColumnParagraph(position.paragraphIndex)
-    else {
-      const count = readingColumnPageCount(el)
-      const page = clampRatio(position.scrollRatio) * Math.max(0, count - 1)
-      el.scrollLeft = columnScrollLeft(Math.round(page), Math.max(1, el.clientWidth))
-    }
-    readingCenterParagraph.value = position.paragraphIndex
-    readingParagraphIndex = position.paragraphIndex
-    syncReadingPage()
-    if (readingRestoreTimer) clearTimeout(readingRestoreTimer)
-    readingRestoreTimer = setTimeout(() => { readingRestoreTimer = null; readingRestoring = false }, 400)
-    return
-  }
-  const article = activeSectionEl()
-  const paragraphs = article ? [...article.querySelectorAll('p')] : []
-  const target = paragraphs[position.paragraphIndex] as HTMLElement | undefined
-  if (target) {
-    const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - el.clientHeight * 0.28
-    el.scrollTop = Math.max(0, top)
-  } else if (position.scrollRatio > 0) {
-    el.scrollTop = position.scrollRatio * Math.max(0, el.scrollHeight - el.clientHeight)
-  }
-  readingCenterParagraph.value = position.paragraphIndex
-  readingParagraphIndex = position.paragraphIndex
-  syncReadingPage()
-  if (readingRestoreTimer) clearTimeout(readingRestoreTimer)
-  readingRestoreTimer = setTimeout(() => { readingRestoreTimer = null; readingRestoring = false }, 400)
-}
-
-/** 位置保存节流 800ms；退出、翻章时立即写一次。 */
-function saveReadingPosition(force = false) {
-  const page = readingPage.value
-  if (!page || readingRestoring) return
-  if (readingSaveTimer) { clearTimeout(readingSaveTimer); readingSaveTimer = null }
-  const write = () => {
-    readingSaveTimer = null
-    if (!readingPage.value || readingPage.value.url !== page.url) return
-    try {
-      void window.api.browse.saveReadingPos({
-        url: page.url,
-        title: readingChapterTitle.value || page.title,
-        paragraphIndex: resolveParagraphAnchor(),
-        scrollRatio: readingRatio.value,
-      }).catch(() => { /* 位置保存失败不打断阅读 */ })
-    } catch { /* 同上 */ }
-  }
-  if (force) write()
-  else readingSaveTimer = setTimeout(write, 800)
-}
-
-function pageByScreen(direction: 1 | -1) {
-  const el = readingViewportEl()
-  if (!el) return
-  const behavior = readerScrollBehavior(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true)
-  if (readingColumns.value) {
-    const width = Math.max(1, el.clientWidth)
-    const count = readingColumnPageCount(el)
-    const current = columnPageIndex(el.scrollLeft, width)
-    const next = Math.max(0, Math.min(count - 1, current + direction))
-    el.scrollTo({ left: columnScrollLeft(next, width), behavior })
-    readingPageIndex.value = next
-    return
-  }
-  if (readingPaged.value) {
-    const count = visualPageCount(el.scrollHeight, el.clientHeight)
-    const current = visualPageIndex(el.scrollTop, el.scrollHeight, el.clientHeight)
-    const next = adjacentVisualPage(current, direction, count)
-    el.scrollTo({ top: scrollTopForVisualPage(next, el.scrollHeight, el.clientHeight), behavior })
-    readingPageIndex.value = next
-    return
-  }
-  el.scrollBy({ top: direction * el.clientHeight * 0.9, behavior })
-}
-
-/** 翻页；到本章头尾接着翻章。滚动模式与翻页模式都走真实滚动容器。 */
-function turnReadingPage(delta: number, options: { keepAuto?: boolean } = {}) {
-  const el = readingViewportEl()
-  if (!el) return
-  if (!options.keepAuto) stopAutoScroll()
-  if (readingColumns.value) {
-    const width = Math.max(1, el.clientWidth)
-    const count = readingColumnPageCount(el)
-    const next = columnPageIndex(el.scrollLeft, width) + delta
-    if (next < 0) { void changeChapter('previous'); return }
-    if (next > count - 1) { void changeChapter('next'); return }
-    pageByScreen(delta > 0 ? 1 : -1)
-    return
-  }
-  if (readingPaged.value) {
-    const count = visualPageCount(el.scrollHeight, el.clientHeight)
-    const current = visualPageIndex(el.scrollTop, el.scrollHeight, el.clientHeight)
-    const next = current + delta
-    if (next < 0) { void changeChapter('previous'); return }
-    if (next > count - 1) { void changeChapter('next'); return }
-  } else {
-    const atTop = el.scrollTop <= 2
-    const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 2
-    if (delta < 0 && atTop) { void changeChapter('previous'); return }
-    if (delta > 0 && atBottom) { void changeChapter('next'); return }
-  }
-  pageByScreen(delta > 0 ? 1 : -1)
-}
-
-function onReadingWheel(event: WheelEvent) {
-  if (!readingPaged.value || event.ctrlKey || event.metaKey) return
-  // 分栏是横向的：触控板横扫也当翻页，不再只认纵向滚轮。
-  if (readingColumns.value && Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
-    if (Math.abs(event.deltaX) < 8) return
-    event.preventDefault()
-    stopAutoScroll()
-    turnReadingPage(event.deltaX > 0 ? 1 : -1)
-    return
-  }
-  const direction = wheelPageDirection(event.deltaY)
-  if (!direction) return
-  event.preventDefault()
-  stopAutoScroll()
-  turnReadingPage(direction)
-}
-
-function onReadingScroll() {
-  activateSection(sectionAtViewport())
-  syncReadingPage()
-  saveReadingPosition()
-  if (selPopup.value) closeSelectionTools()
-  maybeAppendNextSection()
-  maybePrependPreviousSection()
-  // 手势/触控板把分栏滚到两栏之间时，停下来后吸回整页。
-  if (readingColumns.value) {
-    if (columnSnapTimer) clearTimeout(columnSnapTimer)
-    columnSnapTimer = setTimeout(() => { columnSnapTimer = null; snapColumnPage() }, 180)
-  }
-}
-
-/** 滚到章末附近就把下一章接上来；超过窗口上限时 appendNextSection 自己丢最旧的一章。 */
-function maybeAppendNextSection(): void {
-  const el = readingViewportEl()
-  if (!el || appendingSection.value || prependingSection.value) return
-  if (readingColumns.value) {
-    if (el.scrollWidth - el.scrollLeft - el.clientWidth > 260) return
-  } else if (el.scrollHeight - el.scrollTop - el.clientHeight > 260) return
-  if (!readingTailNext.value) return
-  void appendNextSection()
-}
-
-// ---------------------------------------------------------------------------
-// 网页阅读模式：标注（划线 / 书签 / 备注）
-// ---------------------------------------------------------------------------
-
-async function reloadWebMarks() {
-  const url = currentMarkUrl.value
-  webMarkLostIds.value = new Set()
-  if (!url) { webMarks.value = []; return }
-  const res = await window.api.webAnnotations.list(url)
-  webMarks.value = res.ok ? res.items : []
-  // 触发一次重算，把找不到的划线标为丢失
-  void currentWebHighlights.value
-}
-
-function markExcerpt(paragraphIndex: number, range: { start: number; end: number }): string {
-  const start = readingParagraphStarts.value[paragraphIndex] ?? 0
-  return readingNormalizedBody.value.slice(start + range.start, start + range.end)
-}
-
-function selectionOffsets(): { start: number; end: number; text: string } | null {
-  return selectionRangeOffsets(window.getSelection(), readingParagraphStarts.value, readingNormalizedBody.value)
-}
-
-function onReadingMouseup(event: MouseEvent) {
-  if (!readingPage.value) return
-  const target = event.target as HTMLElement | null
-  if (target?.closest('button, input, textarea')) return
-  setTimeout(() => {
-    const range = selectionOffsets()
-    const selection = window.getSelection()
-    if (!range || !selection?.rangeCount) { closeSelectionTools(); return }
-    const rect = selection.getRangeAt(0).getBoundingClientRect()
-    refreshWebSelOrder()
-    const pos = selectionPopupPosition({
-      range: { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      popup: WEB_SEL_BAR_SIZE,
-    })
-    selPopup.value = { x: pos.x, y: pos.y, excerpt: range.text.trim(), range }
-  }, 0)
-}
-
-function closeSelectionTools(clear = true) {
-  selPopup.value = null
-  noteEditorOpen.value = false
-  noteEditorDraft.value = ''
-  if (clear) window.getSelection()?.removeAllRanges()
-}
-
-async function copySelectedText() {
-  const excerpt = selPopup.value?.excerpt
-  if (!excerpt) return
-  try { await navigator.clipboard.writeText(excerpt); message.success('已复制'); closeSelectionTools() }
-  catch { message.error('复制失败，请重试') }
-}
-
-async function addWebHighlight() {
-  const sel = selPopup.value?.range ?? selectionOffsets()
-  if (!sel || !currentMarkUrl.value) return
-  const res = await window.api.webAnnotations.add({
-    url: currentMarkUrl.value, kind: 'highlight', start: sel.start, end: sel.end, excerpt: sel.text,
-  })
-  if (res.ok) { webMarks.value = [...webMarks.value, res.item]; message.success('已划线') }
-  else message.error(res.message || '划线失败')
-  closeSelectionTools()
-}
-
-function openWebNoteEditor() {
-  if (!selPopup.value) return
-  noteEditorOpen.value = true
-  noteEditorDraft.value = ''
-}
-
-async function saveWebNote() {
-  const sel = selPopup.value?.range
-  if (!sel || !currentMarkUrl.value) return
-  const text = noteEditorDraft.value.trim()
-  if (!text) return
-  const res = await window.api.webAnnotations.add({
-    url: currentMarkUrl.value, kind: 'highlight', start: sel.start, end: sel.end, excerpt: sel.text, note: text, noteSource: 'user',
-  })
-  if (res.ok) { webMarks.value = [...webMarks.value, res.item]; message.success('已保存备注') }
-  else message.error(res.message || '保存失败')
-  closeSelectionTools()
-}
-
-async function toggleWebBookmark() {
-  if (!currentMarkUrl.value) return
-  const existing = webMarks.value.find((item) => item.kind === 'bookmark')
-  if (existing) {
-    const res = await window.api.webAnnotations.remove(currentMarkUrl.value, existing.id)
-    if (res.ok) { webMarks.value = webMarks.value.filter((item) => item.id !== existing.id); message.success('已取消书签') }
-    else message.error(res.message || '操作失败')
-    return
-  }
-  const anchor = readingParagraphIndex
-  const res = await window.api.webAnnotations.add({
-    url: currentMarkUrl.value, kind: 'bookmark', start: readingParagraphStarts.value[anchor] ?? 0, end: readingParagraphStarts.value[anchor] ?? 0, excerpt: '',
-  })
-  if (res.ok) { webMarks.value = [...webMarks.value, res.item]; message.success('已加书签') }
-  else message.error(res.message || '操作失败')
-}
-
-
-async function saveMarkNote(item: WebAnnotation) {
-  const text = markNoteDraft.value.trim()
-  const res = await window.api.webAnnotations.update(currentMarkUrl.value, item.id, { note: text, noteSource: 'user' })
-  if (res.ok) {
-    webMarks.value = webMarks.value.map((mark) => (mark.id === item.id ? res.item : mark))
-    markNoteEditingId.value = ''
-    markNoteDraft.value = ''
-    message.success('备注已更新')
-  } else message.error(res.message || '更新失败')
-}
-
-async function removeWebMark(item: WebAnnotation) {
-  const res = await window.api.webAnnotations.remove(currentMarkUrl.value, item.id)
-  if (res.ok) {
-    webMarks.value = webMarks.value.filter((mark) => mark.id !== item.id)
-    message.success('已删除')
-  } else message.error(res.message || '删除失败')
-}
-
-/** 把选中的区间归到丢失标注：坐标已经在选区工具条的 range 里。 */
-function relocateLostMarkToSelection(): void {
-  const markId = relocatingMarkId.value
-  const sel = selPopup.value
-  if (!markId || !sel) return
-  relocatingMarkId.value = ''
-  void window.api.webAnnotations.update(currentMarkUrl.value, markId, { start: sel.range.start, end: sel.range.end, excerpt: sel.range.text }).then(async (res) => {
-    if (!res.ok) { message.error(res.message || '归位失败'); return }
-    await reloadWebMarks()
-    message.success('已归位到新位置')
-  })
-}
-
-function jumpToWebMark(item: WebAnnotation) {
-  const index = readingParagraphStarts.value.findIndex((start, i) => {
-    const end = start + (readingParagraphs.value[i]?.length ?? 0)
-    return item.start >= start && item.start <= end
-  })
-  if (index < 0) { message.info('这一段在当前章里找不到了'); return }
-  const el = activeSectionEl()?.querySelectorAll('p')[index] as HTMLElement | undefined
-  if (el) el.scrollIntoView({ block: 'center' })
-  marksOpen.value = false
-}
-
-/** 导出全部网页标注：先选目录，再由主进程落 Markdown（跨页面全量，不只是本章）。 */
-async function exportAllWebMarks() {
-  const { filePaths } = await window.api.dialog.openDirectory('选择标注导出目录')
-  const dest = filePaths?.[0]
-  if (!dest) return
-  const res = await window.api.webAnnotations.exportAll(dest)
-  if (res.ok) message.success(`已导出 ${res.count} 条标注到 ${res.path}`)
-  else message.error(res.message || '导出失败')
-}
-
-// ---------------------------------------------------------------------------
-// 网页阅读模式：书内搜索
-// ---------------------------------------------------------------------------
-
-function openInBookFind() {
-  inBookFindOpen.value = true
-  void nextTick(() => {
-    const input = document.querySelector<HTMLInputElement>('.web-find-input')
-    input?.focus()
-  })
-}
-
-function closeInBookFind() {
-  inBookFindOpen.value = false
-  inBookFindQuery.value = ''
-  inBookFindIndex.value = 0
-}
-
-function jumpInBookFind(delta: number) {
-  const hits = inBookFindHits.value
-  if (!hits.length) return
-  inBookFindIndex.value = (inBookFindIndex.value + delta + hits.length) % hits.length
-  const el = activeSectionEl()?.querySelectorAll('p')[hits[inBookFindIndex.value]!] as HTMLElement | undefined
-  if (el) el.scrollIntoView({ block: 'center' })
-}
-
-// ---------------------------------------------------------------------------
-// 网页阅读模式：选区问 AI（无书库条目，只做翻译与解释）
-// ---------------------------------------------------------------------------
-
-function stopWebAi() {
-  if (webAiJobId) void window.api.ai.cancel()
-  webAiJobId = ''
-  webAiLoading.value = false
-}
-
-async function askWebAi(kind: 'translate' | 'explain') {
-  const excerpt = selPopup.value?.excerpt
-  if (!excerpt) return
-  const title = kind === 'translate' ? '翻译选中文字' : '解释这段'
-  webAiTitle.value = title
-  webAiResult.value = ''
-  webAiLoading.value = true
-  closeSelectionTools()
-  const res = kind === 'translate'
-    ? await window.api.ai.translateStream(excerpt)
-    : await window.api.ai.explainText(excerpt)
-  if (!res.ok) { webAiLoading.value = false; webAiResult.value = `错误：${res.message}`; return }
-  webAiJobId = res.jobId
-}
-
-/** 把 AI 解释存回读者当初选中的同一区间（noteSource: 'ai'）。 */
-async function saveWebAiAsNote() {
-  const sel = selPopup.value?.range
-  const text = webAiResult.value.trim()
-  if (!sel || !text || !currentMarkUrl.value) { message.info('没有可存回的解释'); return }
-  const res = await window.api.webAnnotations.add({
-    url: currentMarkUrl.value, kind: 'highlight', start: sel.start, end: sel.end, excerpt: sel.text, note: text, noteSource: 'ai',
-  })
-  if (res.ok) { webMarks.value = [...webMarks.value, res.item]; message.success('已存回备注'); webAiResult.value = ''; webAiTitle.value = '' }
-  else message.error(res.message || '保存失败')
-}
-
-// ---------------------------------------------------------------------------
-// 网页阅读模式：AI 面板（跨章 AI 走「下载本书」这条既有路）
-// ---------------------------------------------------------------------------
-
-/**
- * 判当前网页书有没有下到书库。书不在网页书架时拿不到 `shelfBookId`，按未下载处理——
- * 面板仍给「下载本书」，只是少一句「已下载」的确认。
- */
-async function resolveWebBookDownloaded() {
-  const shelfId = readingChapter.value?.shelfBookId
-  webBookDownloadChecked.value = false
-  webBookDownloadedId.value = null
-  if (!shelfId) return
-  try {
-    const res = await window.api.library.list()
-    webBookDownloadedId.value = res.books?.some((book) => book.id === shelfId) ? shelfId : null
-  } catch { /* 判不出来就按未下载处理，不打扰阅读 */ }
-  webBookDownloadChecked.value = true
-}
-
-function toggleWebAiPanel() {
-  webAiPanelOpen.value = !webAiPanelOpen.value
-  if (webAiPanelOpen.value) {
-    readingPanel.value = false
-    void resolveWebBookDownloaded()
-  }
-}
-
-/** 从阅读模式直接开下载预览：主进程读的是可见网页，阅读层是覆盖层，不冲突。 */
-function downloadFromReadingMode() {
-  webAiPanelOpen.value = false
-  void startDownload()
-}
-
-function openDownloadedBook() {
-  const id = webBookDownloadedId.value ?? downloadProgress.value?.bookId
-  if (!id) return
-  webAiPanelOpen.value = false
-  emit('open-book', id)
-}
-
-/** 下载跑完就把「是否已下载」重新判一次，面板当场从「下载本书」翻成「去书库读这本」。 */
-watch(downloadProgress, (progress) => {
-  if (!readingPage.value || !progress) return
-  if (progress.status === 'done' || progress.status === 'error') void resolveWebBookDownloaded()
-})
-
-// ---------------------------------------------------------------------------
-// 自动滚动
-// ---------------------------------------------------------------------------
-
-const autoScroll = createAutoScroll(
-  {
-    scrollTop: () => readingViewportEl()?.scrollTop ?? 0,
-    scrollHeight: () => readingViewportEl()?.scrollHeight ?? 0,
-    viewportHeight: () => readingViewportEl()?.clientHeight ?? 0,
-    setScrollTop: (value) => {
-      const el = readingViewportEl()
-      if (el) el.scrollTop = value
-    },
-    onTick: () => syncReadingPage(),
-    onReachEnd: () => {
-      // 到底：开了自动翻页且还有下一章就续章，否则停下
-      if (!webReading.value.autoPage || !readingChapter.value?.next) return false
-      void changeChapter('next', { keepAutoScroll: true })
-      return true
-    },
-  },
-  { speedPx: () => autoScrollSpeed.value },
-)
-
-function autoScrollStep(timestamp: number) {
-  if (!autoScrolling.value) return
-  const elapsed = lastAutoTickAt ? timestamp - lastAutoTickAt : 16
-  lastAutoTickAt = timestamp
-  if (!autoScroll.tick(elapsed)) {
-    autoScrolling.value = false
-    lastAutoTickAt = 0
-    return
-  }
-  saveReadingPosition()
-  autoScrollRaf = requestAnimationFrame(autoScrollStep)
-}
-
-function clearAutoPageTimer() {
-  if (autoPageTimer) { clearTimeout(autoPageTimer); autoPageTimer = null }
-}
-
-function autoPageDelay(): number {
-  return autoPageIntervalMs(webReading.value.autoSpeed)
-}
-
-/** 分栏模式没有纵向滚动：按节拍翻一页，章末照旧自动续章。 */
-function startColumnAutoPage() {
-  if (!readingPage.value) return
-  autoScrolling.value = true
-  const tick = (): void => {
-    autoPageTimer = null
-    if (!autoScrolling.value) return
-    turnReadingPage(1, { keepAuto: true })
-    saveReadingPosition()
-    if (autoScrolling.value) autoPageTimer = setTimeout(tick, autoPageDelay())
-  }
-  autoPageTimer = setTimeout(tick, autoPageDelay())
-}
-
-function startAutoScroll() {
-  if (!readingPage.value || autoScrolling.value) return
-  if (readingColumns.value) { startColumnAutoPage(); return }
-  autoScrolling.value = true
-  lastAutoTickAt = 0
-  autoScroll.start()
-  autoScrollRaf = requestAnimationFrame(autoScrollStep)
-}
-
-function stopAutoScroll() {
-  clearAutoPageTimer()
-  if (!autoScrolling.value && autoScrollRaf == null) return
-  autoScrolling.value = false
-  autoScroll.stop()
-  if (autoScrollRaf != null) { cancelAnimationFrame(autoScrollRaf); autoScrollRaf = null }
-  lastAutoTickAt = 0
-}
-
-function toggleAutoScroll() {
-  if (autoScrolling.value) {
-    stopAutoScroll()
-    message.info(readingColumns.value ? '已暂停自动翻页' : '已暂停自动滚动')
-    return
-  }
-  startAutoScroll()
-  if (!autoScrolling.value) return
-  if (readingColumns.value) {
-    message.info(`自动翻页中（每 ${Math.round(autoPageDelay() / 1000)} 秒一页，速度 ${webReading.value.autoSpeed}）`)
-    return
-  }
-  message.info(`自动滚动中（${autoScrollSpeed.value} px/秒，速度 ${webReading.value.autoSpeed}）`)
-}
-
-// ---------------------------------------------------------------------------
-// 听书
-// ---------------------------------------------------------------------------
-
-function scrollToParagraph(index: number) {
-  const el = readingViewportEl()
-  if (!el) return
-  const behavior = readerScrollBehavior(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true)
-  if (readingColumns.value) {
-    scrollToColumnParagraph(index, behavior)
-    return
-  }
-  const article = activeSectionEl()
-  const paragraphs = article ? [...article.querySelectorAll('p')] : []
-  const target = paragraphs[index] as HTMLElement | undefined
-  if (!target) return
-  const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - el.clientHeight * 0.4
-  el.scrollTo({ top: Math.max(0, top), behavior })
-}
-
-const tts = useTts({
-  paragraphs: () => readingParagraphs.value,
-  rate: () => ttsRate.value,
-  autoNext: () => ttsAutoNext.value,
-  onChapterEnd: () => continueTtsChapter(),
-  source: () => ttsSource.value,
-  voiceURI: () => ttsVoiceURI.value,
-  synthesize: (requestId, text) => window.api.tts.synthesize(requestId, text),
-  cancelSynthesis: (requestId) => { void window.api.tts.cancel(requestId) },
-  onParagraphStart: (index) => scrollToParagraph(index),
-})
-
-async function continueTtsChapter() {
-  const next = readingChapter.value?.next
-  if (!next) { message.info('已经是最后一章'); return }
-  await switchReadingChapter(next.url)
-  if (readingPage.value) tts.start(0, true)
-}
-
-function toggleTts() {
-  if (tts.speaking.value) { tts.stop(); return }
-  stopAutoScroll()
-  if (readingParagraphs.value.length === 0) { message.info('这一章没有可朗读的正文'); return }
-  tts.start(Math.max(0, Math.min(readingParagraphIndex, readingParagraphs.value.length - 1)))
-}
-
-function stopTts() {
-  if (tts.speaking.value || tts.paused.value) tts.stop()
-}
-
-/** 模板里用的听书状态（嵌套 ref 在模板中不解包，这里显式取）。 */
-const ttsSpeaking = computed(() => tts.speaking.value)
-const ttsSpokenPara = computed(() => tts.spokenPara.value)
-const ttsSleepMinutes = computed(() => tts.sleepMinutes.value)
-function setTtsSleepMinutes(minutes: number): void {
-  tts.setSleepMinutes(minutes)
-  message.info(minutes > 0 ? `听书将在 ${minutes} 分钟后停止` : '已取消定时停止')
-}
 
 // ---------------------------------------------------------------------------
 // 进入 / 退出 / 翻章
@@ -1507,7 +413,7 @@ function openReadingPage(page: BrowseReadingPage) {
   readingCenterParagraph.value = -1
   // 新的阅读会话：末章提示重新只各提示一次
   shelfAheadNotified.value = new Set()
-  readingParagraphIndex = 0
+  setReadingParagraphIndex(0)
   // 换章：旧章的选区工具条与搜索状态作废，再拉本章标注
   closeSelectionTools(false)
   closeInBookFind()
@@ -1584,8 +490,7 @@ async function enterReadingMode(url?: string) {
     catalogOpen.value = false
     catalogChapters.value = []
     readingToolsVisible.value = true
-    readingToolsLocked = false
-    clearReadingHideTimer()
+    unlockReadingTools()
     openReadingPage(res.page)
     await window.api.browse.setReadingMode(true)
     await nextTick()
@@ -1596,7 +501,7 @@ async function enterReadingMode(url?: string) {
       restoreReadingPosition(saved.position)
       message.info(`已回到上次读到的地方（第 ${saved.position.paragraphIndex + 1} 段）`)
     } else {
-      readingRestoring = false
+      setReadingRestoring(false)
     }
     scheduleReadingTools()
     prefetchNeighborChapter()
@@ -1616,9 +521,9 @@ async function exitReadingMode() {
   readingRatio.value = 0
   readingCenterParagraph.value = -1
   readingChapterTitle.value = ''
-  readingRestoring = false
+  setReadingRestoring(false)
   clearReadingHideTimer()
-  if (readingSaveTimer) { clearTimeout(readingSaveTimer); readingSaveTimer = null }
+  clearReadingSaveTimer()
   await window.api.browse.setReadingMode(false)
   await nextTick()
   reportBounds()
@@ -1664,7 +569,7 @@ async function switchReadingChapter(url: string, options: { keepAutoScroll?: boo
     const el = readingViewportEl()
     if (el) { el.scrollTop = 0; el.scrollLeft = 0 }
     syncReadingPage()
-    readingRestoring = false
+    setReadingRestoring(false)
     const saved = await window.api.browse.getReadingPos(url)
     if (seq !== readingSeq) return
     if (saved.ok && saved.position && saved.position.paragraphIndex > 0) restoreReadingPosition(saved.position)
@@ -1676,161 +581,6 @@ async function switchReadingChapter(url: string, options: { keepAutoScroll?: boo
   }
 }
 
-// ---------------------------------------------------------------------------
-// 目录 / 书架 / 排版
-// ---------------------------------------------------------------------------
-
-/**
- * 后台取一次目录：底栏的「第 X/Y 章」和全书比例都要靠章节序号。
- *
- * 不能拿它挡住进阅读模式——所以只在后台跑，失败就安静留着，底栏退回只显示本章比例。
- * 主进程对目录有内存缓存，逐章调用命中缓存，不会每翻一章打站点。
- */
-async function ensureReadingCatalog() {
-  const url = readingPage.value?.url
-  if (!url) return
-  try {
-    const res = await window.api.browse.chapterCatalog({ catalogUrl: '', url })
-    if (!res.ok) return
-    catalogChapters.value = res.chapters
-    catalogIndex.value = res.currentIndex
-  } catch { /* 拿不到目录就不显示全书比例 */ }
-}
-
-async function openCatalog() {
-  if (catalogOpen.value) { catalogOpen.value = false; return }
-  catalogOpen.value = true
-  catalogBusy.value = true
-  clearReadingHideTimer()
-  try {
-    const res = await window.api.browse.chapterCatalog({ catalogUrl: '', url: readingPage.value?.url })
-    if (!res.ok) {
-      catalogChapters.value = []
-      catalogIndex.value = -1
-      message.warning(res.message || '没有识别到目录，可用上一章 / 下一章')
-      return
-    }
-    catalogChapters.value = res.chapters
-    catalogIndex.value = res.currentIndex
-    await nextTick()
-    catalogListEl.value?.scrollToCurrent()
-  } catch { message.warning('目录加载失败') }
-  finally { catalogBusy.value = false }
-}
-
-async function jumpToCatalogChapter(index: number) {
-  const chapter = catalogChapters.value[index]
-  if (!chapter) return
-  catalogOpen.value = false
-  await switchReadingChapter(chapter.url)
-}
-
-async function addCurrentToShelf() {
-  const url = readingPage.value?.url || state.value.url
-  if (!url || shelfSaving.value) return
-  shelfSaving.value = true
-  try {
-    const res = await window.api.shelf.add(url)
-    if (!res.ok) { message.warning(res.message || '加入书架失败'); return }
-    const count = res.book.chapters.length
-    if (count > 0) {
-      message.success(`已加入书架：${res.book.title}（${count} 章），正在自动下载…`)
-      void autoDownloadCurrent()
-    } else {
-      message.success(`已加入书架：${res.book.title}（目录待识别），可点「下载本书」手动下载`)
-    }
-  } catch { message.error('加入书架失败') }
-  finally { shelfSaving.value = false }
-}
-
-/**
- * 加书架即下载：目录已经识别出来，预览通过就直接确认，不再弹预览浮层。
- * 镜像与下载共用同一个隐藏视图，镜像跑着时不抢；预览失败提示手动重试。
- */
-async function autoDownloadCurrent() {
-  if (previewing.value || downloading.value) return
-  if (mirrorRunning.value) {
-    message.info('整站镜像进行中，等它结束再下载这本')
-    return
-  }
-  previewing.value = true
-  previewFailure.value = null
-  try {
-    const res = await window.api.download.preview()
-    if (!res.ok) {
-      message.warning(res.message || '自动下载未开始，可点「下载本书」手动下载')
-      return
-    }
-    // confirmDownload 读的是 downloadPreview state：先把预览放进去，它才拿得到 token。
-    downloadPreview.value = res.preview
-    await confirmDownload()
-  } catch {
-    message.error('自动下载失败，可点「下载本书」手动重试')
-  } finally { previewing.value = false }
-}
-
-function setReaderPref<K extends keyof ReaderPrefs>(key: K, value: ReaderPrefs[K]) {
-  const anchor = currentReadingAnchor()
-  readerPrefs.value = { ...readerPrefs.value, [key]: value }
-  void window.api.settings.set({ reader: { [key]: value } })
-  void nextTick(() => {
-    const el = readingViewportEl()
-    if (!el) return
-    if (readingColumns.value) {
-      // 字号 / 行距变了，栏宽跟着变：按段落锚点重新算在第几页。
-      el.scrollTop = 0
-      scrollToColumnParagraph(anchor)
-      syncReadingPage()
-      return
-    }
-    el.scrollLeft = 0
-    syncReadingPage()
-    if (readingPaged.value) el.scrollTop = scrollTopForVisualPage(readingPageIndex.value, el.scrollHeight, el.clientHeight)
-  })
-  saveReadingPosition()
-}
-
-function setWebReading<K extends keyof WebReadingPrefs>(key: K, value: WebReadingPrefs[K]) {
-  webReading.value = { ...webReading.value, [key]: value }
-  void window.api.settings.set({ webReading: { [key]: value } })
-  if (key === 'autoSpeed' && autoScrolling.value) message.info(readingColumns.value ? `自动翻页间隔已调（${Math.round(autoPageDelay() / 1000)} 秒一页）` : `自动滚动速度 ${value}`)
-}
-
-/**
- * 翻页方式：滚动 / 单栏 / 双栏。
- * 换栏数时先把当前段落记下来，重排后回到同一段，不让读者丢位置。
- */
-function setPageLayout(mode: 'scroll' | 'single' | 'double') {
-  if (!readingPage.value) return
-  if (mode === 'scroll') {
-    if (!readingPaged.value) return
-    const anchor = currentReadingAnchor()
-    setReaderPref('readingMode', 'scroll')
-    void nextTick(() => scrollToParagraph(anchor))
-    return
-  }
-  const columns: 1 | 2 = mode === 'double' ? 2 : 1
-  if (readingPaged.value && webReading.value.columns === columns) return
-  const anchor = currentReadingAnchor()
-  if (webReading.value.columns !== columns) setWebReading('columns', columns)
-  if (!readingPaged.value) setReaderPref('readingMode', 'screen')
-  // 翻页判定翻转、DOM 落地之后再量：readingPaged 还是 false 时测量直接短路，
-  // 从滚动切双栏就会漏掉窄窗回退；切栏前后 padding 也可能变，量新布局。
-  void nextTick(() => {
-    measureColumnsFit()
-    // 回退（双栏→单栏）会再渲染一帧，锚点还原等它落地后再做，不然按双栏几何还原又挪一次
-    void nextTick(() => { if (readingPaged.value) scrollToColumnParagraph(anchor) })
-  })
-}
-
-/** 聚焦模式：朗读中跟朗读段，否则跟视口中心段。 */
-function focusedParagraph(index: number): boolean {
-  if (readerPrefs.value.focusMode === 'off') return false
-  if (tts.speaking.value && tts.spokenPara.value >= 0) return index === tts.spokenPara.value
-  if (readingCenterParagraph.value < 0) return false
-  const span = readerPrefs.value.focusMode === 'one' ? 0 : readerPrefs.value.focusMode === 'three' ? 1 : 2
-  return Math.abs(index - readingCenterParagraph.value) <= span
-}
 
 function runFind(forward = true, findNext = false) {
   const query = findQuery.value.trim()
@@ -1931,156 +681,6 @@ function stop() {
   void window.api.browse.stop()
 }
 
-async function startDownload() {
-  if (previewing.value || downloading.value) return
-  // 镜像与下载共用同一个隐藏视图：两边同时跑会互相踩导航。
-  if (mirrorRunning.value) {
-    message.warning('整站镜像进行中，等它结束再下载单本')
-    return
-  }
-  previewing.value = true
-  previewFailure.value = null
-  try {
-    const res = await window.api.download.preview()
-    if (!res.ok) {
-      // 目录页和章节页的失败要留在页面上，附下一步；其余仍用浮层提示。
-      const pageKind = res.pageKind ?? 'unknown'
-      const code = res.code
-      if (pageKind === 'catalog' || pageKind === 'chapter' || code === 'BodyGarbled') {
-        const messageText = code === 'BodyGarbled'
-          ? '页面编码可能不正确，正文疑似乱码，未开始下载。请先刷新页面；如果仍异常，请检查站点规则或使用浏览器确认页面显示正常。'
-          : res.message
-        previewFailure.value = { message: messageText, pageKind, code }
-      } else {
-        message.error(res.message)
-      }
-      return
-    }
-    downloadPreview.value = res.preview
-    showPreview.value = true
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '预览失败')
-  } finally { previewing.value = false }
-}
-
-async function confirmDownload() {
-  const token = downloadPreview.value?.token
-  if (!token) return
-  downloading.value = true
-  downloadProgress.value = null
-  let res: Awaited<ReturnType<typeof window.api.download.confirm>>
-  try {
-    res = await window.api.download.confirm(token)
-  } catch {
-    // IPC reject 也要复位，否则按钮永久 loading、「下载本书」永久禁用。
-    downloading.value = false
-    message.error('下载失败，请重新预览')
-    return
-  }
-  if (!res.ok) {
-    downloading.value = false
-    message.error(res.message || '下载失败，请重新预览')
-    showPreview.value = false
-    downloadPreview.value = null
-    return
-  }
-  showPreview.value = false
-  downloadPreview.value = null
-  showProgress.value = true
-}
-
-async function cancelDownload() {
-  await window.api.download.cancel()
-}
-
-async function openMirror() {
-  if (!state.value.url || state.value.url === 'about:blank') return
-  mirrorError.value = ''
-  showMirror.value = true
-  try {
-    const res = await window.api.mirror.state()
-    if (res.ok && res.state.last) mirrorProgress.value = res.state.last
-  } catch {
-    /* 读不到上次状态不影响开始 */
-  }
-}
-
-async function startMirrorJob(resume = false) {
-  if (mirrorRunning.value) return
-  if (downloading.value) {
-    message.warning('下载任务进行中，等它结束再镜像')
-    return
-  }
-  mirrorError.value = ''
-  // 续跑用上次保存的种子地址：用户可能已经翻到别的页，任务仍属于原列表页。
-  const seedUrl = resume && mirrorProgress.value?.seedUrl
-    ? mirrorProgress.value.seedUrl
-    : (state.value.url || address.value)
-  if (!seedUrl || seedUrl === 'about:blank') {
-    mirrorError.value = '请先打开分类页、作者页或搜索结果页'
-    return
-  }
-  mirrorBusy.value = true
-  try {
-    const res = await window.api.mirror.start({
-      seedUrl,
-      maxBooks: mirrorMaxBooks.value ?? 10,
-      maxPages: mirrorMaxPages.value ?? 3,
-      ...(resume ? { resume: true } : {}),
-    })
-    if (!res.ok) {
-      mirrorError.value = res.message
-      return
-    }
-    if (!resume) {
-      mirrorProgress.value = {
-        jobId: res.jobId,
-        seedUrl,
-        status: 'running',
-        total: 0,
-        done: 0,
-        failed: 0,
-        skipped: 0,
-        pagesScanned: 0,
-        results: [],
-        plan: [],
-      }
-    } else if (mirrorProgress.value) {
-      mirrorProgress.value = { ...mirrorProgress.value, jobId: res.jobId, status: 'running', message: undefined }
-    }
-  } catch (error) {
-    mirrorError.value = error instanceof Error ? error.message : '镜像启动失败'
-  } finally {
-    mirrorBusy.value = false
-  }
-}
-
-async function cancelMirrorJob() {
-  try {
-    await window.api.mirror.cancel()
-  } catch {
-    /* 取消失败时等进度事件收口 */
-  }
-}
-
-async function retryFailedChapters() {
-  const bookId = downloadProgress.value?.bookId
-  if (!bookId || retryingFailed.value || downloading.value) return
-  retryingFailed.value = true
-  downloading.value = true
-  try {
-    const res = await window.api.download.retryFailed(bookId)
-    if (!res.ok) {
-      message.error(res.message || '重试失败')
-      retryingFailed.value = false
-      downloading.value = false
-    }
-  } catch (e: unknown) {
-    message.error(e instanceof Error ? e.message : '重试失败')
-    retryingFailed.value = false
-    downloading.value = false
-  }
-}
 
 function onSubmit(e: Event) {
   e.preventDefault()
@@ -2131,16 +731,9 @@ onMounted(async () => {
       void changeChapter(shortcut.direction)
     }
   }))
-  // 网页阅读模式的 AI 流式结果：只认当前 job，避免与书库 AI 串流
-  unsubs.push(window.api.ai.onChunk(({ jobId, delta }) => {
-    if (jobId === webAiJobId) webAiResult.value += delta
-  }))
-  unsubs.push(window.api.ai.onDone((event) => {
-    if (event.jobId !== webAiJobId) return
-    webAiJobId = ''
-    webAiLoading.value = false
-    if (!event.ok) webAiResult.value = webAiResult.value || `错误：${event.message || '生成失败'}`
-  }))
+  // 网页阅读模式的 AI 流式结果：只认当前 job，避免与书库 AI 串流（判定在 useBrowseWebAi）
+  unsubs.push(window.api.ai.onChunk(onWebAiChunk))
+  unsubs.push(window.api.ai.onDone(onWebAiDone))
   hideCountTimer = setInterval(() => {
     if (!hidePicking.value) return
     void window.api.browse.hide('count').then((result) => { if (result.ok) hiddenCount.value = result.remaining ?? 0 })
@@ -2164,8 +757,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   if (hideCountTimer) clearInterval(hideCountTimer)
   clearReadingHideTimer()
-  if (readingSaveTimer) clearTimeout(readingSaveTimer)
-  if (readingRestoreTimer) { clearTimeout(readingRestoreTimer); readingRestoreTimer = null }
+  clearReadingPositionTimers()
   stopAutoScroll()
   stopTts()
   if (readingPage.value) void window.api.browse.setReadingMode(false)

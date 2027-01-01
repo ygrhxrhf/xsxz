@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
+import { browseSurface } from '../testSupport/browseSurface'
 
 describe('Browse toolbar and drawer contract', () => {
   it('uses two compact toolbar rows with inline navigation icons', async () => {
-    const source = await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')
+    const source = await browseSurface()
     expect(source).toContain('class="browser-nav-row"')
     expect(source).toContain('class="browser-action-row"')
     expect(source).toContain(':aria-label="state.loading ? \'停止加载\' : \'刷新\'"')
@@ -24,7 +24,7 @@ describe('Browse toolbar and drawer contract', () => {
   })
 
   it('keeps frequently used sites in settings and offers a start page', async () => {
-    const source = await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')
+    const source = await browseSurface()
     // 星标在地址栏内，收藏卡片在起始页底部，起始页盖在网页视图的位置上
     expect(source).toContain('class="address-field"')
     expect(source).toContain('class="address-star"')
@@ -42,14 +42,14 @@ describe('Browse toolbar and drawer contract', () => {
   })
 
   it('hides the native view on KeepAlive deactivation and restores it on activation', async () => {
-    const source = await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')
+    const source = await browseSurface()
     expect(source).toContain("import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'")
     expect(source).toContain('onActivated(syncNativeVisibility)')
     expect(source).toMatch(/onDeactivated\(\(\) => \{\s*void window\.api\.browse\.setVisible\(false\)/)
   })
 
   it('routes one-shot errors through Naive UI messages instead of alerts', async () => {
-    const source = await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')
+    const source = await browseSurface()
     expect(source).toContain('const message = useMessage()')
     expect(source).toContain("message.warning('请先打开一个有效网址')")
     expect(source).toContain('message.error(res.message)')
@@ -58,7 +58,7 @@ describe('Browse toolbar and drawer contract', () => {
   })
 
   it('keeps the 240px drawer and BrowserView pointer inset semantics', async () => {
-    const source = await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')
+    const source = await browseSurface()
     expect(source).toContain(':height="240"')
     expect(source).toContain('showPreview.value ? 430 : showProgress.value ? 240 : 0')
     expect(source).toContain('watch(showProgress, reportBounds)')

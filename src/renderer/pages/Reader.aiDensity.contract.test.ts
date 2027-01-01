@@ -14,7 +14,8 @@ describe('划词问答的完整链路', () => {
   it('工具栏最左侧是询问 AI，默认钉住', async () => {
     const source = await readerSource()
     expect(source).toContain('v-for="action in pinnedBarActions"')
-    expect(source).toContain("case 'ask': openInlineAsk(); return")
+    // 选区面板搬到 readerSelectionPanel.ts 后经 Prettier 排版，case 改为多行；断言同一接线。
+    expect(source).toContain("case 'ask':\n        openInlineAsk()\n        return")
     // 行内卡片与工具条是两个独立层：卡片在 z-index 之上，工具条不跟着它重绘。
     expect(source).toContain('class="inline-ask"')
   })

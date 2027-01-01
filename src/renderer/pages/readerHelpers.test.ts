@@ -291,7 +291,9 @@ describe('reader prefs switches (hideSiteTail / hideReaderChrome)', () => {
   it('净化开关直连 hideSiteTail：开着净化才藏整段尾巴', async () => {
     const source = await readFile(join(process.cwd(), 'src/renderer/pages/Reader.vue'), 'utf-8')
     // 净化 = hideSiteTail 正向：true 才净；关掉即整段显示。
-    expect(source).toContain('const tailPurgeOffForChapter = computed(() => !hideSiteTail.value || showRawThisChapter.value)')
+    // tailPurgeOffForChapter 随窗口化渲染搬到了 readerRenderWindow.ts，断言改读该模块。
+    const renderWindow = await readFile(join(process.cwd(), 'src/renderer/pages/readerRenderWindow.ts'), 'utf-8')
+    expect(renderWindow).toContain('const tailPurgeOffForChapter = computed(() => !hideSiteTail.value || showRawThisChapter.value)')
     // 两开关文案严格用 COPY-1 / COPY-3，方向不写反。
     expect(source).toContain('<n-switch v-model:value="hideSiteTail" /> 净化')
     expect(source).toContain('<n-switch v-model:value="alwaysShowTools" /> 工具一直显示')
