@@ -1,24 +1,15 @@
 name: ci
-
-# The project targets Windows (Electron + native paths in tests), so the runner
-# matches the machine the suite was written on rather than a Linux container.
 on:
+  pull_request:
   push:
     branches: [master]
-  pull_request:
-
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      # Tests run under vitest in Node; the Electron binary is not needed and
-      # downloading it would add ~100 MB per run.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,13 +17,20 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: npm run typecheck
       - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+      - name: check bundled fonts size
+        run: node scripts/check-fonts.mjs
+      - name: check build size budget
+        run: node scripts/check-build-size.mjs
+      - name: verify lockfile integrity
+        run: node scripts/verify-lockfile.mjs
 
   # 静态检查：oxlint 只看能拦真 bug 的规则（correctness 为 error，风格类降成 warning）；
-  # 格式只查「这次改动有没有把文件弄脏」，存量 480 个不整齐的文件不在这一关重排。
+  # 棘轮基线防 warning 悄悄变多。format:changed 只查本 PR 改动的 prettier 文件（全仓未格式化，不拦存量）。
   lint:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -44,7 +42,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund --ignore-scripts
       - run: npm run lint
       - run: npm run lint:ratchet
       - run: node scripts/third-party-notices.mjs --check
@@ -78,28 +76,29 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-    # Windows 打包冒烟：electron-builder --dir 真打一遍，校验可执行文件与许可文件在包里。
-    # 不签名、不做安装器，只防「CI 全绿但包打不出来/缺文件」。
-    pack:
-      runs-on: windows-latest
-      timeout-minutes: 30
-      steps:
-        - uses: actions/checkout@v4
-        - uses: actions/setup-node@v4
-          with:
-            node-version: '24'
-            cache: npm
-        - run: npm ci --no-audit --no-fund
-        - run: npm run pack
-        - name: verify packaged artifacts
-          shell: pwsh
-          run: |
-            $exe = Get-ChildItem -Recurse release -Filter '小说浏览器.exe' | Select-Object -First 1
-            if (-not $exe) { throw '小说浏览器.exe not found under release/' }
-            Write-Host "exe: $($exe.FullName) ($($exe.Length) bytes)"
-            $asar = Get-ChildItem -Recurse release -Filter 'app.asar' | Select-Object -First 1
-            if (-not $asar) { throw 'app.asar not found under release/' }
-            Write-Host "asar: $($asar.FullName) ($($asar.Length) bytes)"
-            $notices = Get-ChildItem -Recurse release -Filter 'THIRD-PARTY-NOTICES.md' | Select-Object -First 1
-            if (-not $notices) { throw 'THIRD-PARTY-NOTICES.md not found in package' }
-            Write-Host "notices: $($notices.FullName)"
+
+  # Windows 打包冒烟：electron-builder --dir 真打一遍，校验可执行文件与许可文件在包里。
+  # 不签名、不做安装器，只防「CI 全绿但包打不出来/缺文件」。
+  pack:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run pack
+      - name: verify packaged artifacts
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse release -Filter '小说浏览器.exe' | Select-Object -First 1
+          if (-not $exe) { throw '小说浏览器.exe not found under release/' }
+          Write-Host "exe: $($exe.FullName) ($($exe.Length) bytes)"
+          $asar = Get-ChildItem -Recurse release -Filter 'app.asar' | Select-Object -First 1
+          if (-not $asar) { throw 'app.asar not found under release/' }
+          Write-Host "asar: $($asar.FullName) ($($asar.Length) bytes)"
+          $notices = Get-ChildItem -Recurse release -Filter 'THIRD-PARTY-NOTICES.md' | Select-Object -First 1
+          if (-not $notices) { throw 'THIRD-PARTY-NOTICES.md not found in package' }
+          Write-Host "notices: $($notices.FullName)"
