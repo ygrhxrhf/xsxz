@@ -3,7 +3,7 @@ import { app } from 'electron'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteText } from './atomicFile'
-import { readJsonWithQuarantine } from './corruptJson'
+import { quarantineCorruptFile, readJsonWithQuarantine } from './corruptJson'
 import { getLibraryPath } from './library'
 import { canonicalizeUrl } from '../shared/urlHash'
 import type { WebAnnotation, WebAnnotationUpdate } from '../shared/types'
@@ -131,9 +131,15 @@ async function loadFrom(path: string, generation: number): Promise<WebAnnotation
   let raw: unknown
   let migrated = false
   try {
-    const result = await readJsonWithQuarantine(path)
+    const result = await readJsonWithQuarantine(path, '网页标注')
     if (result.status === 'ok') {
-      raw = result.value
+      const value = result.value as { items?: unknown } | null
+      if (!value || typeof value !== 'object' || Array.isArray(value) || !Array.isArray(value.items)) {
+        await quarantineCorruptFile(path, undefined, {}, '网页标注')
+        raw = {}
+      } else {
+        raw = result.value
+      }
     } else if (result.status === 'missing') {
       raw = await readLegacyRaw()
       migrated = raw !== null
@@ -167,8 +173,14 @@ async function loadFrom(path: string, generation: number): Promise<WebAnnotation
 
 async function readLegacyRaw(): Promise<unknown> {
   try {
-    const result = await readJsonWithQuarantine(legacyFilePath())
-    return result.status === 'ok' ? result.value : null
+    const result = await readJsonWithQuarantine(legacyFilePath(), '网页标注')
+    if (result.status !== 'ok') return null
+    const value = result.value as { items?: unknown } | null
+    if (!value || typeof value !== 'object' || Array.isArray(value) || !Array.isArray(value.items)) {
+      await quarantineCorruptFile(legacyFilePath(), undefined, {}, '网页标注')
+      return null
+    }
+    return result.value
   } catch {
     return null
   }

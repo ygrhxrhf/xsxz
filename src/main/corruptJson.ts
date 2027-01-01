@@ -16,6 +16,48 @@ import { createHash, randomUUID } from 'node:crypto'
  */
 const unquarantinedCorruptPaths = new Set<string>()
 
+/**
+ * 损坏隔离的用户可见提示：隔离发生时登记一条中文提示，入口文件注入监听器
+ * 推给渲染层（窗口还没建好时先排队，渲染层启动后补报）。同一文件在本进程
+ * 内只提示一次——重复读同一坏文件（或隔离后新文件又坏）不刷屏。
+ */
+export interface CorruptDataNotice {
+  /** 数据类别，如「设置」「批注」 */
+  label: string
+  message: string
+  quarantinedTo: string | null
+}
+
+const pendingCorruptNotices: CorruptDataNotice[] = []
+const notifiedCorruptPaths = new Set<string>()
+let corruptNoticeListener: ((notice: CorruptDataNotice) => void) | null = null
+
+export function setCorruptNoticeListener(listener: ((notice: CorruptDataNotice) => void) | null): void {
+  corruptNoticeListener = listener
+}
+
+/** 排队中的提示快照（渲染层启动时补报窗口建成前的隔离；不清空，渲染层自行去重）。 */
+export function peekCorruptNotices(): CorruptDataNotice[] {
+  return [...pendingCorruptNotices]
+}
+
+function recordCorruptNotice(path: string, label: string | undefined, quarantinedTo: string | null): void {
+  if (!label) return
+  // 按路径+级别去重：隔离成功提示过之后再坏且隔离失败（保存被拒）仍要提示。
+  const key = `${registryKey(path)}|${quarantinedTo ? 'kept' : 'failed'}`
+  if (notifiedCorruptPaths.has(key)) return
+  notifiedCorruptPaths.add(key)
+  const notice: CorruptDataNotice = {
+    label,
+    quarantinedTo,
+    message: quarantinedTo
+      ? `${label}数据文件已损坏，原内容已保留（隔离副本：${quarantinedTo}），当前按空数据运行。`
+      : `${label}数据文件已损坏且隔离保留失败，原文件保留不动、后续保存会被拒绝，当前按空数据运行。请腾出磁盘空间或解除文件占用后重启应用。`,
+  }
+  pendingCorruptNotices.push(notice)
+  corruptNoticeListener?.(notice)
+}
+
 function registryKey(path: string): string {
   const resolved = resolve(path)
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
@@ -54,6 +96,7 @@ export async function quarantineCorruptFile(
   path: string,
   expected?: FileFingerprint,
   options: QuarantineOptions = {},
+  label?: string,
 ): Promise<string | null> {
   // 改名前校验内容未变：读到坏内容之后文件可能已被新保存替换，
   // 把新文件隔离走等于删掉用户刚写好的数据。变了就不隔离。
@@ -72,6 +115,7 @@ export async function quarantineCorruptFile(
     await (options.renameFn ?? rename)(path, dest)
     unquarantinedCorruptPaths.delete(registryKey(path))
     console.warn(`损坏的 JSON 文件已隔离保留：${path} -> ${dest}`)
+    recordCorruptNotice(path, label, dest)
     return dest
   } catch (error) {
     // 改名失败（跨卷/占用）退而复制保留：原文件之后被新保存覆盖时，
@@ -80,11 +124,13 @@ export async function quarantineCorruptFile(
       await (options.copyFn ?? copyFile)(path, dest)
       unquarantinedCorruptPaths.delete(registryKey(path))
       console.warn(`损坏的 JSON 文件改名失败，已复制保留：${path} -> ${dest}`)
+      recordCorruptNotice(path, label, dest)
       return dest
     } catch {
       // 双失败：原内容还没保住，登记拦截后续保存，绝不让新保存覆盖它。
       unquarantinedCorruptPaths.add(registryKey(path))
       console.warn(`损坏的 JSON 文件隔离失败（原文件保留不动）：${path}`, error)
+      recordCorruptNotice(path, label, null)
       return null
     }
   }
@@ -98,7 +144,7 @@ export type JsonReadResult =
  * 调用方据此按空数据运行，且后续保存写的是新文件、不覆盖坏文件原内容。
  * 其它 IO 错误（权限等）原样抛给调用方，不把「读不到」误判成「损坏」。
  */
-export async function readJsonWithQuarantine(path: string): Promise<JsonReadResult> {
+export async function readJsonWithQuarantine(path: string, label?: string): Promise<JsonReadResult> {
   let text: string
   try {
     text = await readFile(path, 'utf-8')
@@ -115,7 +161,7 @@ export async function readJsonWithQuarantine(path: string): Promise<JsonReadResu
     return { status: 'ok', value }
   } catch {
     const expected = await fingerprint(path, text)
-    const quarantinedTo = await quarantineCorruptFile(path, expected)
+    const quarantinedTo = await quarantineCorruptFile(path, expected, {}, label)
     if (!quarantinedTo) {
       // 隔离前内容变了：新内容可能已是合法 JSON，重新读一次再判定，
       // 不把新文件当坏文件、也不让调用方按空覆盖它。
@@ -124,7 +170,7 @@ export async function readJsonWithQuarantine(path: string): Promise<JsonReadResu
         try {
           return { status: 'ok', value: JSON.parse(fresh) as unknown }
         } catch {
-          const retry = await quarantineCorruptFile(path, await fingerprint(path, fresh))
+          const retry = await quarantineCorruptFile(path, await fingerprint(path, fresh), {}, label)
           return { status: 'corrupt', quarantinedTo: retry }
         }
       }

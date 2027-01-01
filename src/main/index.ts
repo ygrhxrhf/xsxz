@@ -19,6 +19,7 @@ import type { MirrorProgress } from '../shared/types'
 import { NOVEL_SESSION_PARTITION } from '../shared/session'
 import { guardHiddenRemoteView, guardMainWindow, guardSessionDownloads } from './remoteViewGuards'
 import { sessionFetch } from './sessionFetch'
+import { peekCorruptNotices, setCorruptNoticeListener } from './corruptJson'
 import { canonicalizeUrl } from '../shared/urlHash'
 import {
   installAtlasProtocol,
@@ -526,6 +527,11 @@ function createWindow(): void {
 }
 
 function registerIpc(): void {
+  // 损坏 JSON 隔离提示：窗口在就直接推，不在先排队、渲染层启动后补报。
+  setCorruptNoticeListener((notice) => {
+    mainWindow?.webContents.send('app.corruptNotice', notice)
+  })
+  ipcMain.handle('app.corruptNotices', () => ({ notices: peekCorruptNotices() }))
   setWebShelfChangeListener((reason) => {
     mainWindow?.webContents.send('shelf.changed', { reason })
   })
@@ -581,7 +587,8 @@ function registerIpc(): void {
       const next = await updateSettings(normalizeSettingsUpdatePayload(remoteSettings))
       bookOverview.settingsChanged(next.ai?.autoBookOverview !== false)
       void aiReadingFollow.settingsChanged()
-      if (remoteSettings.proxy) await applySavedProxy()
+      // proxy 整字段不进同步包、旧包残留也在解析时剥掉（syncCloud），
+      // remoteSettings 永远不带 proxy，这里不需要也不许重应用代理。
     },
     isLibraryRestoring,
     readSyncExtras: collectLocalSyncExtras,

@@ -101,3 +101,28 @@ describe('quarantineCorruptFile 审查修复', () => {
     await expect(atomicWriteText(path, '{"fresh":true}')).resolves.toBeUndefined()
   })
 })
+
+describe('损坏隔离用户提示', () => {
+  it('带标签隔离时登记中文提示，同文件重复隔离不重复登记，peek 不清空', async () => {
+    const { peekCorruptNotices, setCorruptNoticeListener } = await import('./corruptJson')
+    const dir2 = await mkdtemp(join(tmpdir(), 'spbf-corrupt-notice-'))
+    const seen: string[] = []
+    setCorruptNoticeListener((notice) => seen.push(notice.message))
+    try {
+      const path = join(dir2, 'settings.json')
+      await writeFile(path, '{bad')
+      await readJsonWithQuarantine(path, '设置')
+      await writeFile(path, '{bad2')
+      await readJsonWithQuarantine(path, '设置')
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toContain('设置')
+      expect(seen[0]).toContain('已保留')
+      expect(seen[0]).toContain('按空数据')
+      expect(peekCorruptNotices()).toHaveLength(1)
+      expect(peekCorruptNotices()).toHaveLength(1)
+    } finally {
+      setCorruptNoticeListener(null)
+      await rm(dir2, { recursive: true, force: true })
+    }
+  })
+})

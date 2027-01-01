@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 第六批体验与透明度打磨（2027-01-02，分支 polish/batch6-experience-20270102，基线 343717a，未推送）
+
+- 五项完成：图片段 TTS 读图注、RealBookStage 批注锚点+卡片 roving tabindex、损坏 JSON 隔离中文提示（五类+形状损坏）、导出跳过章数透明化、删 proxy 死分支+purgeExpiredTrash 维护闸门。独立审查 P1×1/P2×3 已修复（9999a77），报告 `.multi-agent/review-batch6.md`；P3 部分未修（见计划断点记录）。
+- 验证：typecheck/build 0、lint 棘轮 144 持平、format:changed 通过、全量 test 3188/3189（1 项负载超时单独复跑全绿）、竖排 e2e 12/12；横排长章 e2e 主会话复跑 18/18 全过。下一步：主会话推送开 PR（必需检查 test+hold-labels+e2e）。
+
 ## 体检第五批（2027-01-01，分支 fix/health-batch5-polish-20270101，基线 7a57796）
 
 - 计划 1-6 步完成：独立审查无 P1、7 项 P2 已修复；主会话 build、竖排 e2e 12/12、横排 18/18、全量 test 311 文件 3184 项（1 项契约断言随经典图片改形更新后定向全绿）。下一步推送开 PR。

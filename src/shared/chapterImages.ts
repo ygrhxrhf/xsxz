@@ -72,3 +72,14 @@ export function chapterImageHeight(ref: ChapterImageRef, contentWidth: number, m
   const raw = width * ref.height / Math.max(1, ref.width)
   return Math.max(24, Math.min(raw, Math.max(24, maxHeight)))
 }
+
+/**
+ * 朗读文本：合法图片标记段读「图片：<图注>」（无图注读「图片」），
+ * 不把文件名/尺寸等标记原文念给听众；非法标记与普通段落原样返回。
+ * 只换文本不换段数，TTS 段下标与正文段下标保持一一对应。
+ */
+export function chapterImageSpeechText(text: string): string {
+  const image = parseChapterImage(text)
+  if (!image) return text
+  return image.caption ? `图片：${image.caption}` : '图片'
+}

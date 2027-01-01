@@ -389,10 +389,11 @@ export interface AgentCapability {
 | `sync.preview` | `sync_preview` | 网 | — | disk | 先预览云端差异，不写回本机 |
 | `sync.apply` | `sync_apply` | 网 | — | disk | 按预览令牌应用云端差异 |
 
-### 4.10 设置与 TTS（7）
+### 4.10 设置与 TTS（8）
 
 | 频道 | MCP tool | 类 | 确认 | 依赖 | 说明 |
 |---|---|---|---|---|---|
+| `app.corruptNotices` | `app_corrupt_notices` | 读 | — | 无 | 本进程损坏 JSON 隔离保留的中文提示快照，只读不清空 |
 | `agentAudit.list` | `agent_audit_list` | 读 | — | disk | 仅返回调用元数据与参数哈希，不含参数值、正文、Key、密文或令牌 |
 | `settings.get` | `settings_get` | 读 | — | key | **永不返回明文 Key**，只给 `apiKeyConfigured`/`apiKeyUnreadable`/`passwordConfigured` |
 | `settings.set` | `settings_set` | 破 | tok | key | 可改备份与下载档位等非敏感设置：影响后续行为，故需令牌；端点/信任/代理字段桥接层拒绝（见 §5.4） |

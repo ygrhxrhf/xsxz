@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile, mkdir } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { beginLibraryRestore } from './libraryMaintenance'
+import { beginLibraryRestore, tryBeginBookMutation } from './libraryMaintenance'
 import {
   assertImportable,
   atomicWriteText,
@@ -17,6 +17,7 @@ import {
   normalizeBookHost,
   normalizeBookUrl,
   normalizeChapterUrl,
+  purgeExpiredTrash,
   purgeTrash,
   restoreFromTrash,
   setLibraryPath,
@@ -1242,6 +1243,29 @@ describe('trash（回收站）', () => {
     // 恢复结束后同一批操作恢复正常（占位没有泄漏）。
     await restoreFromTrash(items[0].name)
     expect(await bookExists('d_trash_gone')).toBe(true)
+  })
+
+  it('purgeExpiredTrash 与删除类操作互斥：占位期间不清理，释放后才清过期条目', async () => {
+    await seedBook('d_trash_expired', '过期书')
+    await deleteBook('d_trash_expired')
+    const items = await listTrash()
+    expect(items).toHaveLength(1)
+    // 把条目改名成 31 天前，模拟过期。
+    const { rename } = await import('node:fs/promises')
+    const oldName = `d_trash_expired-${Date.now() - 31 * 86_400_000}`
+    await rename(join(dir, '__trash__', items[0].name), join(dir, '__trash__', oldName))
+
+    const claim = tryBeginBookMutation()
+    expect(claim.ok).toBe(true)
+    if (!claim.ok) return
+    try {
+      await expect(purgeExpiredTrash()).rejects.toThrow('进行中')
+      expect(await listTrash()).toHaveLength(1)
+    } finally {
+      claim.release()
+    }
+    await expect(purgeExpiredTrash()).resolves.toBe(1)
+    expect(await listTrash()).toHaveLength(0)
   })
 
   it('rejects illegal trash names (path traversal)', async () => {

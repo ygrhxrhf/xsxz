@@ -85,6 +85,17 @@ function on<T>(channel: string, handler: (payload: T) => void): Unsub {
 }
 
 const api = {
+  app: {
+    /** 启动时补报窗口建成前发生的损坏 JSON 隔离提示。 */
+    corruptNotices: () =>
+      ipcRenderer.invoke('app.corruptNotices') as Promise<{
+        notices: Array<{ label: string; message: string; quarantinedTo: string | null }>
+      }>,
+    /** 运行中发生的损坏 JSON 隔离提示推送。返回退订函数。 */
+    onCorruptNotice: (
+      handler: (notice: { label: string; message: string; quarantinedTo: string | null }) => void,
+    ) => on('app.corruptNotice', handler),
+  },
   agentAudit: {
     list: (limit = 100) =>
       ipcRenderer.invoke('agentAudit.list', { limit }) as Promise<{
@@ -292,7 +303,8 @@ const api = {
       >,
     export: (bookId: string, format: 'txt' | 'epub', destDir: string) =>
       ipcRenderer.invoke('library.export', { bookId, format, destDir }) as Promise<
-        { ok: true; path: string } | { ok: false; message: string }
+        | { ok: true; path: string; exportedChapters: number; skippedChapters: number }
+        | { ok: false; message: string }
       >,
     searchInBook: (bookId: string, query: string) =>
       ipcRenderer.invoke('library.searchInBook', { bookId, query }) as Promise<

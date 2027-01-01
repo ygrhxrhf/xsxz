@@ -891,9 +891,14 @@ async function dirSizeBytes(dir: string): Promise<number> {
 /** 回收站条目保留天数：超过就由启动时的清理删掉。 */
 const TRASH_MAX_AGE_DAYS = 30
 
-/** 清掉回收站里过期的条目：回收站不是长期仓库，占的是同一块盘。 */
+/**
+ * 清掉回收站里过期的条目：回收站不是长期仓库，占的是同一块盘。
+ * 与删除/还原/清空走同一维护闸门（withBookMutation）：还原正在 rename
+ * 某条目时不并发 rm 同目录，恢复/路径切换期间同样被拒（启动清理被拒
+ * 只跳过本次，下次启动再清）。
+ */
 export async function purgeExpiredTrash(maxAgeDays = TRASH_MAX_AGE_DAYS): Promise<number> {
-  return withLibraryWrite(async () => {
+  return withBookMutation(async () => {
     const deadline = Date.now() - maxAgeDays * 86_400_000
     let entries: Dirent[]
     try {

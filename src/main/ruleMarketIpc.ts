@@ -13,7 +13,7 @@ import type {
   SyncScopePrefs,
 } from '../shared/types'
 import { atomicWriteText } from './atomicFile'
-import { readJsonWithQuarantine } from './corruptJson'
+import { quarantineCorruptFile, readJsonWithQuarantine } from './corruptJson'
 import { localRuleToMarketEntry, marketEntryToSiteRule, mergeMarketEntries, parseMarketListing } from './ruleMarket'
 import { normalizeSyncScopePrefs } from './settings'
 import {
@@ -318,10 +318,13 @@ async function writeJson(path: string, data: unknown): Promise<void> {
 
 async function readAccountFile(): Promise<AccountFile> {
   try {
-    const result = await readJsonWithQuarantine(accountPath())
+    const result = await readJsonWithQuarantine(accountPath(), '同步账号')
     if (result.status !== 'ok') return { version: FILE_VERSION, account: '', endpoint: '' }
     const raw = result.value
-    if (!raw || typeof raw !== 'object') throw new Error('bad')
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      await quarantineCorruptFile(accountPath(), undefined, {}, '同步账号')
+      return { version: FILE_VERSION, account: '', endpoint: '' }
+    }
     const source = raw as Record<string, unknown>
     return {
       version: FILE_VERSION,

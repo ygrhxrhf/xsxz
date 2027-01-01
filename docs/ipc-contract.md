@@ -19,6 +19,15 @@
 
 ---
 
+## 应用提示
+
+| 频道 | 方向 | 请求 | 响应 |
+|---|---|---|---|
+| `app.corruptNotices` | invoke | 无 | `{ notices: Array<{ label: string; message: string; quarantinedTo: string \| null }> }` |
+| `app.corruptNotice` | 主→渲染 | — | `{ label: string; message: string; quarantinedTo: string \| null }` |
+
+损坏 JSON（设置/批注/站点规则/网页标注/同步账号）被隔离保留时，主进程登记中文提示：窗口在就经 `app.corruptNotice` 推送，窗口建成前的排队提示由渲染层启动时 `app.corruptNotices` 补报；同一文件每进程只提示一次。
+
 ## 对话框
 
 | 频道 | 方向 | 请求 | 响应 |
@@ -121,7 +130,7 @@
 | `library.generateCover` | invoke | `{ bookId: string; force?: boolean }` | `{ ok: true; bookId: string; coverPath: string } \| { ok: false; code: string; message: string }` |
 | `library.pickCoverFile` | invoke | 无 | `string \| null` |
 | `library.updateChapterBody` | invoke | `{ bookId: string; chapterId: string; body: string; restoreRaw?: boolean }` | `{ ok: true } \| { ok: false; message: string }` |
-| `library.export` | invoke | `{ bookId: string; format: 'txt' \| 'epub'; destDir: string }` | `{ ok: true; path: string } \| { ok: false; message: string }` |
+| `library.export` | invoke | `{ bookId: string; format: 'txt' \| 'epub'; destDir: string }` | `{ ok: true; path: string; exportedChapters: number; skippedChapters: number } \| { ok: false; message: string }` |
 | `library.searchInBook` | invoke | `{ bookId: string; query: string }` | `{ ok: true; hits: BookSearchHit[] } \| { ok: false; message: string }` |
 | `library.audit` | invoke | `{ bookId: string; compareCatalog?: boolean }` | `{ ok: true; report: QualityReport } \| { ok: false; message: string }` |
 | `library.repairChapterBody` | invoke | `{ bookId: string; chapterId: string; body: string }` | `{ ok: true } \| { ok: false; message: string }` |
@@ -159,7 +168,7 @@
 
 `restoreRaw: true` 时用 `bodyRaw` 覆盖 `body`（清正文撤销）。
 
-`library.export` 只把已下 `ready` 章成本机 txt / epub，落到用户选的目录；先写临时文件再改名（原子导出），已就绪章节正文缺失/损坏时明确报错点名且不写文件，不静默缺章报成功。不做公网分享。目录由渲染进程先调 `dialog.openDirectory` 再传入。
+`library.export` 只把已下 `ready` 章成本机 txt / epub，落到用户选的目录；成功结果带 `exportedChapters` / `skippedChapters`，跳过未就绪章时 UI 明确告知跳过章数；先写临时文件再改名（原子导出），已就绪章节正文缺失/损坏时明确报错点名且不写文件，不静默缺章报成功。不做公网分享。目录由渲染进程先调 `dialog.openDirectory` 再传入。
 
 `library.delete` 语义（追加）：删除改为把整本书目录移入 `<libraryPath>/__trash__/<bookId>-<删除时间毫秒>`，不再直接物理删除。
 
@@ -709,6 +718,7 @@ A1.1 只冻结以上类型、频道与白名单形状；handler 与 preload 方�
 
 ```ts
 window.api = {
+  app: { corruptNotices, onCorruptNotice },
   agentAudit: { list },
   dialog: { openFile, openDirectory, openZip, saveImage },
   tts: { getPosition, setPosition, synthesize, cancel, onMediaKey, setMediaKeys },

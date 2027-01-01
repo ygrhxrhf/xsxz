@@ -703,4 +703,48 @@ describe('RealBookStage（真实书籍舞台）', () => {
     const bareRule = /^\.real-book-flip-content \{([^}]*)\}/m.exec(source)?.[1]
     expect(bareRule ?? '').not.toContain('--rb-flip-side')
   })
+
+  it('批注锚点 roving tabindex：整舞台一个 Tab 停靠点，方向键/Home/End 移焦，Enter 激活', async () => {
+    const { app, events } = await mountStage({
+      notes: [
+        note({ id: 'n-a', paragraph: 0, offset: 3 }),
+        note({ id: 'n-b', paragraph: 1, offset: 3 }),
+        note({ id: 'n-c', paragraph: 2, offset: 3 }),
+      ],
+    })
+    const anchors = () => [...document.querySelectorAll<HTMLElement>('.real-book-note-anchor, .real-book-note')]
+      .filter((el) => !el.closest('.real-book-flip-front, .real-book-flip-back, [aria-hidden="true"]'))
+    const stops = () => anchors().filter((el) => el.tabIndex === 0)
+    expect(anchors().length).toBeGreaterThanOrEqual(3)
+    expect(stops()).toHaveLength(1)
+
+    const first = stops()[0]!
+    first.focus()
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(document.activeElement).not.toBe(first)
+    expect(anchors()).toContain(document.activeElement)
+    expect(stops()).toHaveLength(1)
+    expect(stops()[0]).toBe(document.activeElement)
+
+    const second = document.activeElement as HTMLElement
+    second.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+    await nextTick()
+    const last = anchors()[anchors().length - 1]!
+    expect(document.activeElement).toBe(last)
+
+    last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(document.activeElement).toBe(anchors()[0])
+
+    const home = document.activeElement as HTMLElement
+    // Shift+方向键是换章入口，锚点上不许吞。
+    const shiftEvent = new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true })
+    home.dispatchEvent(shiftEvent)
+    expect(shiftEvent.defaultPrevented).toBe(false)
+    home.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(events.some((event) => event.type === 'edit-note')).toBe(true)
+    app.unmount()
+  })
 })

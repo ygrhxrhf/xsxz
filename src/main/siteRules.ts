@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SiteRule } from '../shared/types'
 import { atomicWriteText } from './atomicFile'
-import { readJsonWithQuarantine } from './corruptJson'
+import { quarantineCorruptFile, readJsonWithQuarantine } from './corruptJson'
 import { isSafeUserRegex } from './regexSafety'
 
 const FILE_VERSION = 1
@@ -160,8 +160,13 @@ function parseFile(raw: unknown): SiteRulesFile {
 
 async function loadFile(): Promise<SiteRulesFile> {
   try {
-    const result = await readJsonWithQuarantine(rulesPath())
+    const result = await readJsonWithQuarantine(rulesPath(), '站点规则')
     if (result.status !== 'ok') return { version: FILE_VERSION, rules: [] }
+    const value = result.value as { rules?: unknown } | null
+    if (!value || typeof value !== 'object' || Array.isArray(value) || !Array.isArray(value.rules)) {
+      await quarantineCorruptFile(rulesPath(), undefined, {}, '站点规则')
+      return { version: FILE_VERSION, rules: [] }
+    }
     return parseFile(result.value)
   } catch {
     return { version: FILE_VERSION, rules: [] }

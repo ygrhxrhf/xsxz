@@ -13,7 +13,7 @@
  * 位置真源仍是段落锚点（段落下标 + 段内偏移）：页码只是排版缓存，缩放、窗口变化、
  * 单双页切换都会让同一页码对应不同文字，所以对外只报锚点。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, ref, watch } from 'vue'
 import type { ReaderFocusMode, ReaderHandwritingFont, ReaderLineGuide, ReaderTextOrientation, ReaderTheme } from '@shared/types'
 import ReadingLineAid from './ReadingLineAid.vue'
 import { createResizeCoalescer, type ResizeCoalescer } from '../resizeCoalesce'
@@ -1233,6 +1233,73 @@ async function ensureBookFont(): Promise<void> {
   await Promise.race([fonts.ready, timeout(400)]).catch(() => {})
 }
 
+/**
+ * 批注锚点 roving tabindex（CSS 3D 回退舞台）：锚点数量 = 批注数，逐个 Tab
+ * 穿越正文不合理。整舞台只留一个 Tab 停靠点（模板里全是 -1，挂载/更新后由
+ * syncNoteAnchorTabStops 把停靠点那一个抬回 0）；方向键/Home/End 在锚点间
+ * 移焦，Enter/Space 仍是模板里的激活，鼠标点击不变。翻页/换章把焦点所在的
+ * 锚点移出 DOM 时，更新后把焦点还给停靠锚点，不丢回 body。
+ * 飞页正反面是同一页的动画副本，不进停靠序列。
+ */
+let rovingNoteAnchorId: string | null = null
+let anchorFocusBeforeUpdate = false
+
+function noteAnchorElements(): HTMLElement[] {
+  if (!hostRef.value) return []
+  return [...hostRef.value.querySelectorAll<HTMLElement>('.real-book-note-anchor, .real-book-note')]
+    .filter((el) => !el.closest('.real-book-flip-front, .real-book-flip-back, [aria-hidden="true"]'))
+}
+
+function noteAnchorKey(el: HTMLElement): string {
+  return el.dataset.noteAnchorId ? `a:${el.dataset.noteAnchorId}` : `c:${el.dataset.noteId ?? ''}`
+}
+
+function syncNoteAnchorTabStops(): HTMLElement | null {
+  const anchors = noteAnchorElements()
+  if (!anchors.length) return null
+  const target = anchors.find((el) => noteAnchorKey(el) === rovingNoteAnchorId) ?? anchors[0]!
+  rovingNoteAnchorId = noteAnchorKey(target)
+  for (const el of anchors) el.tabIndex = el === target ? 0 : -1
+  return target
+}
+
+function onNoteAnchorFocus(e: FocusEvent): void {
+  rovingNoteAnchorId = noteAnchorKey(e.currentTarget as HTMLElement)
+  syncNoteAnchorTabStops()
+}
+
+function onNoteAnchorKeydown(e: KeyboardEvent): void {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+  const dir = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1
+    : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
+  if (!dir && e.key !== 'Home' && e.key !== 'End') return
+  // 方向键在舞台层是翻页；焦点在锚点上时先归锚点导航。
+  e.preventDefault()
+  e.stopPropagation()
+  const anchors = noteAnchorElements()
+  const at = anchors.indexOf(e.currentTarget as HTMLElement)
+  const next = e.key === 'Home' ? anchors[0]
+    : e.key === 'End' ? anchors[anchors.length - 1]
+    : anchors[at + dir]
+  if (!next) return
+  rovingNoteAnchorId = noteAnchorKey(next)
+  syncNoteAnchorTabStops()
+  next.focus()
+}
+
+onBeforeUpdate(() => {
+  const active = document.activeElement
+  anchorFocusBeforeUpdate = active instanceof HTMLElement
+    && (active.classList.contains('real-book-note-anchor') || active.classList.contains('real-book-note'))
+    && !!hostRef.value?.contains(active)
+})
+
+onUpdated(() => {
+  const target = syncNoteAnchorTabStops()
+  if (anchorFocusBeforeUpdate && target && document.activeElement === document.body) target.focus()
+  anchorFocusBeforeUpdate = false
+})
+
 onMounted(() => {
   updateLayout()
   // RO 高频连发（拖边框/面板动画）合并到帧：重排分页一帧至多一次，最终尺寸不丢。
@@ -1243,6 +1310,7 @@ onMounted(() => {
   observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resizeCoalescer.schedule)
   if (observer && hostRef.value) observer.observe(hostRef.value)
   markPendingRestore()
+  void nextTick(() => syncNoteAnchorTabStops())
   // 首屏先等正文用到的分片落下来，再量断行；否则页表会先按回退字体算一版。
   void ensureBookFont().then(() => {
     fontsPrimed.value = true
@@ -1405,7 +1473,7 @@ defineExpose({
                 class="real-book-para"
                 :data-p="piece.original"
                 :class="[gutterBar ? 'reading-aid-gutter reading-aid-gutter-' + piece.original % 3 : '', { 'para-continued': piece.continued, 'sheet-para-unfocused': sheetParagraphFocus && sheetFocusAnchor >= 0 && Math.abs(piece.original - sheetFocusAnchor) > focusHalfWindow(focusMode) }]"
-              ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="0" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
+              ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="-1" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @focus="onNoteAnchorFocus" @keydown="onNoteAnchorKeydown" @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
               <figure v-else-if="piece.kind === 'image'" class="real-book-image" :style="{ height: `${piece.displayHeight}px` }">
                 <img v-if="bookImageSrc(piece.file)" :src="bookImageSrc(piece.file)" :alt="piece.caption" draggable="false" />
                 <figcaption v-if="piece.caption">{{ piece.caption }}</figcaption>
@@ -1415,10 +1483,12 @@ defineExpose({
                 :class="['real-book-note', handwritingNoteClass, { 'is-ai': piece.note.source === 'ai' }]"
                 :data-note-id="piece.note.id"
                 role="button"
-                tabindex="0"
+                tabindex="-1"
                 :aria-label="`编辑批注：${piece.note.text}`"
                 @click.stop="emit('edit-note', piece.note.id)"
                 @mouseup.stop
+                @focus="onNoteAnchorFocus"
+                @keydown="onNoteAnchorKeydown"
                 @keydown.enter.stop.prevent="emit('edit-note', piece.note.id)"
                 @keydown.space.stop.prevent="emit('edit-note', piece.note.id)"
               >
@@ -1560,7 +1630,7 @@ defineExpose({
                   class="real-book-para"
                   :data-p="piece.original"
                   :class="{ 'para-continued': piece.continued }"
-                ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="0" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
+                ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="-1" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @focus="onNoteAnchorFocus" @keydown="onNoteAnchorKeydown" @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
                 <figure v-else-if="piece.kind === 'image'" class="real-book-image" :style="{ height: `${piece.displayHeight}px` }">
                   <img v-if="bookImageSrc(piece.file)" :src="bookImageSrc(piece.file)" :alt="piece.caption" draggable="false" />
                   <figcaption v-if="piece.caption">{{ piece.caption }}</figcaption>
@@ -1570,10 +1640,12 @@ defineExpose({
                   :class="['real-book-note', handwritingNoteClass, { 'is-ai': piece.note.source === 'ai' }]"
                   :data-note-id="piece.note.id"
                   role="button"
-                  tabindex="0"
+                  tabindex="-1"
                   :aria-label="`编辑批注：${piece.note.text}`"
                   @click.stop="emit('edit-note', piece.note.id)"
                   @mouseup.stop
+                  @focus="onNoteAnchorFocus"
+                  @keydown="onNoteAnchorKeydown"
                   @keydown.enter.stop.prevent="emit('edit-note', piece.note.id)"
                   @keydown.space.stop.prevent="emit('edit-note', piece.note.id)"
                 >
@@ -1610,7 +1682,7 @@ defineExpose({
                   class="real-book-para"
                   :data-p="piece.original"
                   :class="{ 'para-continued': piece.continued }"
-                ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="0" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
+                ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="-1" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @focus="onNoteAnchorFocus" @keydown="onNoteAnchorKeydown" @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
                 <figure v-else-if="piece.kind === 'image'" class="real-book-image" :style="{ height: `${piece.displayHeight}px` }">
                   <img v-if="bookImageSrc(piece.file)" :src="bookImageSrc(piece.file)" :alt="piece.caption" draggable="false" />
                   <figcaption v-if="piece.caption">{{ piece.caption }}</figcaption>
@@ -1620,10 +1692,12 @@ defineExpose({
                   :class="['real-book-note', handwritingNoteClass, { 'is-ai': piece.note.source === 'ai' }]"
                   :data-note-id="piece.note.id"
                   role="button"
-                  tabindex="0"
+                  tabindex="-1"
                   :aria-label="`编辑批注：${piece.note.text}`"
                   @click.stop="emit('edit-note', piece.note.id)"
                   @mouseup.stop
+                  @focus="onNoteAnchorFocus"
+                  @keydown="onNoteAnchorKeydown"
                   @keydown.enter.stop.prevent="emit('edit-note', piece.note.id)"
                   @keydown.space.stop.prevent="emit('edit-note', piece.note.id)"
                 >
@@ -1679,7 +1753,7 @@ defineExpose({
                         v-if="piece.kind === 'text'"
                         class="real-book-para"
                         :data-p="piece.original"
-                      ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="0" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
+                      ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="-1" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @focus="onNoteAnchorFocus" @keydown="onNoteAnchorKeydown" @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
                       <figure v-else-if="piece.kind === 'image'" class="real-book-image" :style="{ height: `${piece.displayHeight}px` }">
                         <img v-if="bookImageSrc(piece.file)" :src="bookImageSrc(piece.file)" :alt="piece.caption" draggable="false" />
                         <figcaption v-if="piece.caption">{{ piece.caption }}</figcaption>
@@ -1712,7 +1786,7 @@ defineExpose({
                           v-if="piece.kind === 'text'"
                           class="real-book-para"
                           :data-p="piece.original"
-                        ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="0" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
+                        ><template v-for="(s, j) in piece.segs" :key="j"><span v-if="s.noteId" class="real-book-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="-1" aria-label="查看这条批注" @click.stop="emit('edit-note', s.noteId)" @mouseup.stop @focus="onNoteAnchorFocus" @keydown="onNoteAnchorKeydown" @keydown.enter.stop.prevent="emit('edit-note', s.noteId)" @keydown.space.stop.prevent="emit('edit-note', s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template></p>
                         <figure v-else-if="piece.kind === 'image'" class="real-book-image" :style="{ height: `${piece.displayHeight}px` }">
                           <img v-if="bookImageSrc(piece.file)" :src="bookImageSrc(piece.file)" :alt="piece.caption" draggable="false" />
                           <figcaption v-if="piece.caption">{{ piece.caption }}</figcaption>
