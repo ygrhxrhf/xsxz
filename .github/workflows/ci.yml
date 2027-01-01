@@ -46,6 +46,8 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
+      - run: npm run lint:ratchet
+      - run: node scripts/third-party-notices.mjs --check
       - name: fetch base branch for format diff
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags origin +refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}
@@ -75,3 +77,33 @@ jobs:
           path: .multi-agent/e2e-artifacts/
           if-no-files-found: ignore
           retention-days: 7
+
+  # Windows 打包冒烟：electron-builder --dir 真打一遍，校验可执行文件与许可文件在包里。
+  # 不签名、不做安装器，只防「CI 全绿但包打不出来/缺文件」。
+  pack:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: ensure electron dist
+        run: node node_modules/electron/install.js
+        env:
+          ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+      - run: npm run pack
+      - name: verify packaged artifacts
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse release -Filter '小说浏览器.exe' | Select-Object -First 1
+          if (-not $exe) { throw '小说浏览器.exe not found under release/' }
+          Write-Host "exe: $($exe.FullName) ($($exe.Length) bytes)"
+          $asar = Get-ChildItem -Recurse release -Filter 'app.asar' | Select-Object -First 1
+          if (-not $asar) { throw 'app.asar not found under release/' }
+          Write-Host "asar: $($asar.FullName) ($($asar.Length) bytes)"
+          $notices = Get-ChildItem -Recurse release -Filter 'THIRD-PARTY-NOTICES.md' | Select-Object -First 1
+          if (-not $notices) { throw 'THIRD-PARTY-NOTICES.md not found in package' }
+          Write-Host "notices: $($notices.FullName)"
