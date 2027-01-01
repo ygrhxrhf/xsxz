@@ -86,6 +86,33 @@ export interface RealBookStagePaginationDeps {
 }
 
 /**
+ * 连排换章落位锚点：比例 0/1 是「当前章首/末」，不是合并书首/末页。
+ *
+ * 合并段落含窗口内全部章，applyRestore 按比例落到合并书第 0 页会停在
+ * 窗口第一章章首，回报的锚点 chapterId 还是上一章——父层会误判成读者
+ * 翻回上一章。比例恰为两端时改按当前章首/末段锚点落位；中间比例
+ * （进度恢复等）不接管，沿用页表比例。
+ */
+export function continuousRestoreAnchor(
+  win: RealBookWindow | null,
+  currentChapterId: string,
+  ratio: number,
+): RealBookAnchor | null {
+  if (!win || !Number.isFinite(ratio) || (ratio > 0 && ratio < 1)) return null
+  const chapter = win.chapters.find((c) => c.meta.id === currentChapterId)
+  if (!chapter || chapter.total <= 0) return null
+  if (ratio <= 0) {
+    return { paragraph: chapter.paragraphIndexes[0] ?? 0, offset: 0, chapterId: currentChapterId }
+  }
+  const last = chapter.total - 1
+  return {
+    paragraph: chapter.paragraphIndexes[last] ?? last,
+    offset: chapter.paragraphs[last]?.length ?? 0,
+    chapterId: currentChapterId,
+  }
+}
+
+/**
  * 分页域：三条排版路径（参考站横排 / 竖排 / CSS 惰性分页器）、落位与锚点。
  *
  * 从 RealBookStage.vue 整块搬出来；版面、量测容器与连排换算由舞台注入，
@@ -183,6 +210,11 @@ export function useRealBookStagePagination(deps: RealBookStagePaginationDeps) {
     pendingRestore = false
     if (props.startAnchor) {
       goToAnchor(props.startAnchor)
+      return
+    }
+    const continuousAnchor = continuousRestoreAnchor(continuousWindow.value, props.currentChapterId, props.startRatio)
+    if (continuousAnchor) {
+      goToAnchor(continuousAnchor)
       return
     }
     if (props.startRatio > 0) {

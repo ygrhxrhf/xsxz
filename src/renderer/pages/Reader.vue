@@ -1902,10 +1902,15 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
           realBookBatchStart.value = Math.max(0, realBookParagraphTexts.value.length - REALBOOK_BATCH_SIZE)
         }
         // 分页渲染层的恢复走页表：先把锚点交给舞台，页表重排后自行落位。
+        // 比例 0 显式给章首锚点（带 chapterId）：连排窗口装配后合并段落含
+        // 前后章，只靠比例落位会停在合并书首（上一章），回报的陈旧锚点
+        // 还会把 currentChapter 路由回去。锚点落位等页表含这一段才执行。
         realBookRestoreAnchor.value = pendingRealBookAnchor.value
           ?? (progress && progress.paragraphIndex !== undefined
             ? { paragraph: progress.paragraphIndex, offset: progress.paragraphOffset ?? 0, chapterId: progress.chapterId }
-            : null)
+            : scrollRatio <= 0
+              ? { paragraph: 0, offset: 0, chapterId: ch.id }
+              : null)
         pendingRealBookAnchor.value = null
         realBookRestoreToken.value += 1
       } else if (pendingScrollPara >= 0) {

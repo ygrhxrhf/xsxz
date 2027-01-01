@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 横排长章换章陈旧锚点竞态修复（2027-01-02，分支 fix/realbook-stale-anchor-route-20270102，基线 8c0799e，服务器 3，未推送）
+
+- 根因确认：分批超长章批尾=章末翻页 nextChapter→openChapter(短章,0)，短章不分批使连排激活；舞台重排落位前回报上一章旧页锚点，onRealBookAnchorUpdate 把 currentChapter 路由回第一章，watch 重置 realBookBatchStart=0，批次打回第一批（诊断 round-0 start:0/anchor:35 与代码链一致）。另发现落位本身靠比例不可靠：连排窗口未装配时 applyRestore 落合并书首。
+- 修复三件：①readerPagedStage 锚点路由守卫——外部换章后、舞台回报新章锚点落位前抑制异章路由（同步 watch 设防；锚点路由自身换章不抑制，快速连跨不受影响；30 秒超时放行防空章/用户已翻走时永久冻结；失同步 fail-safe）。②openChapter 比例 0 显式给带 chapterId 的章首锚点，舞台等页表含该段再落位。③realBookStagePagination 连排比例 0/1 按当前章首/末段锚点落位，不落合并书首/末页。
+- 回归测试 14 项（守卫 10 + 落位 4，修复前 11 项红）：陈旧锚点不路由、落位后往前/往回跨章、快速连跨两章、搜索跳转、超时放行、令牌失效、失同步抑制、NaN。
+- 独立对抗审查 P1×3/P2×5/P3×3，报告 `.multi-agent/review-stale-anchor.md`；已修永久抑制/令牌残留/fail-open/NaN，未修项有理由（ABA 同步 emit 无在途队列、竖排迁窗既有防滑回、连排窗口整章装配）。审查修复首版 5 秒超时被 e2e 证伪（落位窗口内放行陈旧锚点，横排复现 16/18），改 30 秒 + 显式章首锚点后落位正确（第二章 anchor:0 page:154）。
+- 验证（服务器 3 顺序跑）：typecheck 0（13.0s）、lint 棘轮 0 error/144 warning 持平、FORMAT_BASE=8c0799e format:changed 通过（5 文件）、build 0（12.3s）、全量 test 313 文件/3203 项全过（78.2s）、竖排长章 e2e 12/12（3.9s）、横排长章 e2e 连跑两次均 18/18（153.7s/151.9s）。修复前横排稳定 16/18。
+- 边界：Windows 真机未验；竖排连排跨章无 e2e（单测+竖排长章 e2e 覆盖）；守卫接线时序靠 e2e 覆盖、纯函数单测不测 sync watch；落位锚点永不来时跨章路由最长延迟 30 秒。下一步：xsxz 旁聊推送开 PR（必需检查 test+hold-labels+e2e），本分支未推送、未动 GitHub。
+
 ## 第六批体验与透明度打磨（2027-01-02，分支 polish/batch6-experience-20270102，基线 343717a，未推送）
 
 - 五项完成：图片段 TTS 读图注、RealBookStage 批注锚点+卡片 roving tabindex、损坏 JSON 隔离中文提示（五类+形状损坏）、导出跳过章数透明化、删 proxy 死分支+purgeExpiredTrash 维护闸门。独立审查 P1×1/P2×3 已修复（9999a77），报告 `.multi-agent/review-batch6.md`；P3 部分未修（见计划断点记录）。
