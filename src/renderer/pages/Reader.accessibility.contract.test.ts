@@ -28,7 +28,7 @@ Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { value: () => {}
 
 afterEach(() => { document.body.innerHTML = '' })
 
-function installReaderApi() {
+function installReaderApi(body = '第一段。\n\n第二段。', annotations: unknown[] = []) {
   const chapters = [
     { id: 'c1', index: 1, title: '第一章', file: '0001.json', status: 'ready' as const },
   ]
@@ -36,11 +36,11 @@ function installReaderApi() {
   Object.defineProperty(window, 'api', { configurable: true, value: {
     library: {
       get: async () => ({ book }),
-      readChapter: async () => ({ chapter: { title: '第一章', body: '第一段。\n\n第二段。', status: 'ready' } }),
+      readChapter: async () => ({ chapter: { title: '第一章', body, status: 'ready' } }),
       setProgress: async () => ({ ok: true }),
     },
     settings: { get: async () => ({ reader: { fontSize: 18, lineHeight: 1.8, theme: 'paper', fontFamily: 'serif', contentWidth: 'medium', paragraphSpacing: 'normal', paragraphIndent: true, focusMode: 'off', readingMode: 'scroll', bookView: 'classic' }, tts: { rate: 1, autoNextChapter: true }, baseUrl: '' }), set: async () => ({}) },
-    annotations: { list: async () => ({ ok: true, items: [] }) },
+    annotations: { list: async () => ({ ok: true, items: annotations }) },
     download: { onProgress: () => () => {} },
     ai: { onChunk: () => () => {}, onStage: () => () => {}, onExternalSources: () => () => {}, onBudget: () => () => {}, onDone: () => () => {}, getMaterialCoverage: async () => ({ ok: true, coverage: null }), getUsage: async () => ({ ok: true, usage: { calls: 0 } }), chapterFinished: async () => ({ ok: false, message: '测试桩：不追剧' }) },
   } })
@@ -531,5 +531,77 @@ describe('Reader U1.6 净化与工具常显两个持久开关', () => {
     expect(collapse.indexOf('revealToolsForDownload()')).toBeLessThan(collapse.indexOf('revealToolsForPreference()'))
     // 保存失败沿用既有句子，不新增、不阻断翻页。
     expect(source).toContain('阅读设置保存失败，重启后可能无法保留。')
+  })
+})
+
+describe('Reader 体检第五批无障碍：经典模式 Tab 停靠点收敛', () => {
+  function installSpeech() {
+    class MockUtterance { rate = 1; lang = ''; onend: (() => void) | null = null; onerror: (() => void) | null = null; constructor(readonly text: string) {} }
+    const speechSynthesis = { cancel() {}, speak() {}, pause() {}, resume() {} }
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: speechSynthesis })
+    Object.defineProperty(globalThis, 'speechSynthesis', { configurable: true, value: speechSynthesis })
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', { configurable: true, value: MockUtterance })
+    Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', { configurable: true, value: MockUtterance })
+  }
+
+  async function mountReader() {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({ render: () => h(NMessageProvider, null, { default: () => h(Reader, { bookId: 'book-1' }) }) })
+    app.mount(host)
+    await nextTick(); await nextTick(); await new Promise((resolve) => setTimeout(resolve, 0))
+    return app
+  }
+
+  it('整章段落朗读按钮只留一个 Tab 停靠点，↑↓/Home/End 逐段移动焦点', async () => {
+    installSpeech()
+    const body = Array.from({ length: 30 }, (_, i) => `第${i + 1}段。`).join('\n\n')
+    installReaderApi(body)
+    const app = await mountReader()
+    const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('.reader-content .para-tts-start')]
+    expect(buttons().length).toBeGreaterThan(2)
+    // roving：恰好一个 tabindex=0，其余 -1，Tab 不再逐段停靠。
+    expect(buttons().filter((b) => b.tabIndex === 0)).toHaveLength(1)
+    expect(buttons().filter((b) => b.tabIndex === -1)).toHaveLength(buttons().length - 1)
+    const first = buttons().find((b) => b.tabIndex === 0)!
+    first.focus()
+    expect(document.activeElement).toBe(first)
+    const down = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+    first.dispatchEvent(down)
+    await nextTick()
+    expect(down.defaultPrevented).toBe(true)
+    const second = buttons()[buttons().indexOf(first) + 1]!
+    expect(document.activeElement).toBe(second)
+    // roving 跟随焦点：停靠点移到当前段，Tab 回来落在这一段。
+    expect(second.tabIndex).toBe(0)
+    expect(first.tabIndex).toBe(-1)
+    second.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(document.activeElement).toBe(first)
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(document.activeElement).toBe(buttons()[buttons().length - 1])
+    ;(document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(document.activeElement).toBe(buttons()[0])
+    app.unmount()
+  })
+
+  it('批注锚点与角标退出 Tab 序，段下批注卡片保留唯一停靠点', async () => {
+    installSpeech()
+    installReaderApi('第一段。\n\n第二段。', [{
+      id: 'a1', bookId: 'book-1', chapterId: 'c1', kind: 'highlight',
+      start: 0, end: 3, excerpt: '第一段', note: '记一笔', noteSource: 'user',
+      createdAt: '2026-10-16T00:00:00.000Z',
+    }])
+    const app = await mountReader()
+    const anchor = document.querySelector<HTMLElement>('.reader-content .classic-note-anchor')
+    const badge = document.querySelector<HTMLButtonElement>('.reader-content .classic-para-note-badge')
+    const card = document.querySelector<HTMLElement>('.reader-content .classic-inline-note')
+    expect(anchor?.tabIndex).toBe(-1)
+    expect(badge?.tabIndex).toBe(-1)
+    expect(card?.tabIndex).toBe(0)
+    expect(card?.getAttribute('aria-label')).toContain('记一笔')
+    app.unmount()
   })
 })

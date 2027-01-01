@@ -10,6 +10,7 @@
  * 语义缩放（缩得很小时自动隐藏文字只留色块）、整屏查看（Esc 退出）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { createResizeCoalescer, type ResizeCoalescer } from '../resizeCoalesce'
 import {
   flattenVisibleNodes,
   mindmapAnchor,
@@ -787,6 +788,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onThemeEscape, true)
   viewport.value?.removeEventListener('wheel', onWheel)
   resizeObserver?.disconnect()
+  resizeCoalescer?.cancel()
   if (settleTimer) clearTimeout(settleTimer)
   document.documentElement.style.overflow = ''
 })
@@ -795,6 +797,7 @@ onBeforeUnmount(() => {
 // 画布元素只在有章节树时才渲染，树可能晚于挂载到达（或中途被清空再出现），
 // 所以不能只在 onMounted 绑定一次：用函数式 ref，元素出现时绑定、替换/消失时解绑。
 let resizeObserver: ResizeObserver | null = null
+let resizeCoalescer: ResizeCoalescer | null = null
 
 function setViewport(el: unknown): void {
   const next = el instanceof HTMLElement ? el : null
@@ -802,11 +805,14 @@ function setViewport(el: unknown): void {
   if (previous === next) return
   previous?.removeEventListener('wheel', onWheel)
   resizeObserver?.disconnect()
+  resizeCoalescer?.cancel()
+  resizeCoalescer = null
   viewport.value = next
   if (next) {
     next.addEventListener('wheel', onWheel, { passive: false })
     if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => { applyAutoView() })
+      resizeCoalescer = createResizeCoalescer(() => { applyAutoView() })
+      resizeObserver = new ResizeObserver(resizeCoalescer.schedule)
       resizeObserver.observe(next)
     }
     void nextTick(applyAutoView)

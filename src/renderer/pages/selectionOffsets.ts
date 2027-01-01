@@ -34,10 +34,16 @@ export function selectionRangeOffsets(
   if (!startP || !endP) return null
 
   const localOffsetIn = (p: Element, container: Node, off: number): number | null => {
+    // 图片段的图注/占位文案不在规范化正文的对应偏移上（正文里是 [图] 标记），
+    // 选区端点落在图片块内无法映射坐标，整条选区作废；跨图片段的选区端点在
+    // 前后文本段，靠段落下标表换算，不受影响。
+    const containerEl = container.nodeType === Node.TEXT_NODE ? container.parentElement : (container as Element)
+    if (containerEl?.closest('.classic-chapter-image')) return null
     let acc = 0
     const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT)
     while (walker.nextNode()) {
       const n = walker.currentNode
+      if ((n as Text).parentElement?.closest('.classic-chapter-image')) continue
       if (n === container) return acc + off
       acc += n.textContent?.length ?? 0
     }

@@ -4,6 +4,7 @@ import { buildPageTexturePlan, drawPageTexture, type RealBookTexturePage, type R
 import { compareSelectionPoints, orderSelection, verticalCaretAt, verticalSelectionText, type CrossSelectionRange, type VerticalSelectionPoint } from './realBookCrossSelection'
 import { verticalPageInteraction } from './realBookTextLayer'
 import RealBookVerticalTextLayer from './RealBookVerticalTextLayer.vue'
+import { createResizeCoalescer } from '../resizeCoalesce'
 
 const props = defineProps<{
   pages: { side: 'left' | 'right'; page: RealBookTexturePage | null }[]
@@ -84,9 +85,10 @@ watch(overlay, (el, _old, onCleanup) => {
   const resize = () => { displayScale.value = el.getBoundingClientRect().width / (props.styleOptions.pageWidth ?? 640) }
   resize()
   if (typeof ResizeObserver === 'undefined') return
-  const observer = new ResizeObserver(resize)
+  const coalescer = createResizeCoalescer(resize)
+  const observer = new ResizeObserver(coalescer.schedule)
   observer.observe(el)
-  onCleanup(() => observer.disconnect())
+  onCleanup(() => { observer.disconnect(); coalescer.cancel() })
 }, { flush: 'post' })
 watch(() => props.styleOptions.pageWidth, () => {
   if (overlay.value) displayScale.value = overlay.value.getBoundingClientRect().width / (props.styleOptions.pageWidth ?? 640)

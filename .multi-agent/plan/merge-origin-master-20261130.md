@@ -1,5 +1,7 @@
 # 合并 origin/master（2026-11-30）
 
+> 计划分层：历史归档
+
 ## 持久目标
 在不丢失本地已提交与未提交功能的前提下，将 GitHub origin/master 合入本地 master；不推送。
 

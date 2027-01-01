@@ -18,12 +18,17 @@ import { writeRealBookRenderer, type RealBookRenderer } from './realBookRenderer
 import { DEFAULT_ZOOM } from './realBookWebGLModel'
 import {
   buildRealBookWindow,
+  preloadWithinByteBudget,
+  realBookPreloadGroups,
+  REALBOOK_WINDOW_MAX_BODY_BYTES,
+  utf8ByteLength,
   type RealBookWindowChapter,
   type RealBookWindow,
   mergedWindowParagraphs,
 } from './realBookWindow'
 import { splitIntoParagraphs } from './useTts'
 import { decorateText } from '@shared/paragraphSearch'
+import { chapterImageSrc, parseChapterImage } from '@shared/chapterImages'
 import {
   type ChapterMeta,
   type ReadingProgress,
@@ -64,6 +69,8 @@ export type RealBookStageHandle = {
 
 export interface ReaderPagedStageDeps {
   book: Ref<Book | null>
+  /** chapterBody 所属书 id 快照（换书过渡期与 book 不一致，图片 src 按它拼）。 */
+  chapterBookId: Ref<string>
   chapters: Ref<ChapterMeta[]>
   currentChapter: Ref<ChapterMeta | null>
   chapterBody: Ref<string>
@@ -105,6 +112,7 @@ export interface ReaderPagedStageDeps {
 export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
   const {
     book,
+    chapterBookId,
     chapters,
     currentChapter,
     chapterBody,
@@ -141,11 +149,29 @@ export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
     scrollToRatio,
   } = deps
 
+  /**
+   * 经典模式图片段的视图模型：整段是 `[图]…` 标记时给图，模板渲染 <img> 而非字面标记。
+   * 与真实书籍共用 parseChapterImage + spbf-image 协议；src 过白名单才拼，
+   * 不合规为空串走占位。段落下标/segs 不变，窗口化、批注、进度锚点坐标都不动。
+   */
+  const classicImageOf = (text: string) => {
+    const image = parseChapterImage(text)
+    if (!image) return null
+    return {
+      src: chapterImageSrc(chapterBookId.value, image.file),
+      width: image.width,
+      height: image.height,
+      caption: image.caption,
+    }
+  }
+
   /** 当前章各段的渲染切片：叠加搜索命中与划线 */
   // 只算「已渲染」的那一段窗口：分批渲染下可见段最多 renderedCount 段，
   // 对整章（可能上万段）预先生成装饰片段会在打开章节时白算大半个章节。
   // 可见下标本身升序，用二分边界切片；下标保持原文坐标。
-  const renderedParas = computed<Array<{ index: number; segs: NoteTextPart[] }>>(() => {
+  const renderedParas = computed<
+    Array<{ index: number; segs: NoteTextPart[]; image: ReturnType<typeof classicImageOf> }>
+  >(() => {
     const count = Math.min(renderedCount.value, paras.value.length)
     const start = renderWindowStart.value
     const q = searchQuery.value.trim()
@@ -154,15 +180,18 @@ export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
     const noteMarks = inlineNoteMarks.value
     const indexes = visibleIndexesInRange(visibleParaIndexes.value, start, count)
     if (!searchingNow && highlights.length === 0 && noteMarks.size === 0) {
-      return indexes.map((index) => ({ index, segs: decorateText(paras.value[index] ?? '', '', []) }))
+      return indexes.map((index) => {
+        const text = paras.value[index] ?? ''
+        return { index, segs: decorateText(text, '', []), image: classicImageOf(text) }
+      })
     }
     const starts = paraNormStarts.value
     const large = paras.value.length > 2000
-    const out: Array<{ index: number; segs: NoteTextPart[] }> = []
+    const out: Array<{ index: number; segs: NoteTextPart[]; image: ReturnType<typeof classicImageOf> }> = []
     for (const i of indexes) {
       const text = paras.value[i]!
       if (searchingNow && large && Math.abs(i - searchHighlightCenter.value) > 80) {
-        out.push({ index: i, segs: decorateText(text, '', []) })
+        out.push({ index: i, segs: decorateText(text, '', []), image: classicImageOf(text) })
         continue
       }
       const base = starts[i] ?? 0
@@ -171,6 +200,7 @@ export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
       out.push({
         index: i,
         segs: decorateTextWithNotes(text, searchingNow ? q : '', localHl, noteMarks.get(i) ?? []),
+        image: classicImageOf(text),
       })
     }
     return out
@@ -385,6 +415,8 @@ export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
   /** 窗口内各章的段落输入：正文 + 过滤站点尾巴后的可见段落（段落号相对该章自身正文）。 */
   interface ChapterParaInput {
     body: string
+    /** 整章正文 UTF-8 字节：连排预载/窗口的字节预算按它算。 */
+    bodyBytes: number
     paragraphs: string[]
     paragraphIndexes: number[]
   }
@@ -402,7 +434,12 @@ export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
     for (let i = 0; i < list.length; i += 1) {
       if (!isSiteTailParagraph(list[i])) visible.push(i)
     }
-    return { body, paragraphs: visible.map((i) => list[i] ?? ''), paragraphIndexes: visible }
+    return {
+      body,
+      bodyBytes: utf8ByteLength(body),
+      paragraphs: visible.map((i) => list[i] ?? ''),
+      paragraphIndexes: visible,
+    }
   }
 
   const supportsRealBookWindow = computed(
@@ -503,33 +540,29 @@ export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
     const currentBody = chapterBody.value
     const bodyChanged = inputs.get(current.id)?.body !== currentBody
     inputs.set(current.id, paraInputForBody(currentBody))
-    // 只预读紧邻的连续 ready 章，避免越过断章读取。
-    const idx = catalog.findIndex((c) => c.id === current.id)
-    const radius = 30
-    const candidates: typeof catalog = []
-    for (const direction of [-1, 1]) {
-      for (
-        let i = idx + direction, count = 0;
-        i >= 0 && i < catalog.length && count < radius;
-        i += direction, count++
-      ) {
-        const candidate = catalog[i]!
-        if (candidate.status !== 'ready') break
-        candidates.push(candidate)
-      }
-    }
-    await Promise.all(
-      candidates
-        .filter((c) => c.status === 'ready' && !inputs.has(c.id))
-        .map(async (c) => {
-          try {
-            const { chapter } = await window.api.library.readChapter(bookId, c.id)
-            if (chapter && chapter.status === 'ready' && chapter.body) inputs.set(c.id, paraInputForBody(chapter.body))
-          } catch {
-            // 正文读取失败时在该章收住窗口。
-          }
-        }),
-    )
+    // 只预读紧邻的连续 ready 章（前后各 30 章封顶），并按正文字节预算收住：
+    // 前向近→远、再后向近→远小批读，超预算的远章不发 readChapter，
+    // 已缓存的远章超预算立即淘汰；当前章永远保留。翻页/锚点只看装配好的
+    // 窗口，预算只决定窗口能伸多远，不改变窗口内的落位。
+    const { evictIds } = await preloadWithinByteBudget(realBookPreloadGroups(catalog, current.id), {
+      budgetBytes: REALBOOK_WINDOW_MAX_BODY_BYTES,
+      reservedBytes: inputs.get(current.id)?.bodyBytes ?? 0,
+      cachedBytes: (meta) => inputs.get(meta.id)?.bodyBytes,
+      load: async (meta) => {
+        try {
+          const { chapter } = await window.api.library.readChapter(bookId, meta.id)
+          if (!chapter || chapter.status !== 'ready' || !chapter.body) return undefined
+          const input = paraInputForBody(chapter.body)
+          inputs.set(meta.id, input)
+          return input.bodyBytes
+        } catch {
+          // 正文读取失败时在该章收住窗口。
+          return undefined
+        }
+      },
+      shouldStop: () => epoch !== realBookWindowEpoch,
+    })
+    for (const id of evictIds) inputs.delete(id)
     if (
       epoch !== realBookWindowEpoch ||
       !supportsRealBookWindow.value ||
@@ -545,11 +578,12 @@ export function useReaderPagedStage(deps: ReaderPagedStageDeps) {
       (meta) => {
         const input = inputs.get(meta.id)
         return input
-          ? { paragraphs: input.paragraphs, paragraphIndexes: input.paragraphIndexes }
+          ? { paragraphs: input.paragraphs, paragraphIndexes: input.paragraphIndexes, bodyBytes: input.bodyBytes }
           : { paragraphs: [], paragraphIndexes: [] }
       },
       {
         maxParagraphs: 2600,
+        maxBodyBytes: REALBOOK_WINDOW_MAX_BODY_BYTES,
         bodyAvailable: (meta) => meta.id === current.id || inputs.has(meta.id),
       },
     )

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { createResizeCoalescer, type ResizeCoalescer } from '../resizeCoalesce'
 import { NButton, NDrawer, NDrawerContent, NInputNumber, NProgress, NTag, useMessage } from 'naive-ui'
 import { DEFAULT_WEB_READING_PREFS } from '@shared/types'
 import type { BrowseFindResult, BrowseReadingPage, BrowseState } from '@shared/types'
@@ -212,6 +213,7 @@ const readingProgressLabel = computed(() => {
 watch(findOpen, (open) => { if (open) void nextTick(() => findInput.value?.focus()) })
 const slot = ref<HTMLElement | null>(null)
 let ro: ResizeObserver | null = null
+let boundsCoalescer: ResizeCoalescer | null = null
 const unsubs: Array<() => void> = []
 
 const adFilterEnabled = ref(true)
@@ -305,7 +307,9 @@ function editCurrentSiteRule() {
 
 /** 窗口尺寸变化：网页视图重算边界，阅读模式重算页码。 */
 function onWindowResize() {
-  reportBounds()
+  // 窗口 resize 与 RO 同帧连发：bounds 上报合并到帧，最终尺寸不丢。
+  if (boundsCoalescer) boundsCoalescer.schedule()
+  else reportBounds()
   if (!readingPage.value) return
   measureColumnsFit()
   syncReadingPage()
@@ -690,7 +694,8 @@ function onSubmit(e: Event) {
 onMounted(async () => {
   await nextTick()
   reportBounds()
-  ro = new ResizeObserver(() => reportBounds())
+  boundsCoalescer = createResizeCoalescer(reportBounds)
+  ro = new ResizeObserver(boundsCoalescer.schedule)
   if (slot.value) ro.observe(slot.value)
   window.addEventListener('resize', onWindowResize)
   window.addEventListener('keydown', onKeydown)
@@ -753,6 +758,8 @@ onMounted(async () => {
 
 onUnmounted(() => {
   ro?.disconnect()
+  boundsCoalescer?.cancel()
+  boundsCoalescer = null
   window.removeEventListener('resize', onWindowResize)
   window.removeEventListener('keydown', onKeydown)
   if (hideCountTimer) clearInterval(hideCountTimer)

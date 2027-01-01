@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createApp, h, KeepAlive, nextTick, ref } from 'vue'
+import { createApp, h, KeepAlive, nextTick, reactive, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RealBookTexturePage } from './realBookTexture'
 
@@ -250,6 +250,82 @@ describe('RealBookWebGLStage', () => {
     tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await nextTick()
     expect(clicked).toEqual(['n1'])
+    app.unmount()
+  })
+
+  it('无障碍：正文层不整层 aria-hidden，批注按钮可聚焦且正文可被读屏感知', async () => {
+    const page: RealBookTexturePage = {
+      pageNumber: 2,
+      chapterTitle: '第一章',
+      items: [
+        {
+          kind: 'text', text: '测试段落', originalIndex: 0, start: 0, end: 4,
+          continued: false, lines: [{ start: 0, end: 4 }], highlights: [], noteMarks: [],
+        },
+        {
+          kind: 'note',
+          note: {
+            id: 'n1', paragraph: 0, offset: 4, text: '这是一条批注', source: 'user',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          height: 80, continued: false, continues: false, lines: [], textColor: 'default',
+        },
+      ],
+    }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(RealBookWebGLStage, { leftPage: page, rightPage: null, flipFrontPage: null, flipBackPage: null }),
+    })
+    app.mount(host)
+    await nextTick()
+    // 整层不再 aria-hidden：透明文本层就是读屏的正文替代。
+    expect(document.querySelector('.real-book-webgl-hit')?.getAttribute('aria-hidden')).toBeNull()
+    const group = document.querySelector('[role="group"][aria-label="左页正文"]')
+    expect(group?.textContent).toContain('测试段落')
+    // 不变量：aria-hidden 容器内不得有可聚焦元素（批注按钮曾中招）。
+    const focusable = [...document.querySelectorAll<HTMLElement>('button, [href], input, [tabindex]:not([tabindex="-1"])')]
+    expect(focusable.length).toBeGreaterThan(0)
+    for (const el of focusable) {
+      expect(el.closest('[aria-hidden="true"]')).toBeNull()
+    }
+    const tab = document.querySelector<HTMLButtonElement>('.real-book-note-tab.is-left')
+    expect(tab?.getAttribute('aria-label')).toContain('查看批注')
+    tab?.focus()
+    expect(document.activeElement).toBe(tab)
+    app.unmount()
+  })
+
+  it('翻页后焦点恢复：旧批注按钮消失时落到新页批注按钮/舞台容器，不丢回 body', async () => {
+    const pageWithNote = (id: string): RealBookTexturePage => ({
+      pageNumber: 2,
+      chapterTitle: '第一章',
+      items: [{
+        kind: 'note',
+        note: { id, paragraph: 0, offset: 0, text: `批注${id}`, source: 'user', createdAt: '2026-01-01T00:00:00.000Z' },
+        height: 80, continued: false, continues: false, lines: [], textColor: 'default',
+      }],
+    })
+    const state = reactive({ leftPage: pageWithNote('n1') as RealBookTexturePage | null, turned: 0 })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h(RealBookWebGLStage, { leftPage: state.leftPage, rightPage: null, turned: state.turned }),
+    })
+    app.mount(host)
+    await nextTick()
+    const tab = document.querySelector<HTMLButtonElement>('.real-book-note-tab.is-left')!
+    tab.focus()
+    expect(document.activeElement).toBe(tab)
+    state.leftPage = pageWithNote('n2')
+    state.turned = 1
+    await nextTick(); await nextTick()
+    const newTab = document.querySelector<HTMLButtonElement>('.real-book-note-tab.is-left')!
+    expect(document.activeElement).toBe(newTab)
+    state.leftPage = { pageNumber: 4, chapterTitle: '第一章', items: [] }
+    state.turned = 2
+    await nextTick(); await nextTick()
+    expect(document.activeElement).toBe(document.querySelector('.real-book-webgl-stage'))
     app.unmount()
   })
 

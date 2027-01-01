@@ -1,5 +1,7 @@
 # 计划：阅读 agent P0 —— 阅读坐标、防剧透围栏与工具上下文
 
+> 计划分层：历史归档
+
 > 承接 2026-12-28 阅读 agent 调研结论的 P0 第一批：先让 agent 知道「读者正在哪一段」，
 > 并在 `recallScope='progress'` 时把取数边界从「整章」细化到「当前阅读坐标」，
 > 同时给 `read_chapter` 补分页、新增 `read_around`，修掉 `list_chapters` 逐章读正文与上下文无上限的问题。

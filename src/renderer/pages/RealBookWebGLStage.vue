@@ -7,7 +7,8 @@
  * 拖页与开合都由 BookModel 自己推进，落定后再把新叶序号回报给父层。
  * 保留 CSS 3D 舞台作为回退，因此本组件不接管任何 Reader 级状态。
  */
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
+import { createResizeCoalescer, type ResizeCoalescer } from '../resizeCoalesce'
 import { PAGE_TEXTURE_HEIGHT, PAGE_TEXTURE_WIDTH, buildPageTexturePlan, wrapTextureText, type PageTextureLine, type PageTexturePlan, type RealBookTexturePage, type RealBookTextureStyle, type RealBookTextureTextItem } from './realBookTexture'
 import { imageBlockLayout, type PageImageLayout, type PageTextRun } from './realBookBlocks'
 import type { RealBookSceneFlip, RealBookWebGLScene } from './realBookWebGLScene'
@@ -163,6 +164,7 @@ const flipTextRef = ref<HTMLElement | null>(null)
 const unsupported = ref(false)
 let scene: RealBookWebGLScene | null = null
 let resizeObserver: ResizeObserver | null = null
+let resizeCoalescer: ResizeCoalescer | null = null
 let hitRaf = 0
 let mounted = true
 let keydownListener: ((e: KeyboardEvent) => void) | undefined
@@ -1694,12 +1696,14 @@ onMounted(async () => {
     ;(window as unknown as Record<string, unknown>).__rbSceneProbeAll = () => scene?.probeFlipState() ?? []
     ;(window as unknown as Record<string, unknown>).__rbBookProbe = () =>
       scene ? { ...scene.probeBook(), queuedTurns: turnQueue.length } : null
-    resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+    // RO 连发合并到帧：投影/命中层/文本层一帧至多重算一次，最终尺寸不丢。
+    resizeCoalescer = createResizeCoalescer(() => {
       scene?.resize()
       updateHitRect()
       updateTextLayer()
       wakeHitLoop()
     })
+    resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resizeCoalescer.schedule)
     if (hostRef.value) resizeObserver?.observe(hostRef.value)
     // 首帧：先把投影算出来，命中层/文本层才有位置。
     scene.setActive(activeNow())
@@ -1796,6 +1800,34 @@ watch(() => props.active, (active) => {
   applyActive(active && keptActive)
 }, { immediate: true })
 
+// 翻页焦点恢复：焦点在批注按钮上时翻页，旧按钮卸载/隐藏会把焦点丢回 body，
+// 键盘用户下一 Tab 从页首重来。换页前记下焦点是否在舞台内，落位后恢复到
+// 新页第一个可见批注按钮，没有批注则回舞台容器。
+const elementVisible = (el: HTMLElement): boolean => {
+  for (let node: HTMLElement | null = el; node && node !== hostRef.value; node = node.parentElement) {
+    const style = getComputedStyle(node)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+  }
+  return true
+}
+watch(
+  () => [props.turned, props.leftPage, props.rightPage] as const,
+  () => {
+    const host = hostRef.value
+    const active = document.activeElement
+    if (!host || !(active instanceof HTMLElement) || !host.contains(active)) return
+    void nextTick(() => {
+      if (!hostRef.value) return
+      const now = document.activeElement
+      if (now instanceof HTMLElement && hostRef.value.contains(now) && elementVisible(now)) return
+      const tabs = [...hostRef.value.querySelectorAll<HTMLElement>('.real-book-note-tab')]
+      const target = tabs.find((tab) => elementVisible(tab)) ?? hostRef.value
+      target.focus({ preventScroll: true })
+    })
+  },
+  { flush: 'pre' },
+)
+
 watch(() => props.rightBound, () => {
   verticalPointer = null
   verticalSelection.value = null
@@ -1810,6 +1842,8 @@ onBeforeUnmount(() => {
   stopHitLoop()
   resizeObserver?.disconnect()
   resizeObserver = null
+  resizeCoalescer?.cancel()
+  resizeCoalescer = null
   scene?.dispose()
   scene = null
   if (keydownListener) {
@@ -1823,6 +1857,7 @@ onBeforeUnmount(() => {
   <div
     ref="hostRef"
     class="real-book-webgl-stage"
+    tabindex="-1"
     data-renderer="webgl"
     @webglcontextlost.capture="onWebglContextLost"
     @pointerdown="onPointerDown"
@@ -1833,15 +1868,18 @@ onBeforeUnmount(() => {
     @mouseup="onMouseUp"
     @contextmenu="onContextMenu"
   >
-    <div ref="hitRef" class="real-book-webgl-hit" :aria-hidden="props.rightBound ? undefined : true">
+    <!-- 正文替代：透明文本层就是读屏的正文（段落文本 + 批注按钮 + 图片 alt），
+         整层不得 aria-hidden，否则批注按钮成了 aria-hidden 内的可聚焦元素、
+         横排正文对读屏不可见。页眉/页码/划线等装饰件各自 aria-hidden。 -->
+    <div ref="hitRef" class="real-book-webgl-hit">
       <div v-show="showTextLayer" class="real-book-webgl-text-layer">
         <template v-if="props.rightBound">
           <!-- 按逻辑阅读序组织 DOM：第一逻辑槽在前；投影决定它实际在屏幕哪边。 -->
-          <div ref="rightTextRef" v-show="showRightTextPage" class="real-book-webgl-text-page" :style="textPageStyle">
+          <div ref="rightTextRef" v-show="showRightTextPage" class="real-book-webgl-text-page" :style="textPageStyle" role="group" aria-label="正文">
             <RealBookVerticalTextLayer v-if="rightVertical" :model="rightVertical" show-marks
               :selection="activeVerticalSelection" @edit-note="emit('edit-note', $event)" />
           </div>
-          <div ref="leftTextRef" v-show="!props.singlePage && showLeftTextPage" class="real-book-webgl-text-page" :style="textPageStyle">
+          <div ref="leftTextRef" v-show="!props.singlePage && showLeftTextPage" class="real-book-webgl-text-page" :style="textPageStyle" role="group" aria-label="正文">
             <RealBookVerticalTextLayer v-if="leftVertical" :model="leftVertical" show-marks
               :selection="activeVerticalSelection" @edit-note="emit('edit-note', $event)" />
           </div>
@@ -1852,6 +1890,8 @@ onBeforeUnmount(() => {
           v-show="!props.singlePage && showLeftTextPage"
           class="real-book-webgl-text-page"
           :style="textPageStyle"
+          role="group"
+          aria-label="左页正文"
           @mouseup="onTextMouseup"
         >
           <span
@@ -1929,6 +1969,8 @@ onBeforeUnmount(() => {
           v-show="showRightTextPage"
           class="real-book-webgl-text-page"
           :style="textPageStyle"
+          role="group"
+          aria-label="右页正文"
           @mouseup="onTextMouseup"
         >
           <span
@@ -2039,6 +2081,13 @@ onBeforeUnmount(() => {
 .real-book-webgl-text-layer :deep(.real-book-note-dot),
 .real-book-webgl-text-layer :deep(.real-book-note-tab) {
   opacity: 0;
+}
+
+/* 键盘 Tab 到批注按钮时必须看得见焦点落在哪，否则等于盲聚焦。 */
+.real-book-webgl-text-layer :deep(.real-book-note-tab:focus-visible) {
+  opacity: 1;
+  outline: 2px solid #8a5a2a;
+  outline-offset: 2px;
 }
 
 .real-book-webgl-stage {

@@ -1,5 +1,7 @@
 # 计划：阅读 agent P1 —— 一次性越界授权卡与书级防剧透策略持久化
 
+> 计划分层：历史归档
+
 > 承接 `reading-agent-p0.md` 与 `reading-agent-default-progress.md`：
 > 默认 `progress` 已生效，剩下两件 P1 的事：①读者想被剧透时，模型可以当场请求
 > 「一次性越界授权」，同意只对本次回答生效；②「问答可聊全书」从全局 localStorage

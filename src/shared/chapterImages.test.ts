@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chapterImageHeight, chapterImageText, parseChapterImage } from './chapterImages'
+import { chapterImageHeight, chapterImageSrc, chapterImageText, parseChapterImage } from './chapterImages'
 
 describe('chapter image markers', () => {
   it('round-trips file, size and caption', () => {
@@ -18,6 +18,42 @@ describe('chapter image markers', () => {
     expect(parseChapterImage('[图]../x.png|10|20')).toBeNull()
     expect(parseChapterImage('[图]a.png|0|20')).toBeNull()
     expect(parseChapterImage('[图]a.png')).toBeNull()
+  })
+
+  it('文件名与宽高严格白名单：穿越/隐藏/非图片扩展/伪造尺寸都不认作图片段', () => {
+    for (const bad of [
+      '[图]..|10|20',
+      '[图].hidden.png|10|20',
+      '[图]a..png|10|20',
+      '[图]a/b.png|10|20',
+      '[图]a\\b.png|10|20',
+      '[图]a.png.exe|10|20',
+      '[图]a.svg|10|20',
+      '[图]a.png|10.5|20',
+      '[图]a.png|1e3|20',
+      '[图]a.png|-10|20',
+      '[图]a.png|9999999|20',
+      '[图]a.png" onerror="x|10|20',
+      '前文[图]a.png|10|20',
+    ]) {
+      expect(parseChapterImage(bad), bad).toBeNull()
+    }
+    expect(parseChapterImage('[图]c0001-1.AVIF|10|20')?.file).toBe('c0001-1.AVIF')
+    expect(parseChapterImage('[图]a.png|10|20|注\u0007释')?.caption).toBe('注 释')
+  })
+
+  it('chapterImageSrc 只给白名单书 id 与文件名拼协议地址', () => {
+    expect(chapterImageSrc('book-1', 'c0001-1.png')).toBe('spbf-image://i/book-1/c0001-1.png')
+    for (const [bookId, file] of [
+      ['..', 'a.png'],
+      ['a/b', 'a.png'],
+      ['', 'a.png'],
+      ['book-1', '../a.png'],
+      ['book-1', 'a.svg'],
+      ['book-1', ''],
+    ]) {
+      expect(chapterImageSrc(bookId!, file!), `${bookId}/${file}`).toBe('')
+    }
   })
 
   it('fits the image into the content width and caps the height', () => {

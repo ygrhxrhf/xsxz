@@ -186,7 +186,8 @@ export function useReaderScrollProgress(deps: ReaderScrollProgressDeps) {
     const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
     const nodes: Text[] = []
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!node.parentElement?.closest('button')) nodes.push(node as Text)
+      // 按钮文案与图片段的图注/占位都不在正文坐标上，段内偏移只数正文文本。
+      if (!node.parentElement?.closest('button, .classic-chapter-image')) nodes.push(node as Text)
     }
     return nodes
   }
@@ -290,7 +291,11 @@ export function useReaderScrollProgress(deps: ReaderScrollProgressDeps) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= paras.value.length) return null
     const nodes = paragraphTextNodes(boundary)
     const total = nodes.reduce((sum, node) => sum + node.length, 0)
-    if (!total) return null
+    // 图片段无正文文本节点：整段越过已读尾按读完计，还压着尾边按段首计，不丢进度。
+    if (!total) {
+      const done = boundary.getBoundingClientRect().right <= tailLeft
+      return { paragraphIndex: index, characterOffset: done ? paras.value[index]!.length : 0 }
+    }
     const range = document.createRange()
     let lo = 0
     let hi = total
@@ -365,7 +370,11 @@ export function useReaderScrollProgress(deps: ReaderScrollProgressDeps) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= paras.value.length) return null
     const nodes = paragraphTextNodes(visible)
     const total = nodes.reduce((sum, node) => sum + node.length, 0)
-    if (!total) return null
+    // 图片段无正文文本节点：整段在视口内按读完计，还露着下半截按段首计，不丢进度。
+    if (!total) {
+      const done = visible.getBoundingClientRect().bottom <= bottom
+      return { paragraphIndex: index, characterOffset: done ? paras.value[index]!.length : 0 }
+    }
     if (visible.getBoundingClientRect().bottom <= bottom)
       return { paragraphIndex: index, characterOffset: Math.min(total, paras.value[index]!.length) }
     let low = 0
@@ -403,17 +412,20 @@ export function useReaderScrollProgress(deps: ReaderScrollProgressDeps) {
         }
         const nodes = paragraphTextNodes(paragraph)
         const point = textPoint(nodes, offset)
-        if (!point) {
-          scrollToRatio(fallbackRatio)
-          return
-        }
-        const range = document.createRange()
-        range.setStart(point.node, point.offset)
-        range.setEnd(point.node, Math.min(point.offset + 1, point.node.length))
         const axis = contentAxis(pane)
         if (!axis) return
         const paneRect = pane.getBoundingClientRect()
-        const rect = range.getBoundingClientRect()
+        // 图片段没有正文文本节点可建 Range：按段元素本身的阅读头边对齐，
+        // 锚点落到图片段（进度恢复/导图跳转）不退回比例估算。
+        let rect: DOMRect
+        if (!point) {
+          rect = paragraph.getBoundingClientRect()
+        } else {
+          const range = document.createRange()
+          range.setStart(point.node, point.offset)
+          range.setEnd(point.node, Math.min(point.offset + 1, point.node.length))
+          rect = range.getBoundingClientRect()
+        }
         // 横排对准段首上沿，竖排对准首列右沿：都是「阅读头」那一条边。
         const paneStart = verticalText.value ? paneRect.right : paneRect.top
         const edge = verticalText.value ? rect.right : rect.top

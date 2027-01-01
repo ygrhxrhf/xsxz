@@ -7,6 +7,7 @@
  * 去掉 React 的 i18n / readingMap 细节，文案直接用中文。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { createResizeCoalescer, type ResizeCoalescer } from '../../resizeCoalesce'
 import * as maplibregl from 'maplibre-gl'
 import type { Map as GlobeMap } from 'maplibre-gl'
 import workerSource from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw'
@@ -46,6 +47,7 @@ const terrainLoading = ref(false)
 let map: GlobeMap | null = null
 let stopWaterDetail: (() => void) | undefined
 let resizeObserver: ResizeObserver | null = null
+let resizeCoalescer: ResizeCoalescer | null = null
 let labelFrame = 0
 let terrainTimer: ReturnType<typeof setTimeout> | null = null
 let terrainFlight: 'overview' | 'refine' | 'detail' | null = null
@@ -112,6 +114,8 @@ function destroy(): void {
   labelFrame = 0
   resizeObserver?.disconnect()
   resizeObserver = null
+  resizeCoalescer?.cancel()
+  resizeCoalescer = null
   stopWaterDetail?.()
   stopWaterDetail = undefined
   markerButtons.clear()
@@ -238,7 +242,8 @@ function setup(): void {
     for (const eventName of labelEvents) el.addEventListener(eventName, labels)
     labels()
 
-    resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => current.resize())
+    resizeCoalescer = createResizeCoalescer(() => current.resize())
+    resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resizeCoalescer.schedule)
     resizeObserver?.observe(el)
 
     const onKey = (event: KeyboardEvent): void => {

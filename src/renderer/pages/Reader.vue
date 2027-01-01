@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch, nextTick, computed } from 'vue'
 import ReadingLineAid from './ReadingLineAid.vue'
+import ClassicChapterImage from './ClassicChapterImage.vue'
 import './readingAidGutter.css'
 import { readerSpanOfElement, scrollReaderBy } from './readerAxis'
 import { AI_DRAWER_WIDTH_KEY, CLASSIC_COLUMNS_KEY, CLASSIC_MARK_STYLE_KEY } from '../storageKeys'
@@ -137,6 +138,8 @@ function currentChapterId(): string | undefined {
 }
 const chapterPrefetch = createChapterPrefetch()
 const chapterBody = ref('')
+/** chapterBody 所属的书 id 快照：换书时 book 先切新书、正文后到，图片 src 必须按正文所属书拼，否则旧章图片会串到新书同名文件。 */
+const chapterBookId = ref('')
 const chapterError = ref('')
 const hasBodyRaw = ref(false)
 const chapterLoading = ref(false)
@@ -588,7 +591,7 @@ const { renderedParas, visibleParas, realBookStageRef, realBookHostRef, realBook
   realBookPageLabel, realBookContinuous, setRealBookContinuous, realBookWindow, realBookContinuousActive,
   effectiveRealBookParagraphs, effectiveRealBookParagraphIndexes, effectiveRealBookWindowChapters,
   realBookVerticalAnnotations, onRealBookAnchorUpdate, realBookHighlightSpans, realBookRatio, positionRatio } = useReaderPagedStage({
-  book, chapters, currentChapter, chapterBody, contentRef, realBookTextOrientation, bookView, isRealBook,
+  book, chapterBookId, chapters, currentChapter, chapterBody, contentRef, realBookTextOrientation, bookView, isRealBook,
   realBookRenderer, realBookWebglFailed, realBookLook, realBookOpen, realBookZoom, pagedView, scrollRatioView, paras,
   renderedCount, visibleParaIndexes, renderWindowStart, showSearch, searchQuery, searchHighlightCenter, hitNav,
   lostHighlightIds, currentHighlightRanges, resolveCurrentAnnotations, annotations, paraNormStarts, inlineNoteMarks,
@@ -1104,6 +1107,36 @@ function toggleTtsFromShortcut() {
   else if (ttsPaused.value && ttsError.value) ttsRetry()
   else if (ttsPaused.value) ttsResume()
   else ttsPause()
+}
+
+/**
+ * 经典模式段落朗读按钮的 roving tabindex：整章只留一个 Tab 停靠点
+ * （曾每段一个、长章可达 2000 个，Tab 穿越正文等于灾难）。
+ * 焦点落在按钮上时 ↑/↓ 逐段移动、Home/End 到首/末段，Enter/Space 仍是
+ * 原生按钮激活；鼠标点击照旧。窗口化渲染时 roving 段可能不在当前窗口，
+ * 停靠点回退到窗口首段，保证 Tab 永远进得来。
+ */
+const classicTtsRovingPara = ref(0)
+const classicTtsTabPara = computed(() => {
+  const indexes = visibleParas.value.map((para) => para.index)
+  return indexes.includes(classicTtsRovingPara.value) ? classicTtsRovingPara.value : (indexes[0] ?? -1)
+})
+
+function onParaTtsKeydown(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  const dir = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+  if (!dir && e.key !== 'Home' && e.key !== 'End') return
+  // Home/End 在全局键盘里是滚到章首/章尾；焦点在段落按钮上时先归段落导航。
+  e.preventDefault()
+  e.stopPropagation()
+  const buttons = [...(contentRef.value?.querySelectorAll<HTMLButtonElement>('.para-tts-start') ?? [])]
+  const at = buttons.indexOf(e.currentTarget as HTMLButtonElement)
+  const next = e.key === 'Home' ? buttons[0] : e.key === 'End' ? buttons[buttons.length - 1] : buttons[at + dir]
+  if (!next) return
+  const para = Number(next.closest('[data-p]')?.getAttribute('data-p'))
+  if (Number.isFinite(para)) classicTtsRovingPara.value = para
+  next.focus()
+  next.scrollIntoView({ block: 'nearest' })
 }
 
 function startTtsFromParagraph(index: number) {
@@ -1820,6 +1853,8 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
   stopTts(continueListening)
   // 「本章显示原文」只活在当前章内存里：任何一次 openChapter（换章、续章、重开书）都回到净化状态。
   showRawThisChapter.value = false
+  // 段落朗读的 Tab 停靠点回到章首，不沿用上一章的段号。
+  classicTtsRovingPara.value = 0
   // 切章（含同章重载）前 flush 待捕获进度：capture 延迟后，正文一换旧位置就抓不回来了。
   const progressSave = readerProgress.writeNow().then((outcome) => {
     if (outcome !== 'failed') return true
@@ -1836,6 +1871,7 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
     if (epoch !== navEpoch) return
     if (res.chapter) {
       currentChapter.value = { ...ch, status: res.chapter.status, failCode: res.chapter.failCode }
+      chapterBookId.value = openingBookId
       chapterBody.value = res.chapter.body || ''
       // 当前章的字数就地填上（正文就在手里）：全书统计还在后台读盘时，
       // 进度条的分子也不该是 0。
@@ -1891,6 +1927,7 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
       })
     } else {
       currentChapter.value = ch
+      chapterBookId.value = openingBookId
       chapterBody.value = ''
       hasBodyRaw.value = false
       chapterError.value = res.message || '无法打开这一章'
@@ -2976,6 +3013,7 @@ onUnmounted(() => {
             <dl class="shortcut-list">
               <div><dt>← / →</dt><dd>上一章 / 下一章（书页与真实书籍模式翻页）</dd></div>
               <div><dt>Space / Shift+Space，J / K</dt><dd>下一屏 / 上一屏</dd></div>
+              <div v-if="isClassic"><dt>Tab 后 ↑ / ↓</dt><dd>在段落朗读按钮间逐段移动（整章只占一个 Tab 停靠点）</dd></div>
               <div v-if="isRealBook && realBookRenderer === 'webgl'"><dt>T / 0</dt><dd>切换书籍视角 / 适应屏幕</dd></div>
               <div><dt>{{ isRealBook && realBookRenderer === 'webgl' ? 'A / R' : 'T / A / R' }}</dt><dd>{{ isRealBook && realBookRenderer === 'webgl' ? '外观 / 朗读（目录请点底栏）' : '目录 / 外观 / 朗读' }}</dd></div>
               <div><dt>I / N</dt><dd>AI 助手 / 本章笔记</dd></div>
@@ -3033,11 +3071,11 @@ onUnmounted(() => {
             </n-space>
             <!-- 窗口化：窗口已离开章首时，被跳过的开头段用占位撑住标题与正文之间的距离 -->
             <div v-if="topGapHeight > 0" class="reader-gap top" :style="topGapStyle" aria-hidden="true"></div>
-            <template v-for="{ index: i, segs } in visibleParas" :key="i">
+            <template v-for="{ index: i, segs, image } in visibleParas" :key="i">
               <p
                 :data-p="i"
-                :class="['para', gutterBar && !verticalText ? 'reading-aid-gutter reading-aid-gutter-' + i % 3 : '', { 'para-speaking': i === spokenPara, 'para-unfocused': focusMode !== 'off' && focusMode !== 'line' && resolveFocusAnchor({ spokenPara: spokenPara, viewportCenterPara }) >= 0 && !isParagraphInFocus({ mode: focusMode, anchorIndex: resolveFocusAnchor({ spokenPara: spokenPara, viewportCenterPara }), paragraphIndex: i, paragraphCount: paras.length }) }]"
-              ><template v-for="(s, j) in segs" :key="j"><span v-if="s.noteId" class="classic-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="0" aria-label="查看这条批注" @click.stop="openInlineNoteEditor(s.noteId)" @mouseup.stop @keydown.enter.stop.prevent="openInlineNoteEditor(s.noteId)" @keydown.space.stop.prevent="openInlineNoteEditor(s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template><button v-if="isClassic && (classicInlineNotes.get(i)?.length ?? 0) > 0" type="button" class="classic-para-note-badge" :aria-label="`查看本段 ${classicInlineNotes.get(i)!.length} 条想法`" :title="`本段有 ${classicInlineNotes.get(i)!.length} 条想法`" @mouseup.stop @click.stop="openInlineNoteEditor(classicInlineNotes.get(i)![0].id)">{{ classicInlineNotes.get(i)!.length }}</button><span v-if="ttsSupported && chapterReady" class="para-tts-zone" aria-hidden="true"></span><button v-if="ttsSupported && chapterReady" type="button" class="para-tts-start" :aria-label="`从第 ${i + 1} 段开始朗读`" title="从此段开始朗读" @mouseup.stop @click.stop="startTtsFromParagraph(i)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3l4-3.2v11.4l-4-3.2H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18 6a8.5 8.5 0 0 1 0 12"/></svg><span class="para-tts-label">从此段朗读</span></button></p>
+                :class="['para', gutterBar && !verticalText && !image ? 'reading-aid-gutter reading-aid-gutter-' + i % 3 : '', { 'para-image': !!image, 'para-speaking': i === spokenPara, 'para-unfocused': focusMode !== 'off' && focusMode !== 'line' && resolveFocusAnchor({ spokenPara: spokenPara, viewportCenterPara }) >= 0 && !isParagraphInFocus({ mode: focusMode, anchorIndex: resolveFocusAnchor({ spokenPara: spokenPara, viewportCenterPara }), paragraphIndex: i, paragraphCount: paras.length }) }]"
+              ><!-- 图片段：标记渲染成真图（正文仍纯文本插值）；data-p 锚点与批注/TTS 件照旧 --><ClassicChapterImage v-if="image" :src="image.src" :width="image.width" :height="image.height" :caption="image.caption" /><template v-else v-for="(s, j) in segs" :key="j"><span v-if="s.noteId" class="classic-note-anchor" :data-note-anchor-id="s.noteId" role="button" tabindex="-1" aria-label="查看这条批注" @click.stop="openInlineNoteEditor(s.noteId)" @mouseup.stop @keydown.enter.stop.prevent="openInlineNoteEditor(s.noteId)" @keydown.space.stop.prevent="openInlineNoteEditor(s.noteId)"></span><mark v-else-if="s.hit" class="search-hit">{{ s.text }}</mark><mark v-else-if="s.hl" :class="['hl-mark', 'hl-' + (s.color ?? 'yellow')]">{{ s.text }}</mark><template v-else>{{ s.text }}</template></template><button v-if="isClassic && (classicInlineNotes.get(i)?.length ?? 0) > 0" type="button" tabindex="-1" class="classic-para-note-badge" :aria-label="`查看本段 ${classicInlineNotes.get(i)!.length} 条想法`" :title="`本段有 ${classicInlineNotes.get(i)!.length} 条想法`" @mouseup.stop @click.stop="openInlineNoteEditor(classicInlineNotes.get(i)![0].id)">{{ classicInlineNotes.get(i)!.length }}</button><span v-if="ttsSupported && chapterReady" class="para-tts-zone" aria-hidden="true"></span><button v-if="ttsSupported && chapterReady" type="button" class="para-tts-start" :tabindex="i === classicTtsTabPara ? 0 : -1" :aria-label="`从第 ${i + 1} 段开始朗读`" title="从此段开始朗读（↑↓ 切换段落）" @mouseup.stop @click.stop="startTtsFromParagraph(i)" @focus="classicTtsRovingPara = i" @keydown="onParaTtsKeydown"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3l4-3.2v11.4l-4-3.2H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18 6a8.5 8.5 0 0 1 0 12"/></svg><span class="para-tts-label">从此段朗读</span></button></p>
               <aside
                 v-for="note in classicInlineNotes.get(i) ?? []"
                 :key="note.id"
