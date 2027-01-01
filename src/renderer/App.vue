@@ -11,6 +11,7 @@ const ReaderPage = defineAsyncComponent(() => import('./pages/Reader.vue'))
 const SettingsPage = defineAsyncComponent(() => import('./pages/Settings.vue'))
 import type { DownloadProgress } from '@shared/types'
 import TtsFloatBar from './components/TtsFloatBar.vue'
+import CorruptNoticeBridge from './components/CorruptNoticeBridge.vue'
 import { SKIN_STORAGE_KEY } from './storageKeys'
 import { ttsBridge } from './pages/ttsBridge'
 
@@ -248,6 +249,7 @@ onUnmounted(() => {
 <template>
   <n-config-provider :theme="naiveTheme" :theme-overrides="themeOverrides" :locale="zhCN" :date-locale="dateZhCN">
     <n-message-provider>
+      <CorruptNoticeBridge />
       <div :class="['app-shell', { 'app-shell-reader': tab === 'reader' && !!currentBookId }]">
         <aside v-if="!(tab === 'reader' && currentBookId)" class="app-rail" aria-label="主导航">
           <span class="brand-mark" aria-hidden="true">

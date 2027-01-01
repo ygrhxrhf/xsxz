@@ -55,12 +55,12 @@ function fileFor(bookId: string): string {
 
 async function readAll(bookId: string): Promise<AnnotationsFile> {
   try {
-    const result = await readJsonWithQuarantine(fileFor(bookId))
+    const result = await readJsonWithQuarantine(fileFor(bookId), '批注')
     if (result.status !== 'ok') return { ...EMPTY, items: [] }
     const raw = result.value as Partial<AnnotationsFile>
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) {
       // JSON 能解析但形状不对同样是损坏：隔离保留，别让下一次保存覆盖原内容。
-      await quarantineCorruptFile(fileFor(bookId))
+      await quarantineCorruptFile(fileFor(bookId), undefined, {}, '批注')
       return { version: 1, items: [] }
     }
     return { version: 1, items: raw.items.filter(Boolean) }

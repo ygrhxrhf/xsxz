@@ -2,7 +2,7 @@ import { app, safeStorage } from 'electron'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteText } from './atomicFile'
-import { readJsonWithQuarantine } from './corruptJson'
+import { quarantineCorruptFile, readJsonWithQuarantine } from './corruptJson'
 import { normalizeClockText } from '../shared/readerSchedule'
 import type {
   AiPrefs,
@@ -559,8 +559,15 @@ async function loadRaw(): Promise<Record<string, unknown>> {
     try {
       // 损坏的 settings.json 先隔离改名保留，再按空设置运行；
       // 否则下一次保存会把原文件（含密文 Key）永久覆盖掉。
-      const result = await readJsonWithQuarantine(settingsPath())
-      raw = result.status === 'ok' ? readRecord(result.value) : {}
+      const result = await readJsonWithQuarantine(settingsPath(), '设置')
+      if (result.status === 'ok' && (typeof result.value !== 'object' || result.value === null || Array.isArray(result.value))) {
+        // JSON 能解析但形状不对（如 [] / "x"）同样是损坏：隔离保留并提示，
+        // 别按空设置运行后被下一次保存覆盖掉原文件（含密文 Key）。
+        await quarantineCorruptFile(settingsPath(), undefined, {}, '设置')
+        raw = {}
+      } else {
+        raw = result.status === 'ok' ? readRecord(result.value) : {}
+      }
     } catch {
       raw = {}
     }

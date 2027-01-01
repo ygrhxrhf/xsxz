@@ -288,7 +288,13 @@ export function useLibraryDownloads(deps: LibraryDownloadsDeps) {
     startTask(exportingIds, bookId)
     try {
       const res = await window.api.library.export(bookId, format, dest)
-      if (res.ok) message.success(`已导出到 ${res.path}`)
+      if (res.ok) {
+        if (res.skippedChapters > 0) {
+          message.warning(
+            `已导出到 ${res.path}（导出 ${res.exportedChapters} 章，跳过 ${res.skippedChapters} 章未下载/为空）`,
+          )
+        } else message.success(`已导出到 ${res.path}`)
+      }
       else message.error(res.message || '导出失败')
     } finally {
       endTask(exportingIds, bookId)

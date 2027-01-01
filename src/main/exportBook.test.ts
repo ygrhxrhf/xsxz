@@ -55,6 +55,9 @@ describe('exportBook', () => {
     const res = await exportBook(book.id, 'txt', dest)
     expect(res.ok).toBe(true)
     if (!res.ok) return
+    // 跳过未就绪章必须透明告知：返回值带导出/跳过章数，UI 文案据此提示。
+    expect(res.exportedChapters).toBe(2)
+    expect(res.skippedChapters).toBe(1)
     expect(res.path.endsWith('导出书.txt')).toBe(true)
     const text = await readFile(res.path, 'utf-8')
     expect(text).toContain('《导出书》')
@@ -148,6 +151,8 @@ describe('exportBook', () => {
     const res = await exportBook(book.id, 'epub', dest)
     expect(res.ok).toBe(true)
     if (!res.ok) return
+    expect(res.exportedChapters).toBe(1)
+    expect(res.skippedChapters).toBe(0)
     const zip = await JSZip.loadAsync(await readFile(res.path))
     expect(await zip.file('mimetype')?.async('string')).toBe('application/epub+zip')
     const xhtml = await zip.file('OEBPS/ch0001.xhtml')?.async('string')

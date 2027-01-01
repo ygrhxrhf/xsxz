@@ -1084,6 +1084,18 @@ describe('云同步额外范围（Settings.sync）', () => {
     expect(await readFile(`${TEST_DIR}/${quarantined}`, 'utf8')).toContain('cipher')
     expect((await getSettings()).model).toBe('fresh-model')
   })
+
+  it('settings.json 形状损坏（数组）同样隔离保留，不静默按空覆盖', async () => {
+    await mkdir(TEST_DIR, { recursive: true })
+    await writeFile(SETTINGS_FILE, '["apiKeyEnc-cipher"]')
+    resetSettingsCacheForTests()
+    const settings = await getSettings()
+    expect(settings.apiKeyConfigured).toBe(false)
+    const names = await import('node:fs/promises').then(({ readdir }) => readdir(TEST_DIR))
+    const quarantined = names.find((name) => name.startsWith('settings.json.corrupt-'))
+    expect(quarantined).toBeTruthy()
+    expect(await readFile(`${TEST_DIR}/${quarantined}`, 'utf8')).toContain('apiKeyEnc-cipher')
+  })
 })
 
 describe('settings loadRaw 单飞与迁移队列', () => {

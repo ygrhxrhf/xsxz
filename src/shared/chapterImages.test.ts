@@ -61,3 +61,14 @@ describe('chapter image markers', () => {
     expect(chapterImageHeight({ file: 'a.png', width: 100, height: 1000, caption: '' }, 500, 600)).toBe(600)
   })
 })
+
+describe('chapterImageSpeechText', () => {
+  it('合法图片段读图注、无图注读「图片」，非法标记与普通段落原样读', async () => {
+    const { chapterImageSpeechText } = await import('./chapterImages')
+    expect(chapterImageSpeechText('[图]a.png|640|480|山门全景')).toBe('图片：山门全景')
+    expect(chapterImageSpeechText('[图]a.png|640|480')).toBe('图片')
+    expect(chapterImageSpeechText('[图]a.png|640|480|  ')).toBe('图片')
+    expect(chapterImageSpeechText('[图]../x.png|10|20|坏标记')).toBe('[图]../x.png|10|20|坏标记')
+    expect(chapterImageSpeechText('普通段落')).toBe('普通段落')
+  })
+})

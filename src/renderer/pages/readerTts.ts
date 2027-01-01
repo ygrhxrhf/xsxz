@@ -4,6 +4,7 @@ import { type TtsBridgeCommands, ttsBridge } from './ttsBridge'
 import { createTtsBodyHashCache, validTtsPosition } from './ttsPosition'
 import { useTts } from './useTts'
 import { voiceForSpeaker } from '@shared/ttsRoles'
+import { chapterImageSpeechText } from '@shared/chapterImages'
 import { type TtsPosition, type Book, type ReadingProgress, type ChapterMeta } from '@shared/types'
 
 /**
@@ -111,7 +112,8 @@ export function useReaderTts(deps: ReaderTtsDeps) {
     setSleepMinutes: setTtsSleepMinutes,
     updateRate: updateTtsRate,
   } = useTts({
-    paragraphs: () => paras.value,
+    // 图片标记段朗读图注而非标记原文；段数不变，spokenPara 下标与正文段对齐。
+    paragraphs: () => paras.value.map(chapterImageSpeechText),
     rate: () => ttsRate.value,
     autoNext: () => ttsAutoNext.value,
     onChapterEnd: () => continueTtsChapter(),

@@ -843,8 +843,8 @@ const SPECS: readonly CapabilitySpec[] = [
       format: pick(['txt', 'epub'], '导出格式'),
       destDir: str('目标目录绝对路径'),
     }),
-    result: '{ ok: true; path: string } 或 { ok: false, message }',
-    description: '把已就绪章节导出为 txt/epub 到指定目录。可能覆盖同名文件，需先 dryRun。',
+    result: '{ ok: true; path: string; exportedChapters: number; skippedChapters: number } 或 { ok: false, message }',
+    description: '把已就绪章节导出为 txt/epub 到指定目录，未就绪章跳过并在 skippedChapters 告知。可能覆盖同名文件，需先 dryRun。',
     coreToolset: true,
   },
   {
@@ -1610,6 +1610,17 @@ const SPECS: readonly CapabilitySpec[] = [
   },
 
   // ── 设置与 TTS ──────────────────────────────────────────────────────────
+  {
+    channel: 'app.corruptNotices',
+    title: '读取损坏数据隔离提示',
+    tier: 'read',
+    confirm: 'none',
+    deps: [],
+    params: obj({}),
+    result: '{ notices: Array<{ label: string; message: string; quarantinedTo: string | null }> }',
+    description: '读取本进程内损坏 JSON（设置/批注/站点规则/网页标注/同步账号）被隔离保留的中文提示；只读快照，不清空。',
+    coreToolset: false,
+  },
   {
     channel: 'agentAudit.list',
     title: '读取 agent 调用记录',

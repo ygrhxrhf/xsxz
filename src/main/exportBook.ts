@@ -123,7 +123,9 @@ export async function exportBook(
   bookId: string,
   format: ExportFormat,
   destDir: string,
-): Promise<{ ok: true; path: string } | { ok: false; message: string }> {
+): Promise<
+  { ok: true; path: string; exportedChapters: number; skippedChapters: number } | { ok: false; message: string }
+> {
   const dir = (destDir || '').trim()
   if (!dir) return { ok: false, message: '请选择导出目录' }
   if (format !== 'txt' && format !== 'epub') return { ok: false, message: '只支持导出 txt 或 epub' }
@@ -136,6 +138,9 @@ export async function exportBook(
   }
 
   const ready = book.chapters.filter((c) => c.status === 'ready')
+  // 未就绪章（pending/failed 等）不进导出文件；跳过数随结果返回，UI 明确告知，
+  // 不让用户以为导出了整本书。全部就绪时 skippedChapters 为 0，行为不变。
+  const skippedChapters = book.chapters.length - ready.length
   if (ready.length === 0) return { ok: false, message: '没有可导出的章节' }
 
   const chunks: Array<{ title: string; body: string }> = []
@@ -188,7 +193,7 @@ export async function exportBook(
     } catch {
       return { ok: false, message: '导出文件写入失败，请确认目标目录可写后重试' }
     }
-    return { ok: true, path: dest }
+    return { ok: true, path: dest, exportedChapters: chunks.length, skippedChapters }
   }
 
   const dest = join(dir, `${base}.epub`)
@@ -258,5 +263,5 @@ export async function exportBook(
   } catch {
     return { ok: false, message: '导出文件写入失败，请确认目标目录可写后重试' }
   }
-  return { ok: true, path: dest }
+  return { ok: true, path: dest, exportedChapters: chunks.length, skippedChapters }
 }
