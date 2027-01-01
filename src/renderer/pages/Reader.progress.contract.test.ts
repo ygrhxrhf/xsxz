@@ -70,7 +70,8 @@ describe('Reader dual progress bars', () => {
     const capture = source.slice(captureStart, captureEnd)
     expect(capture).toContain('window.api.library.setProgress')
     expect(capture).toContain('res.ok === false')
-    expect(source).toContain('createReaderProgressWriter(captureProgressWrite, {')
+    // captureProgressWrite 随滚动/进度域搬到 readerScrollProgress.ts，写入器在接线前创建，故以回调注入。
+    expect(source).toContain('createReaderProgressWriter(() => captureProgressWrite(), {')
     // capture 延迟到滚动停稳：schedule 只登记脏标记，上下文键防漏 flush 时串章。
     expect(source).toContain('contextKey: () =>')
     // 切章 / 失活 / 转后台都要 flush 待捕获进度，进度不丢。
@@ -87,9 +88,13 @@ describe('Reader dual progress bars', () => {
     expect(scrollBody).not.toContain('setTimeout')
 
     // 换章：先把要走的那一章抓走并落盘，再切 currentChapter
-    const openStart = source.indexOf('async function openChapter')
-    const openEnd = source.indexOf('function paragraphTextNodes', openStart)
-    const openBlock = source.slice(openStart, openEnd)
+    // openChapter 本体仍在 Reader.vue；原切片终点 paragraphTextNodes 已随滚动域搬走，
+    // 改从组件本体切到其后第一个顶层声明，避免把拼接的模块源码算进 openChapter。
+    const component = await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')
+    const openStart = component.indexOf('async function openChapter')
+    const openEnd = component.indexOf('\n// 滚动锚点与进度', openStart)
+    expect(openEnd).toBeGreaterThan(openStart)
+    const openBlock = component.slice(openStart, openEnd)
     expect(openBlock.indexOf('readerProgress.writeNow()')).toBeGreaterThan(-1)
     expect(openBlock.indexOf('readerProgress.writeNow()')).toBeLessThan(openBlock.indexOf('currentChapter.value = { ...ch'))
     expect(openBlock).toContain('realBookRestoreAnchor.value = pendingRealBookAnchor.value')

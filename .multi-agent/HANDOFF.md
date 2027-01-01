@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 巨型 SFC 拆分（2027-01-01，分支 refactor/giant-sfc-split-20270101，基线 1c166e1）
+
+- 计划 1-5 步完成：独立审查无运行时 P1/P2，契约假绿 P1 与覆盖 P2 已修复；主会话 build、竖排 e2e 12/12、横排 e2e 18/18、全量 test 3136 项（1 项白名单补齐后定向全绿）。下一步推送开 PR。
+- 计划 1-4 步完成（本地提交，未推送，未动 .github）：行为不变的脚本职责拆分，模板/CSS 逐字未动，deps 注入、模板同名变量不变，契约测试改走 testSupport/*Surface.ts 拼接源码面、强度不降。
+- Reader.vue 8146→4895（-39.9%）：拆出 readerRenderWindow/readerTts/readerSelectionPanel/readerPagedStage/readerScrollProgress/readerSearch/readerMindmapPanel/readerMemoryPanel/readerAiSettings/readerSchedule 共 10 模块。定向 Reader.* 35 文件 233 测试 + main 契约等 116 测试全过。
+- Browse.vue 4363→2955（-32.3%）：browse/ 下 8 个 useBrowse* composable（起始页/下载/阅读视口/网页标注/AI/自动滚动/TTS/目录偏好）。定向 4 文件 36 测试全过；全量 test 309 文件 3136 测试全过（1 个无关 unhandled error）。
+- RealBookStage.vue 4187→2940（-29.8%）：realBookStagePalette/Layout/Gestures/Pagination/PageView 5 模块，wheel 仍只父层处理一次。RealBook 定向 34 文件 320 测试全过。
+- Library.vue 3649→2680（-26.6%）：libraryPage/ 下 8 个 useLibrary* composable（网页书架/筛选网格/下载/质量/回收站统计/编辑封面/前情提要/卡片菜单；目录避开 .gitignore 未锚定 library/ 规则）。定向 4 文件 48 测试全过。
+- 每文件均过 typecheck（含 vue-tsc）、lint 棘轮（144，Reader 拆分顺带降 145→144 并锁新基线）、FORMAT_BASE=1c166e1 format:changed。
+- 审查修复（P1+P2）：accessibility 契约 openChapter 切片改读 Reader.vue 本体切到滚动锚点接线注释并守卫两端下标（临时删 openChapter 内 showRawThisChapter 重置实测该测试变红、还原后绿）；七份手写拼接契约统一 readerSurface()（readerAssistant/readerSelection 补进源码面）；四个 Surface 头注释改述 indexOf 切片须两端同文件；Reader 接线 getter 惰性调用注释、pendingScrollPara 声明提前。定向 9 文件 51 测试全过，typecheck/lint 棘轮 144/format 通过。
+- 未做：计划第 5 步全量验证（build/全量 test/Electron e2e 统一跑）、第 6 步推送开 PR。readerScrollProgress deps 较宽（62 项），后续再拆先收拢共享状态。
+
 ## 体检第四批：隔离与代理收尾（2027-01-01，分支 fix/health-batch4-isolation-proxy-20270101，基线第三批 HEAD bc08d4a）
 
 - 主会话全量验证：typecheck（含 vue-tsc）/lint 棘轮 145/format/build 通过；全量 test 309 文件 / 3136 项全过（首跑 1 项抖动失败，复跑全绿）；竖排长章 e2e 12/12。独立审查无 P1，6 项 P2 已修复。下一步推送开 PR（.github 分离）。

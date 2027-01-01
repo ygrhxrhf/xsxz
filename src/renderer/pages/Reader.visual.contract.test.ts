@@ -79,7 +79,9 @@ describe('Reader visual surface contract', () => {
   it('drives night schedule and rest reminders from reader prefs', async () => {
     const source = await readerSurface()
     // 窗口判断用纯函数，跨零点在共享单测里覆盖；这里只锁接线。
-    expect(source).toContain("import { isNightNow, normalizeClockText } from '@shared/readerSchedule'")
+    // 定时夜间搬到 readerSchedule.ts 后 isNightNow 在该模块导入，normalizeClockText 仍在 Reader.vue。
+    expect(source).toContain("import { isNightNow } from '@shared/readerSchedule'")
+    expect(source).toContain("import { normalizeClockText } from '@shared/readerSchedule'")
     expect(source).toContain('tickNightSchedule(new Date())')
     expect(source).toContain('startReaderTicker()')
     expect(source).toContain('stopReaderTicker()')

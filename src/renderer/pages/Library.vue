@@ -1,44 +1,31 @@
 <script setup lang="ts">
 import { NButton, NEmpty, NInput, NSelect, NSpace, NSpin, NTag, NPopconfirm, NModal, NDropdown, NDrawer, NDrawerContent, NForm, NFormItem, NDynamicTags, useMessage } from 'naive-ui'
-import type { DropdownOption, InputInst } from 'naive-ui'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { BookListItem, ChapterMeta, DownloadBlocked, DownloadProgress, FailCode, QualityIssue, QualityReport, ReadingStatsView, TrashItem, WebShelfBook } from '@shared/types'
-import { FAIL_CODE_ZH } from '@shared/types'
+import type { BookListItem, DownloadProgress } from '@shared/types'
 import { aiSaveRecoveryActive } from '../aiSaveRecoveryLock'
-import { userFacingError } from '../userFacingError'
 import LibraryImport from '../components/LibraryImport.vue'
 import { AUTO_UPDATE_DISMISS_KEY } from '../storageKeys'
 import {
-  applyAddedChapterCount,
-  checkUpdateMessage,
-  checkUpdateNeedsBrowse,
-  collectLibraryTags,
   createLibraryRefreshTracker,
-  filterLibraryBooks,
-  findLibraryDuplicateGroups,
   formatChapterOrdinal,
   formatLibraryProgress,
   formatLibraryProgressTime,
-  libraryUnlockedNote,
-  groupFailedChaptersByCode,
   isLibraryFindShortcut,
   libraryCoverHues,
   libraryCoverSrc,
   libraryCoverText,
-  libraryFailureLabel,
-  libraryMenuEntries,
-  mapLibraryCoverError,
-  normalizeEditTags,
-  sortLibraryBooks,
-  type LibraryMenuKey,
-  type LibrarySortKey,
-  type LibraryStatusFilter,
+  libraryUnlockedNote,
 } from './libraryCard'
+import { useLibraryCardMenu } from './libraryPage/useLibraryCardMenu'
+import { useLibraryDownloads } from './libraryPage/useLibraryDownloads'
+import { useLibraryEditCover } from './libraryPage/useLibraryEditCover'
+import { useLibraryFilterGrid } from './libraryPage/useLibraryFilterGrid'
+import { useLibraryQuality } from './libraryPage/useLibraryQuality'
+import { useLibraryRecap } from './libraryPage/useLibraryRecap'
+import { useLibraryTrashStats } from './libraryPage/useLibraryTrashStats'
+import { useLibraryWebShelf } from './libraryPage/useLibraryWebShelf'
 
 const props = defineProps<{ active?: boolean }>()
-
-/** 页头统计条：在读 = 有阅读进度的书。 */
-const readingCount = computed(() => books.value.filter((book) => book.progress).length)
 
 const emit = defineEmits<{
   (e: 'open-book', bookId: string): void
@@ -53,48 +40,14 @@ const books = ref<BookListItem[]>([])
 const overviewBookId = ref<string | null>(null)
 const overviewBook = computed(() => books.value.find((book) => book.id === overviewBookId.value) || null)
 const loading = ref(true)
-const retryingIds = ref<string[]>([])
-const checkingIds = ref<string[]>([])
-const exportingIds = ref<string[]>([])
-/** 推送到 Crafty：每本书一次只跑一条。 */
-const craftPushingIds = ref<string[]>([])
-const activeDownloadIds = ref<string[]>([])
 const deleteConfirmId = ref<string | null>(null)
-/** AI 生成封面：设置里开启才给入口。 */
-const coverGenEnabled = ref(false)
-const coverGenIds = ref<string[]>([])
-const coverBatchRunning = ref(false)
-const coverBatchTotal = ref(0)
-const coverBatchDone = ref(0)
-const coverBatchFailed = ref(0)
-let coverBatchCancelled = false
-/** 一次批量最多跑多少本：1048 本书全跑一遍是几百块钱，先给个谨慎的上限。 */
-const COVER_BATCH_LIMIT = 200
-const checkMsg = ref<Record<string, string>>({})
-const checkErr = ref<Record<string, boolean>>({})
+
+/** 页头统计条：在读 = 有阅读进度的书。 */
+const readingCount = computed(() => books.value.filter((book) => book.progress).length)
+
 /** 启动时自动追更的结果：摘要来自 settings.autoUpdateCheck，书库页负责展示一次。 */
 const autoUpdateSummary = ref('')
 const autoUpdateAt = ref('')
-/** 追更收件箱：按书汇总新增待读、异常与暂停；点书名直接打开该书。 */
-const updateInbox = computed(() => {
-  const rows = books.value
-    .filter((book) => book.importType === 'download')
-    .map((book) => ({
-      book,
-      unread: book.unreadUpdates ?? 0,
-      anomaly: Boolean(book.hasUpdateAnomaly),
-      paused: Boolean(book.updatePaused),
-      ignoredTitles: book.ignoredChapterTitles ?? [],
-    }))
-    .filter((row) => row.unread > 0 || row.anomaly || row.paused || row.ignoredTitles.length > 0)
-  return {
-    rows,
-    unreadBooks: rows.filter((row) => row.unread > 0).length,
-    unreadChapters: rows.reduce((sum, row) => sum + row.unread, 0),
-    anomalyBooks: rows.filter((row) => row.anomaly && !row.paused).length,
-    pausedBooks: rows.filter((row) => row.paused).length,
-  }
-})
 const dismissedAutoUpdateAt = ref(localStorage.getItem(AUTO_UPDATE_DISMISS_KEY) || '')
 const autoUpdateBanner = computed(
   () => Boolean(autoUpdateSummary.value && autoUpdateAt.value && autoUpdateAt.value !== dismissedAutoUpdateAt.value),
@@ -112,356 +65,262 @@ function dismissAutoUpdateBanner(): void {
     /* 隐私模式或配额满：只在本次会话里收起 */
   }
 }
-const query = ref('')
-/** 防抖后的查询词：输入框每敲一下都全量 filter+sort（含 localeCompare('zh')）太贵，慢 150ms 再筛。 */
-const debouncedQuery = ref('')
-let queryDebounceTimer: ReturnType<typeof setTimeout> | null = null
-watch(query, (value) => {
-  if (queryDebounceTimer) clearTimeout(queryDebounceTimer)
-  // 清空时立即生效：用户点了 × 期望马上看到全部，不该等防抖。
-  if (!value.trim()) { debouncedQuery.value = ''; queryDebounceTimer = null; return }
-  queryDebounceTimer = setTimeout(() => { debouncedQuery.value = value; queryDebounceTimer = null }, 150)
-})
-const searchInputRef = ref<InputInst | null>(null)
-const statusFilter = ref<LibraryStatusFilter>('all')
-/** 多选标签：点多个标签看并集，像按标签分组浏览。空数组表示不筛。 */
-const selectedTags = ref<string[]>([])
-const tagsExpanded = ref(false)
-const sortKey = ref<LibrarySortKey>('updated')
-/** 书架密度：宽松两列，紧凑给大书库一屏多放几本。只影响列表排版，不落盘。 */
-const shelfDensity = ref<'relaxed' | 'compact'>('relaxed')
-const failedOpen = ref(false)
-const failedTitle = ref('')
-const failedBookId = ref('')
-const failedRows = ref<ChapterMeta[]>([])
-/** 撞墙暂停的那一章：由用户本人在浏览页处理，软件只负责导航和续跑。 */
-const blockedByBook = ref<Record<string, DownloadBlocked>>({})
-const unblockingIds = ref<string[]>([])
-const failedGroups = computed(() => groupFailedChaptersByCode(failedRows.value))
-const recapOpen = ref(false)
-const recapBook = ref<BookListItem | null>(null)
-const recapText = ref('')
-const recapJobId = ref('')
-const recapStopping = ref(false)
-const editOpen = ref(false)
-const editSaving = ref(false)
-const editCoverSaving = ref(false)
-const editBookId = ref('')
-const editTitle = ref('')
-const editAuthor = ref('')
-const editTags = ref<string[]>([])
+
 const libraryPath = ref('')
 /** 书库目录本身能不能读：false 时不能说“还没有书”，那是“书不见了”的观感。 */
 const libraryReadable = ref(true)
-const qualityOpen = ref(false)
-const qualityLoading = ref(false)
-const qualityReport = ref<QualityReport | null>(null)
-const qualityBookTitle = ref('')
-const qualityCounts = ref<Record<string, number>>({})
-const repairOpen = ref(false)
-const repairIssue = ref<QualityIssue | null>(null)
-const repairBody = ref('')
-const repairUrl = ref('')
-const originalUrl = ref('')
-const repairPreview = ref<{ body: string; version: string } | null>(null)
-const missingBusy = ref(false)
-const repairable = computed(() => (qualityReport.value?.issues || []).filter(i =>
-  i.kind === 'missingFile' || i.kind === 'failedDownload'))
-const qualityDownload = computed(() => books.value.find(b => b.id === qualityReport.value?.bookId)?.importType === 'download')
-const qualityIgnored = computed(() => {
-  const book = books.value.find((b) => b.id === qualityReport.value?.bookId)
-  return book?.ignoredChapterTitles ?? []
+
+const initialLoading = computed(() => loading.value && books.value.length === 0)
+const loadError = ref('')
+const deleteConfirmBook = computed(() => books.value.find((book) => book.id === deleteConfirmId.value) || null)
+
+function statusLabel(status: BookListItem['status']): string {
+  if (status === 'downloading') return '下载中'
+  if (status === 'ready') return '完整'
+  return '部分'
+}
+
+function coverStyle(id: string): Record<string, string> {
+  const hues = libraryCoverHues(id)
+  return {
+    '--cover-hue': String(hues.primary),
+    '--cover-hue-secondary': String(hues.secondary),
+  }
+}
+
+function coverImgSrc(book: BookListItem): string | null {
+  // 封面走主进程的 spbf-cover 协议，只给书 id 与文件名；多传书库路径会让参数错位，封面全空。
+  return libraryCoverSrc(book.id, book.coverPath)
+}
+
+function fmtProgress(b: BookListItem): string {
+  return formatLibraryProgress(b)
+}
+
+function fmtProgressTime(b: BookListItem): string {
+  return formatLibraryProgressTime(b)
+}
+
+// 按域拆出的 composable（libraryPage/）：网页书架与最近在读、筛选与网格窗口、
+// 下载任务、质量修复、回收站与统计、编辑与封面、前情提要、卡片菜单。整页刷新 refresh
+// 在下面定义，跨域回调延迟取；模板沿用同名变量。
+const {
+  webBooks,
+  webRefreshing,
+  webBusyId,
+  refreshWebShelf,
+  continueWebBook,
+  refreshWebBook,
+  refreshAllWebBooks,
+  removeWebBook,
+  webProgress,
+  webProgressLabel,
+  webChapterCountLabel,
+  recentViews,
+  recentRow,
+  scrollRecent,
+  onRecentWheel,
+  openRecentItem,
+  continueReading,
+} = useLibraryWebShelf({ books, message, emit, coverImgSrc, fmtProgress, fmtProgressTime })
+
+const {
+  query,
+  searchInputRef,
+  statusFilter,
+  selectedTags,
+  tagsExpanded,
+  sortKey,
+  shelfDensity,
+  hasActiveFilter,
+  visibleBooks,
+  gridBooks,
+  libraryTags,
+  duplicateGroups,
+  duplicateOpen,
+  shelfProgress,
+  virtualizeBooks,
+  pageRef,
+  gridWindow,
+  renderedGridBooks,
+  gridRemaining,
+  onGridScroll,
+  growGridWindow,
+  statusOptions,
+  sortOptions,
+  isSelectedLibraryTag,
+  toggleLibraryTag,
+  disposeQueryDebounce,
+} = useLibraryFilterGrid({ books, recentViews })
+
+const {
+  retryingIds,
+  checkingIds,
+  exportingIds,
+  craftPushingIds,
+  activeDownloadIds,
+  checkMsg,
+  checkErr,
+  updateInbox,
+  failedOpen,
+  failedTitle,
+  failedBookId,
+  failedRows,
+  blockedByBook,
+  unblockingIds,
+  failedGroups,
+  checkAllLoading,
+  checkAllStatus,
+  handleCheckAll,
+  handleCancelCheckAll,
+  failLabel,
+  reloadFailedRows,
+  openFailedList,
+  hasTask,
+  startTask,
+  endTask,
+  clearBlocked,
+  handleOpenUnblock,
+  handleResumeUnblock,
+  handleCancelDownload,
+  handleRetry,
+  handleCheckUpdate,
+  openInboxRow,
+  toggleUpdatePaused,
+  restoreIgnoredTitles,
+  handleExport,
+  handleCraftPush,
+} = useLibraryDownloads({ books, message, emit, refresh: () => refresh() })
+
+const {
+  qualityOpen,
+  qualityLoading,
+  qualityReport,
+  qualityBookTitle,
+  qualityCounts,
+  repairOpen,
+  repairIssue,
+  repairBody,
+  repairUrl,
+  originalUrl,
+  repairPreview,
+  missingBusy,
+  repairable,
+  qualityDownload,
+  qualityIgnored,
+  repairCanUndo,
+  repairSaving,
+  qualityCleanPreview,
+  qualityCleanLoading,
+  qualityCleanConfirmation,
+  checkQuality,
+  fillMissing,
+  openRepair,
+  previewQualityClean,
+  applyQualityClean,
+  saveRepairBody,
+  redownloadRepairChapter,
+  undoRepairBody,
+  ignoreCatalogTitle,
+} = useLibraryQuality({ books, message, refresh: () => refresh() })
+
+const {
+  handleDelete,
+  trashOpen,
+  trashLoading,
+  trashItems,
+  openTrash,
+  statsOpen,
+  statsLoading,
+  statsView,
+  openStats,
+  fmtDuration,
+  fmtChars,
+  statsMaxSeconds,
+  reloadTrash,
+  fmtTrashedAt,
+  trashTotalBytes,
+  fmtBytes,
+  handleRestore,
+  handlePurge,
+} = useLibraryTrashStats({ message, refresh: () => refresh() })
+
+const {
+  coverGenEnabled,
+  coverGenIds,
+  coverBatchRunning,
+  coverBatchTotal,
+  coverBatchDone,
+  coverBatchFailed,
+  COVER_BATCH_LIMIT,
+  editOpen,
+  editSaving,
+  editCoverSaving,
+  editBookId,
+  editTitle,
+  editAuthor,
+  editTags,
+  openEdit,
+  closeEdit,
+  onEditShow,
+  onEditTagsUpdate,
+  onTagInputKeydown,
+  pickCover,
+  saveEdit,
+  missingCoverBooks,
+  generateCoverFor,
+  startCoverBatch,
+} = useLibraryEditCover({ books, message, refresh: () => refresh(), hasTask })
+
+const {
+  recapOpen,
+  recapBook,
+  recapText,
+  recapJobId,
+  recapStopping,
+  openRecap,
+  stopRecap,
+  openRecapBook,
+  refreshRecap,
+  onRecapAiChunk,
+  onRecapAiDone,
+} = useLibraryRecap({ message, emit })
+
+const { cardTaskLabel, cardMenuOptions, handleCardMenu } = useLibraryCardMenu({
+  checkingIds,
+  retryingIds,
+  exportingIds,
+  craftPushingIds,
+  activeDownloadIds,
+  checkMsg,
+  coverGenEnabled,
+  coverGenIds,
+  qualityCounts,
+  qualityLoading,
+  qualityReport,
+  deleteConfirmId,
+  hasTask,
+  openEdit,
+  generateCoverFor,
+  openRecap,
+  checkQuality,
+  handleCheckUpdate,
+  handleRetry,
+  openFailedList,
+  handleExport,
+  handleCraftPush,
 })
-watch(repairUrl, () => { repairPreview.value = null })
-const repairCanUndo = ref(false)
-const repairSaving = ref(false)
-const qualityCleanPreview = ref('')
-const qualityCleanLoading = ref(false)
-const qualityCleanConfirmation = ref('')
+
 let unsubProgress: (() => void) | null = null
 let unsubBlocked: (() => void) | null = null
 let unsubOverview: (() => void) | null = null
 let unsubCheckAll: (() => void) | null = null
 let unsubAiChunk: (() => void) | null = null
 let unsubAiDone: (() => void) | null = null
-let lastErrorToast = ''
-const refreshTracker = createLibraryRefreshTracker()
-
-const visibleBooks = computed(() =>
-  sortLibraryBooks(
-    filterLibraryBooks(books.value, {
-      q: debouncedQuery.value,
-      status: statusFilter.value,
-      selectedTags: selectedTags.value,
-    }),
-    sortKey.value,
-  ),
-)
-
-/**
- * 已经排进「最近在读」那一排的书，不在下面网格里再画一遍（同屏出现两次很困惑）；
- * 搜索 / 筛选时以结果为准全画，否则会让人以为搜索结果少了。
- */
-const gridBooks = computed(() => {
-  if (hasActiveFilter.value) return visibleBooks.value
-  const shown = new Set(recentViews.value.filter((v) => v.kind === 'library').map((v) => v.bookId || ''))
-  return visibleBooks.value.filter((b) => !shown.has(b.id))
-})
-const libraryTags = computed(() => collectLibraryTags(books.value))
-const duplicateGroups = computed(() => findLibraryDuplicateGroups(books.value))
-const duplicateOpen = ref(false)
-function shelfProgress(book: BookListItem): number {
-  if (!book.chapterCount || !book.progress?.chapterId) return 0
-  const match = /^c(\d+)$/.exec(book.progress.chapterId)
-  const index = match ? Number(match[1]) : 1
-  return Math.max(2, Math.min(100, Math.round((index / book.chapterCount) * 100)))
-}
-
-/**
- * 书多时开「跳过屏外卡片渲染」：卡片是响应式网格 + 变高内容（卡墙横幅、展开概览），
- * 不适合固定行高的虚拟列表；用 content-visibility 让浏览器跳过屏外卡片的布局与绘制，
- * 首屏更快、滚动更稳，且不破坏变高卡片。阈值取一屏多一点，小书库不受影响。
- */
-const virtualizeBooks = computed(() => visibleBooks.value.length > 60)
-
-/**
- * 首次挂载/筛选变化后先渲染多少张书卡。
- *
- * 取 36 ≈ 一屏（桌面 3 列 × 6 行）再多一两行：首屏一帧内就位，滚一下才继续补，
- * 命中测试与布局的树也只有这么大。
- */
-const GRID_PAGE_SIZE = 36
-/** 滚动到距底部多少像素时再追加下一批。 */
-const GRID_PREFETCH_PX = 900
-const pageRef = ref<HTMLElement | null>(null)
-/**
- * 只渲染前 N 张书卡，滚到底部再追加。
- *
- * 一次性挂 1000+ 张 n-card 的话，Vue 每次 patch 都要走一遍这棵两万多节点的树：
- * 切页签、下载进度刷新、概览回流都会卡住好几秒。分批渲染后单批只有几十张，
- * 首屏与切页签都回到一帧内；卡片仍是真实 DOM，滚动/锚点/选中都不受影响。
- */
-const gridWindow = ref(GRID_PAGE_SIZE)
-const renderedGridBooks = computed(() => gridBooks.value.slice(0, gridWindow.value))
-const gridRemaining = computed(() => Math.max(0, gridBooks.value.length - renderedGridBooks.value.length))
-
-// 换筛选/换排序等于换了一份列表：把窗口收回第一批，否则会保留上一份列表的深度。
-watch([debouncedQuery, statusFilter, selectedTags, sortKey], () => {
-  gridWindow.value = GRID_PAGE_SIZE
-})
-
-/** 距底部还剩一屏时就追加，别等真滚到底才补，滚动感才连贯。 */
-function onGridScroll(): void {
-  if (gridWindow.value >= gridBooks.value.length) return
-  const el = pageRef.value
-  if (!el) return
-  if (el.scrollTop + el.clientHeight >= el.scrollHeight - GRID_PREFETCH_PX) {
-    growGridWindow()
-  }
-}
-
-/** 追加一批，顺手补一次检查：一批填不满视口时继续补到填满或补完。 */
-function growGridWindow(): void {
-  if (gridWindow.value >= gridBooks.value.length) return
-  gridWindow.value = Math.min(gridBooks.value.length, gridWindow.value + GRID_PAGE_SIZE)
-  requestAnimationFrame(onGridScroll)
-}
-
-/** 最近在读：书库书和网页书在同一张卡里按时间比，谁读得晚显示谁。 */
-type ContinueItem =
-  | { kind: 'library'; book: BookListItem; at: number }
-  | { kind: 'web'; book: WebShelfBook; at: number }
-
-interface RecentView {
-  key: string
-  kind: 'library' | 'web'
-  title: string
-  author: string
-  kicker: string
-  coverSrc: string
-  progress: string
-  time: string
-  bookId?: string
-  url?: string
-}
-
-// 网页书架：只存书目、目录快照与阅读位置，正文留在站点上。
-const webBooks = ref<WebShelfBook[]>([])
-const webRefreshing = ref(false)
-const webBusyId = ref('')
 let unsubShelf: (() => void) | null = null
-// 网页书架刷新也要防竞态：shelf.onChanged 与手动刷新交错时，慢的旧结果会覆盖新列表。
-let webRefreshSeq = 0
+let lastErrorToast = ''
 
-async function refreshWebShelf(): Promise<void> {
-  const seq = ++webRefreshSeq
-  try {
-    const res = await window.api.shelf.list()
-    if (seq !== webRefreshSeq) return
-    webBooks.value = res.ok ? res.books : []
-  } catch {
-    if (seq !== webRefreshSeq) return
-    webBooks.value = []
-  }
-}
-
-function continueWebBook(book: WebShelfBook): void {
-  emit('open-web-book', book.lastChapter.url || book.catalogUrl)
-}
-
-async function refreshWebBook(book: WebShelfBook): Promise<void> {
-  if (webBusyId.value) return
-  webBusyId.value = book.id
-  try {
-    const res = await window.api.shelf.refresh(book.id)
-    if (!res.ok) { message.warning(res.message || '刷新失败'); return }
-    message.success(res.added > 0 ? `《${book.title}》更新 ${res.added} 章` : `《${book.title}》暂无更新`)
-    await refreshWebShelf()
-  } catch { message.error('刷新失败') }
-  finally { webBusyId.value = '' }
-}
-
-async function refreshAllWebBooks(): Promise<void> {
-  if (webRefreshing.value) return
-  webRefreshing.value = true
-  try {
-    const res = await window.api.shelf.refreshAll()
-    message.success(`已检查 ${res.checked} 本，${res.updated} 本有更新`)
-    await refreshWebShelf()
-  } catch { message.error('刷新失败') }
-  finally { webRefreshing.value = false }
-}
-
-async function removeWebBook(book: WebShelfBook): Promise<void> {
-  try {
-    await window.api.shelf.remove(book.id)
-    await refreshWebShelf()
-    message.success(`已从网页书架移除《${book.title}》`)
-  } catch { message.error('移除失败') }
-}
-
-/** 章节序号优先，没有目录快照时退回滚动比例。 */
-function webProgress(book: WebShelfBook): number {
-  const total = book.chapters.length
-  if (total > 0) {
-    const index = book.chapters.findIndex((chapter) => chapter.url === book.lastChapter.url)
-    if (index >= 0) return Math.max(2, Math.min(100, Math.round(((index + 1) / total) * 100)))
-  }
-  if (!book.progress) return 0
-  return Math.max(2, Math.min(100, Math.round(book.progress.scrollRatio * 100) || 2))
-}
-
-function webTime(raw: string): string {
-  const time = Date.parse(raw)
-  if (!Number.isFinite(time)) return ''
-  const date = new Date(time)
-  return `${date.getMonth() + 1}月${date.getDate()}日 ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-}
-
-function webProgressLabel(book: WebShelfBook): string {
-  const total = book.chapters.length
-  const index = total > 0 ? book.chapters.findIndex((chapter) => chapter.url === book.lastChapter.url) : -1
-  const where = index >= 0 ? `读到第 ${index + 1} / ${total} 章` : book.lastChapter.title || '还没读过'
-  const stamp = webTime(book.progress?.updatedAt || book.createdAt)
-  return stamp ? `${where} · ${stamp}` : where
-}
-
-function webChapterCountLabel(book: WebShelfBook): string {
-  return book.chapters.length ? `${book.chapters.length} 章` : '目录待识别'
-}
-
-/** 最近在读最多排这么多本：够摊一屏横向滑，也不至于把首屏拖慢。 */
-const RECENT_LIMIT = 20
-
-const recentItems = computed<ContinueItem[]>(() => {
-  const local: ContinueItem[] = books.value
-    .filter((book) => book.progress?.chapterId)
-    .map((book) => ({ kind: 'library', book, at: Date.parse(book.progress?.updatedAt || '') || 0 }))
-  const web: ContinueItem[] = webBooks.value
-    .filter((book) => book.progress)
-    .map((book) => ({ kind: 'web', book, at: Date.parse(book.progress?.updatedAt || '') || 0 }))
-  return [...local, ...web].sort((a, b) => b.at - a.at).slice(0, RECENT_LIMIT)
-})
-
-const recentViews = computed<RecentView[]>(() => recentItems.value.map((item) => {
-  if (item.kind === 'library') {
-    const book = item.book
-    return {
-      key: `library-${book.id}`,
-      kind: 'library',
-      title: book.title,
-      author: book.author || '未知作者',
-      kicker: '最近在读',
-      coverSrc: coverImgSrc(book) || '',
-      progress: fmtProgress(book),
-      time: fmtProgressTime(book),
-      bookId: book.id,
-    }
-  }
-  const book = item.book
-  return {
-    key: `web-${book.id}`,
-    kind: 'web',
-    title: book.title,
-    author: book.author || book.host,
-    kicker: '最近在读 · 网页书',
-    coverSrc: book.coverUrl || '',
-    progress: webProgressLabel(book),
-    time: '',
-    url: book.lastChapter.url || book.catalogUrl,
-  }
-}))
-
-/** 横向一排「最近在读」：箭头把这一排左右挪一屏多一点。 */
-const recentRow = ref<HTMLElement | null>(null)
-
-function scrollRecent(direction: 1 | -1): void {
-  const el = recentRow.value
-  if (!el) return
-  el.scrollBy({ left: direction * Math.max(280, el.clientWidth * 0.8), behavior: 'smooth' })
-}
-
-/** 鼠标滚轮竖着滚时，让这一排横着走；滚到头就还给页面，不把读者困在条里。 */
-function onRecentWheel(event: WheelEvent): void {
-  const el = recentRow.value
-  if (!el) return
-  if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
-  if (Math.abs(event.deltaY) < 2) return
-  const max = el.scrollWidth - el.clientWidth
-  if (max <= 1) return
-  if ((event.deltaY < 0 && el.scrollLeft <= 0) || (event.deltaY > 0 && el.scrollLeft >= max - 1)) return
-  event.preventDefault()
-  el.scrollLeft = Math.max(0, Math.min(max, el.scrollLeft + event.deltaY))
-}
-
-const initialLoading = computed(() => loading.value && books.value.length === 0)
-const loadError = ref('')
-const hasActiveFilter = computed(
-  () => Boolean(query.value.trim()) || statusFilter.value !== 'all' || selectedTags.value.length > 0,
-)
-const deleteConfirmBook = computed(() => books.value.find((book) => book.id === deleteConfirmId.value) || null)
-
-function openOverview(bookId: string) {
-  overviewBookId.value = bookId
-}
-
-async function retryOverview(bookId: string) {
-  const result = await window.api.bookOverview.retry(bookId)
-  if (!result.ok) message.error(result.message)
-  await refresh()
-}
-
-const statusOptions = [
-  { label: '全部状态', value: 'all' },
-  { label: '下载中', value: 'downloading' },
-  { label: '完整', value: 'ready' },
-  { label: '部分', value: 'partial' },
-]
-const sortOptions = [
-  { label: '最近读过', value: 'updated' },
-  { label: '书名', value: 'title' },
-  { label: '作者', value: 'author' },
-]
+const refreshTracker = createLibraryRefreshTracker()
 
 async function refresh() {
   const requestId = refreshTracker.begin()
@@ -494,649 +353,19 @@ async function refresh() {
   }
 }
 
-let qualityEpoch = 0
-async function checkQuality(bookId: string, show = true, compareCatalog = false) {
-  if (!show && qualityReport.value?.bookId !== bookId) return
-  const epoch = ++qualityEpoch
-  qualityLoading.value = true
-  try {
-    const res = await window.api.library.audit(bookId, compareCatalog)
-    if (epoch !== qualityEpoch) return
-    if (!res.ok) { message.error(res.message); return }
-    qualityReport.value = res.report
-    qualityBookTitle.value = books.value.find((book) => book.id === bookId)?.title || ''
-    qualityCounts.value = { ...qualityCounts.value, [bookId]: res.report.issues.length }
-    if (show) qualityOpen.value = true
-  } catch { message.error('质量检查失败，请稍后重试') }
-  finally { if (epoch === qualityEpoch) qualityLoading.value = false }
+function openOverview(bookId: string) {
+  overviewBookId.value = bookId
 }
 
-// 只补空缺；正常正文、疑似短章和改址候选不参与批处理。
-async function fillMissing() {
-  const bookId = qualityReport.value?.bookId
-  if (!bookId || missingBusy.value) return
-  const items = [...repairable.value]
-  missingBusy.value = true
-  try {
-    const { book } = await window.api.library.get(bookId)
-    const urls = new Map(book?.chapters.map(ch => [ch.id, ch.url]))
-    let count = 0
-    for (const issue of items) {
-      if (!qualityOpen.value || qualityReport.value?.bookId !== bookId) break
-      const url = urls.get(issue.chapterId)
-      if (!url) continue
-      const result = await window.api.download.redownloadChapter(bookId, issue.chapterId, url, { missingOnly: true })
-      if (result.ok) count++
-    }
-    message.info(`已补回 ${count} 章，未补回 ${items.length - count} 章`)
-  } catch { message.error('补章中断，请重新检查') }
-  finally {
-    missingBusy.value = false
-    await checkQuality(bookId, false)
-    await refresh()
-  }
-}
-
-async function openRepair(issue: QualityIssue) {
-  const bookId = qualityReport.value?.bookId
-  if (!bookId) return
-  let chapter: Awaited<ReturnType<typeof window.api.library.readChapter>>
-  let book: Awaited<ReturnType<typeof window.api.library.get>>
-  try {
-    [chapter, book] = await Promise.all([
-      window.api.library.readChapter(bookId, issue.chapterId),
-      window.api.library.get(bookId),
-    ])
-  } catch {
-    // 任一 IPC reject 都要给反馈，否则弹窗永不打开，用户点了「修复」像没反应。
-    message.error('打开修复面板失败，请稍后重试')
-    return
-  }
-  repairIssue.value = issue
-  repairBody.value = chapter.chapter?.body || ''
-  qualityCleanPreview.value = ''
-  qualityCleanConfirmation.value = ''
-  repairCanUndo.value = Boolean(chapter.chapter?.bodyRaw && chapter.chapter.bodyRaw !== chapter.chapter.body)
-  originalUrl.value = book.book?.chapters.find((item) => item.id === issue.chapterId)?.url || ''
-  repairUrl.value = issue.suggestedUrl || originalUrl.value
-  repairPreview.value = null
-  repairOpen.value = true
-}
-
-async function previewQualityClean(confirm = false) {
-  const bookId = qualityReport.value?.bookId
-  const issue = repairIssue.value
-  if (!bookId || !issue || issue.kind !== 'suspectedAd' || repairBody.value.replace(/\s+/g, '').length < 500) return
-  // 已在跑就别再进：连点「确认生成」会并发两次 AI 调用，白花额度。
-  if (qualityCleanLoading.value) return
-  qualityCleanLoading.value = true
-  try {
-    const result = await window.api.ai.clean(bookId, issue.chapterId, confirm)
-    if (result.ok) {
-      qualityCleanPreview.value = result.result.cleaned
-      qualityCleanConfirmation.value = ''
-    } else if ('confirmationRequired' in result && result.confirmationRequired) {
-      qualityCleanConfirmation.value = `${result.message} 约 ${result.budget.estimatedTokens} tokens（估算）。`
-    } else {
-      message.error(result.message)
-    }
-  } catch {
-    message.error('生成清理预览失败，请稍后重试')
-  } finally { qualityCleanLoading.value = false }
-}
-
-async function applyQualityClean() {
-  const bookId = qualityReport.value?.bookId
-  const issue = repairIssue.value
-  if (!bookId || !issue || !qualityCleanPreview.value.trim()) return
-  repairSaving.value = true
-  try {
-    const result = await window.api.library.updateChapterBody(bookId, issue.chapterId, qualityCleanPreview.value)
-    if (result?.ok === false) { message.error(result.message || '应用失败'); return }
-    repairBody.value = qualityCleanPreview.value
-    qualityCleanPreview.value = ''
-    repairCanUndo.value = true
-    await checkQuality(bookId, false)
-    message.success('已应用清理结果；可恢复原始正文')
-  } finally { repairSaving.value = false }
-}
-
-async function saveRepairBody() {
-  const bookId = qualityReport.value?.bookId
-  const issue = repairIssue.value
-  if (!bookId || !issue || !repairBody.value.trim()) return
-  repairSaving.value = true
-  try {
-    const res = await window.api.library.repairChapterBody(bookId, issue.chapterId, repairBody.value)
-    if (!res.ok) { message.error(res.message || '保存失败'); return }
-    message.success('正文已保存；原有标记会在打开章节时重新定位')
-    repairOpen.value = false
-    await checkQuality(bookId, false)
-    await refresh()
-  } finally { repairSaving.value = false }
-}
-
-async function redownloadRepairChapter(apply = false) {
-  const bookId = qualityReport.value?.bookId
-  const issue = repairIssue.value
-  if (!bookId || !issue) return
-  repairSaving.value = true
-  try {
-    const res = await window.api.download.redownloadChapter(bookId, issue.chapterId, repairUrl.value,
-      apply && repairPreview.value ? { expectedVersion: repairPreview.value.version } : { previewOnly: true })
-    if (res.ok && res.preview) { repairPreview.value = res.preview; return }
-    if (!res.ok) { message.error(res.message || '重新提取失败；旧正文已保留'); return }
-    const updated = await window.api.library.readChapter(bookId, issue.chapterId)
-    repairBody.value = updated.chapter?.body || ''
-    repairCanUndo.value = Boolean(updated.chapter?.bodyRaw && updated.chapter.bodyRaw !== repairBody.value)
-    originalUrl.value = repairUrl.value
-    repairPreview.value = null
-    message.success(repairCanUndo.value ? '本章已重新提取，可恢复原有正文' : '本章已重新提取')
-    await checkQuality(bookId, false)
-    await refresh()
-  } catch { message.error('重新提取失败，请重新检查正文') }
-  finally { repairSaving.value = false }
-}
-
-async function undoRepairBody() {
-  const bookId = qualityReport.value?.bookId
-  const issue = repairIssue.value
-  if (!bookId || !issue || !repairCanUndo.value) return
-  repairSaving.value = true
-  try {
-    const res = await window.api.library.updateChapterBody(bookId, issue.chapterId, '', true)
-    if (res?.ok === false) { message.error(res.message || '撤销失败'); return }
-    const chapter = await window.api.library.readChapter(bookId, issue.chapterId)
-    repairBody.value = chapter.chapter?.body || ''
-    repairCanUndo.value = false
-    await checkQuality(bookId, false)
-    message.success('已恢复原始正文')
-  } finally { repairSaving.value = false }
-}
-
-async function handleDelete(bookId: string) {
-  try {
-    const res = await window.api.library.delete(bookId)
-    if (res && 'ok' in res && res.ok === false) {
-      message.error(res.message || '删除失败')
-      return
-    }
-    message.success('已移入回收站')
-    await refresh()
-  } catch {
-    message.error('删除失败，请稍后重试')
-  }
-}
-
-// 回收站
-const trashOpen = ref(false)
-const trashLoading = ref(false)
-const trashItems = ref<TrashItem[]>([])
-
-
-async function openTrash() {
-  trashOpen.value = true
-  await reloadTrash()
-}
-
-// 阅读统计
-const statsOpen = ref(false)
-const statsLoading = ref(false)
-const statsView = ref<ReadingStatsView | null>(null)
-
-async function openStats() {
-  statsOpen.value = true
-  statsLoading.value = true
-  try {
-    const res = await window.api.library.getReadingStats(30)
-    statsView.value = res.ok ? res.stats : null
-    if (!res.ok) message.error(res.message || '读取阅读统计失败')
-  } catch {
-    statsView.value = null
-    message.error('读取阅读统计失败，请稍后重试')
-  } finally {
-    statsLoading.value = false
-  }
-}
-
-/** 秒 → 「X 小时 Y 分钟」/「Y 分钟」/「Z 秒」。 */
-function fmtDuration(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds))
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  if (h > 0) return `${h} 小时 ${m} 分钟`
-  if (m > 0) return `${m} 分钟`
-  return `${total} 秒`
-}
-
-function fmtChars(chars: number): string {
-  const n = Math.max(0, Math.round(chars))
-  return n >= 10_000 ? `${(n / 10_000).toFixed(1)} 万字` : `${n} 字`
-}
-
-/** 最近 30 天里最大的一天时长：热力条按它取相对高度。 */
-const statsMaxSeconds = computed(() => {
-  const days = statsView.value?.days ?? []
-  return Math.max(1, ...days.map((d) => d.seconds))
-})
-
-async function reloadTrash() {
-  trashLoading.value = true
-  try {
-    const res = await window.api.library.listTrash()
-    if (res.ok) trashItems.value = res.items
-    else message.error(res.message || '读取回收站失败')
-  } catch {
-    message.error('读取回收站失败，请稍后重试')
-  } finally {
-    trashLoading.value = false
-  }
-}
-
-function fmtTrashedAt(iso: string): string {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('zh-CN')
-}
-
-/** 回收站占用：删掉的书还占着同一块盘，界面得让人看得见。 */
-const trashTotalBytes = computed(() => trashItems.value.reduce((sum, item) => sum + (item.sizeBytes || 0), 0))
-
-function fmtBytes(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
-}
-
-async function handleRestore(name: string) {
-  try {
-    const res = await window.api.library.restoreTrash(name)
-    if (res.ok) {
-      message.success('已还原到书库')
-      await Promise.all([reloadTrash(), refresh()])
-    } else {
-      message.error(res.message || '还原失败')
-    }
-  } catch {
-    message.error('还原失败，请稍后重试')
-  }
-}
-
-async function handlePurge(name?: string) {
-  try {
-    const res = await window.api.library.purgeTrash(name)
-    if (res.ok) {
-      message.success(name ? '已彻底清除' : `已清空回收站（${res.purged} 项）`)
-      await reloadTrash()
-    } else {
-      message.error(res.message || '清除失败')
-    }
-  } catch {
-    message.error('清除失败，请稍后重试')
-  }
-}
-
-// 全部检查更新
-const checkAllLoading = ref(false)
-const checkAllStatus = ref('')
-
-function checkAllSummary(res: import('@shared/types').CheckAllResult): string {
-  const updated = res.results.filter((r) => r.ok && r.added > 0)
-  const failed = res.results.filter((r) => !r.ok)
-  const parts: string[] = []
-  parts.push(`共 ${res.total} 本可更新`)
-  if (updated.length) parts.push(`${updated.length} 本有新章 +${updated.reduce((n, r) => n + (r.ok ? r.added : 0), 0)} 章`)
-  else parts.push('暂无新章')
-  if (failed.length) parts.push(`${failed.length} 本失败`)
-  if (res.checked < res.total) parts.push('已中止')
-  return parts.join('，')
-}
-
-async function handleCheckAll() {
-  checkAllLoading.value = true
-  try {
-    const res = await window.api.download.checkAll()
-    checkAllStatus.value = ''
-    if (!res.ok) {
-      message.warning(res.message || '无法开始批量检查')
-      return
-    }
-    const summary = checkAllSummary(res)
-    const hasFail = res.results.some((r) => !r.ok)
-    if (hasFail) message.warning(summary)
-    else message.success(summary)
-    await refresh()
-  } finally {
-    checkAllLoading.value = false
-  }
-}
-
-function handleCancelCheckAll() {
-  void window.api.download.cancelCheckAll()
-}
-
-function failLabel(ch: ChapterMeta): string {
-  const message = ch.failMessage?.trim()
-  if (message) return message
-  if (ch.failCode && FAIL_CODE_ZH[ch.failCode]) return FAIL_CODE_ZH[ch.failCode]
-  return '正文为空或过短'
-}
-
-async function reloadFailedRows(bookId: string) {
-  const res = await window.api.library.get(bookId)
-  failedRows.value = (res.book?.chapters || []).filter((c) => c.status === 'failed' || c.status === 'empty')
-}
-
-async function openFailedList(bookId: string, title: string) {
-  failedBookId.value = bookId
-  failedTitle.value = title
-  failedOpen.value = true
-  await reloadFailedRows(bookId)
-}
-
-function hasTask(ids: string[], bookId: string): boolean {
-  return ids.includes(bookId)
-}
-
-function startTask(
-  ids: typeof retryingIds | typeof checkingIds | typeof exportingIds | typeof craftPushingIds | typeof activeDownloadIds | typeof unblockingIds,
-  bookId: string,
-) {
-  if (!ids.value.includes(bookId)) ids.value = [...ids.value, bookId]
-}
-
-function endTask(
-  ids: typeof retryingIds | typeof checkingIds | typeof exportingIds | typeof craftPushingIds | typeof activeDownloadIds | typeof unblockingIds,
-  bookId: string,
-) {
-  ids.value = ids.value.filter((id) => id !== bookId)
-}
-
-function clearBlocked(bookId: string): void {
-  if (!blockedByBook.value[bookId]) return
-  const next = { ...blockedByBook.value }
-  delete next[bookId]
-  blockedByBook.value = next
-}
-
-/** 只把卡住的那一章打开给用户在浏览页里亲自处理：软件不代登录、不代付费、不代点验证。 */
-async function handleOpenUnblock(bookId: string) {
-  const blocked = blockedByBook.value[bookId]
-  if (!blocked) return
-  startTask(unblockingIds, bookId)
-  try {
-    const res = await window.api.download.openUnblock(bookId, blocked.chapterId)
-    if (res.ok) emit('go-browse', res.url)
-    else message.error(res.message)
-  } finally {
-    endTask(unblockingIds, bookId)
-  }
-}
-
-async function handleResumeUnblock(bookId: string) {
-  const res = await window.api.download.resumeUnblock(bookId)
-  if (res.ok) message.success('已继续下载')
-  else message.error(res.message || '无法继续下载')
-}
-
-/** 卡在墙上的任务以前只能等，现在可以直接收工（已下好的章不受影响）。 */
-async function handleCancelDownload(bookId: string) {
-  await window.api.download.cancel(bookId)
-  message.success('已取消本次下载，已下好的章节保留')
-}
-
-async function handleRetry(bookId: string) {
-  if (hasTask(retryingIds.value, bookId) || hasTask(activeDownloadIds.value, bookId)) return
-  startTask(retryingIds, bookId)
-  try {
-    const res = await window.api.download.retryFailed(bookId)
-    if (!res.ok) message.error(res.message || '重试失败')
-  } catch {
-    message.error('重试失败，请稍后再试')
-  } finally {
-    // IPC reject 也要收尾，否则 id 永久留在 retryingIds，卡片卡在「正在重试」且菜单永久禁用。
-    endTask(retryingIds, bookId)
-  }
-}
-
-async function handleCheckUpdate(bookId: string) {
-  if (hasTask(checkingIds.value, bookId) || hasTask(activeDownloadIds.value, bookId)) return
-  startTask(checkingIds, bookId)
-  try {
-    const res = await window.api.download.checkUpdate(bookId)
-    endTask(checkingIds, bookId)
-    if (res.ok && (res.added > 0 || (res.changed ?? 0) > 0)) {
-      startTask(activeDownloadIds, bookId)
-      const i = books.value.findIndex((b) => b.id === bookId)
-      if (i >= 0) {
-        const cur = books.value[i]
-        books.value[i] = {
-          ...cur,
-          chapterCount: applyAddedChapterCount(cur.chapterCount, res.added),
-        }
-      }
-    }
-    checkMsg.value = { ...checkMsg.value, [bookId]: checkUpdateMessage(res) }
-    checkErr.value = { ...checkErr.value, [bookId]: !res.ok }
-    if (!res.ok && checkUpdateNeedsBrowse((res as { code?: FailCode }).code)) {
-      message.warning(res.message)
-      const detail = await window.api.library.get(bookId)
-      emit('go-browse', detail.book?.sourceUrl)
-    }
-    if (res.ok && res.added > 0) await refresh()
-  } catch (e: unknown) {
-    const text = e instanceof Error ? e.message : String(e)
-    checkMsg.value = { ...checkMsg.value, [bookId]: text || '检查更新失败' }
-    checkErr.value = { ...checkErr.value, [bookId]: true }
-  } finally {
-    endTask(checkingIds, bookId)
-  }
-}
-
-function openInboxRow(bookId: string): void {
-  emit('open-book', bookId)
-}
-
-async function toggleUpdatePaused(bookId: string): Promise<void> {
-  const book = books.value.find((item) => item.id === bookId)
-  if (!book) return
-  const paused = !book.updatePaused
-  const res = await window.api.library.setUpdatePaused(bookId, paused)
-  if (!res.ok) {
-    message.error(res.message || '保存追更状态失败')
-    return
-  }
+async function retryOverview(bookId: string) {
+  const result = await window.api.bookOverview.retry(bookId)
+  if (!result.ok) message.error(result.message)
   await refresh()
 }
 
-async function restoreIgnoredTitles(bookId: string): Promise<void> {
-  const book = books.value.find((item) => item.id === bookId)
-  if (!book) return
-  for (const title of book.ignoredChapterTitles ?? []) {
-    const res = await window.api.library.setUpdatePaused(bookId, false, title, false)
-    if (!res.ok) {
-      message.error(res.message || '恢复番外失败')
-      return
-    }
-  }
-  await refresh()
-  message.success('已恢复被忽略的番外标题')
-}
-
-async function ignoreCatalogTitle(title: string): Promise<void> {
-  const bookId = qualityReport.value?.bookId
-  if (!bookId) return
-  const res = await window.api.library.setUpdatePaused(bookId, false, title, true)
-  if (!res.ok) {
-    message.error(res.message || '忽略番外失败')
-    return
-  }
-  await refresh()
-  message.success(`已忽略《${title}》，后续追更不再提示`)
-}
-
-async function handleExport(bookId: string, format: 'txt' | 'epub') {
-  if (hasTask(exportingIds.value, bookId)) return
-  const { filePaths } = await window.api.dialog.openDirectory('选择导出目录')
-  const dest = filePaths?.[0]
-  if (!dest) return
-  startTask(exportingIds, bookId)
-  try {
-    const res = await window.api.library.export(bookId, format, dest)
-    if (res.ok) message.success(`已导出到 ${res.path}`)
-    else message.error(res.message || '导出失败')
-  } finally {
-    endTask(exportingIds, bookId)
-  }
-}
-
-/**
- * 把一本书的读书产物推到 Crafty（概览、人物与伏笔、章节笔记、划线批注）。
- * 第二次推同一本会更新上次那篇；正文不出本机，这里也不碰目录选择。
- */
-async function handleCraftPush(bookId: string) {
-  if (hasTask(craftPushingIds.value, bookId)) return
-  startTask(craftPushingIds, bookId)
-  try {
-    const res = await window.api.craft.push(bookId)
-    if (res.ok) {
-      message.success(res.result.created ? '已推送到 Crafty（新建一篇）' : '已推送到 Crafty（更新上次那篇）')
-    } else {
-      message.error(res.message || '推送失败')
-    }
-  } catch (e) {
-    message.error(userFacingError(e, '推送失败，请稍后重试'))
-  } finally {
-    endTask(craftPushingIds, bookId)
-  }
-}
-
-function openEdit(book: BookListItem) {
-  if (editSaving.value || editCoverSaving.value) return
-  editBookId.value = book.id
-  editTitle.value = book.title
-  editAuthor.value = book.author || ''
-  editTags.value = normalizeEditTags(book.tags || [])
-  editOpen.value = true
-}
-
-function closeEdit() {
-  if (editSaving.value || editCoverSaving.value) return
-  editOpen.value = false
-  editBookId.value = ''
-}
-
-function onEditShow(show: boolean) {
-  if (show) return
-  if (editSaving.value || editCoverSaving.value) {
-    editOpen.value = true
-    return
-  }
-  closeEdit()
-}
-
-function onEditTagsUpdate(next: string[]) {
-  editTags.value = normalizeEditTags(next)
-}
-
-function onTagInputKeydown(e: KeyboardEvent) {
-  if (e.key !== ',' && e.key !== '，') return
-  e.preventDefault()
-  const target = e.target as HTMLInputElement | null
-  const draft = target?.value || ''
-  editTags.value = normalizeEditTags([...editTags.value, draft])
-  if (target) target.value = ''
-}
-
-async function pickCover() {
-  if (editSaving.value || editCoverSaving.value || !editBookId.value) return
-  let sourcePath: string | null
-  try {
-    sourcePath = await window.api.library.pickCoverFile()
-  } catch {
-    message.error('保存失败，已保留原来的信息')
-    return
-  }
-  if (sourcePath == null) return
-  editCoverSaving.value = true
-  try {
-    const res = await window.api.library.setCover({
-      bookId: editBookId.value,
-      sourcePath,
-    })
-    if (res && 'ok' in res && res.ok) {
-      message.success('已保存')
-      await refresh()
-    } else {
-      message.error(mapLibraryCoverError(res && 'message' in res ? res.message : ''))
-    }
-  } catch {
-    message.error('保存失败，已保留原来的信息')
-  } finally {
-    editCoverSaving.value = false
-  }
-}
-
-async function saveEdit() {
-  if (editSaving.value || editCoverSaving.value || !editBookId.value) return
-  const title = editTitle.value.trim()
-  if (!title) {
-    message.error('书名不能为空')
-    return
-  }
-  editSaving.value = true
-  try {
-    const res = await window.api.library.updateMeta({
-      bookId: editBookId.value,
-      title,
-      author: editAuthor.value.trim(),
-      tags: normalizeEditTags(editTags.value),
-    })
-    if (res && 'ok' in res && res.ok) {
-      message.success('已保存')
-      editOpen.value = false
-      editBookId.value = ''
-      await refresh()
-    } else {
-      message.error('保存失败，已保留原来的信息')
-    }
-  } catch {
-    message.error('保存失败，已保留原来的信息')
-  } finally {
-    editSaving.value = false
-  }
-}
-
-function statusLabel(status: BookListItem['status']): string {
-  if (status === 'downloading') return '下载中'
-  if (status === 'ready') return '完整'
-  return '部分'
-}
-
-function coverStyle(id: string): Record<string, string> {
-  const hues = libraryCoverHues(id)
-  return {
-    '--cover-hue': String(hues.primary),
-    '--cover-hue-secondary': String(hues.secondary),
-  }
-}
-
-function coverImgSrc(book: BookListItem): string | null {
-  // 封面走主进程的 spbf-cover 协议，只给书 id 与文件名；多传书库路径会让参数错位，封面全空。
-  return libraryCoverSrc(book.id, book.coverPath)
-}
-
-function isSelectedLibraryTag(tag: string): boolean {
-  const key = tag.toLowerCase()
-  return selectedTags.value.some((item) => item.toLowerCase() === key)
-}
-
-/** 多选标签：点一下加入、再点移除；多个标签按「含任一」取并集。 */
-function toggleLibraryTag(tag: string) {
-  const key = tag.toLowerCase()
-  selectedTags.value = isSelectedLibraryTag(tag)
-    ? selectedTags.value.filter((item) => item.toLowerCase() !== key)
-    : [...selectedTags.value, tag]
+async function confirmDelete(bookId: string) {
+  deleteConfirmId.value = null
+  await handleDelete(bookId)
 }
 
 function focusLibrarySearch() {
@@ -1150,139 +379,8 @@ function onLibraryKeydown(e: KeyboardEvent) {
   focusLibrarySearch()
 }
 
-/** 没有封面的书：批量补齐只跑这些，已有的书不重复花额度。 */
-const missingCoverBooks = computed(() => books.value.filter((book) => !book.coverPath))
-
-async function generateCoverFor(book: BookListItem, opts: { silent?: boolean } = {}): Promise<boolean> {
-  if (hasTask(coverGenIds.value, book.id)) return false
-  coverGenIds.value = [...coverGenIds.value, book.id]
-  try {
-    const res = await window.api.library.generateCover(book.id)
-    if ('ok' in res && res.ok) {
-      const target = books.value.find((item) => item.id === book.id)
-      if (target) target.coverPath = res.coverPath
-      return true
-    }
-    if (!opts.silent) message.error(('message' in res && res.message) || '生成封面失败')
-    return false
-  } catch {
-    if (!opts.silent) message.error('生成封面失败')
-    return false
-  } finally {
-    coverGenIds.value = coverGenIds.value.filter((id) => id !== book.id)
-  }
-}
-
-/** 批量补齐：渲染层自己排队（并发 2），随时可停；不加主进程任务队列，关页即结束。 */
-async function startCoverBatch(): Promise<void> {
-  if (coverBatchRunning.value) {
-    coverBatchCancelled = true
-    return
-  }
-  const targets = missingCoverBooks.value
-    .filter((book) => book.status !== 'downloading')
-    .slice(0, COVER_BATCH_LIMIT)
-  if (!targets.length) return
-  coverBatchRunning.value = true
-  coverBatchCancelled = false
-  coverBatchTotal.value = targets.length
-  coverBatchDone.value = 0
-  coverBatchFailed.value = 0
-  let cursor = 0
-  const worker = async () => {
-    while (!coverBatchCancelled && cursor < targets.length) {
-      const book = targets[cursor]
-      cursor += 1
-      const ok = await generateCoverFor(book, { silent: true })
-      if (ok) coverBatchDone.value += 1
-      else coverBatchFailed.value += 1
-    }
-  }
-  try {
-    await Promise.all([worker(), worker()])
-  } finally {
-    const cancelled = coverBatchCancelled
-    coverBatchRunning.value = false
-    const done = coverBatchDone.value
-    const failed = coverBatchFailed.value
-    if (cancelled) message.info(`已停止：生成 ${done} 张，失败 ${failed} 张`)
-    else if (failed) message.warning(`已生成 ${done} 张封面，${failed} 张失败（多为模型不支持或额度问题）`)
-    else message.success(`已生成 ${done} 张封面`)
-  }
-}
-function cardTaskLabel(book: BookListItem): string {
-  if (hasTask(checkingIds.value, book.id)) return '正在检查更新…'
-  if (hasTask(retryingIds.value, book.id)) return '正在重试失败章…'
-  if (hasTask(exportingIds.value, book.id)) return '正在导出…'
-  if (hasTask(craftPushingIds.value, book.id)) return '正在推送到 Crafty…'
-  if (hasTask(activeDownloadIds.value, book.id)) return '正在下载新章节…'
-  return checkMsg.value[book.id] || libraryFailureLabel(book)
-}
-
-function cardMenuOptions(book: BookListItem): DropdownOption[] {
-  return libraryMenuEntries(book)
-    .filter((entry) => entry !== 'gen-cover' || coverGenEnabled.value)
-    .map((entry) => {
-    if (entry.startsWith('divider-')) return { type: 'divider', key: entry }
-    if (entry === 'gen-cover') {
-      const running = hasTask(coverGenIds.value, book.id)
-      return { label: running ? '正在生成封面…' : '生成 AI 封面', key: entry, disabled: running }
-    }
-    if (entry === 'edit') return { label: '编辑信息', key: entry }
-    if (entry === 'recap') return { label: '前情提要', key: entry }
-    if (entry === 'quality') return {
-      label: `检查质量${qualityCounts.value[book.id] ? `（${qualityCounts.value[book.id]}）` : ''}`,
-      key: entry,
-      disabled: qualityLoading.value && qualityReport.value?.bookId === book.id,
-    }
-    if (entry === 'check-update') {
-      const running = hasTask(checkingIds.value, book.id) || hasTask(activeDownloadIds.value, book.id)
-      return { label: running ? '正在检查更新…' : '检查更新', key: entry, disabled: running }
-    }
-    if (entry === 'retry-failed') {
-      const running = hasTask(retryingIds.value, book.id) || hasTask(activeDownloadIds.value, book.id)
-      return { label: running ? '正在重试失败章…' : '重试失败章', key: entry, disabled: running }
-    }
-    if (entry === 'view-failed') return { label: '查看失败章', key: entry }
-    if (entry === 'craft-push') {
-      const running = hasTask(craftPushingIds.value, book.id)
-      return { label: running ? '正在推送到 Crafty…' : '推送到 Crafty', key: entry, disabled: running }
-    }
-    if (entry === 'export-txt' || entry === 'export-epub') {
-      const running = hasTask(exportingIds.value, book.id)
-      const format = entry === 'export-txt' ? 'txt' : 'epub'
-      return { label: running ? `正在导出 ${format}…` : `导出 ${format}`, key: entry, disabled: running }
-    }
-    return { label: '移入回收站', key: entry }
-  })
-}
-
-function handleCardMenu(book: BookListItem, key: string | number) {
-  const action = String(key) as LibraryMenuKey
-  if (action === 'edit') openEdit(book)
-  else if (action === 'gen-cover') void generateCoverFor(book)
-  else if (action === 'recap') void openRecap(book)
-  else if (action === 'quality') void checkQuality(book.id)
-  else if (action === 'check-update') void handleCheckUpdate(book.id)
-  else if (action === 'retry-failed') void handleRetry(book.id)
-  else if (action === 'view-failed') void openFailedList(book.id, book.title)
-  else if (action === 'export-txt') void handleExport(book.id, 'txt')
-  else if (action === 'export-epub') void handleExport(book.id, 'epub')
-  else if (action === 'craft-push') void handleCraftPush(book.id)
-  else if (action === 'trash') deleteConfirmId.value = book.id
-}
-
-async function confirmDelete(bookId: string) {
-  deleteConfirmId.value = null
-  await handleDelete(bookId)
-}
-
-function fmtProgress(b: BookListItem): string {
-  return formatLibraryProgress(b)
-}
-
-function fmtProgressTime(b: BookListItem): string {
-  return formatLibraryProgressTime(b)
+function openDuplicateBook(bookId: string) {
+  emit('open-book', bookId)
 }
 
 watch(
@@ -1295,81 +393,14 @@ watch(
   },
 )
 
-/** 前情提要弹窗的取数序号：await 期间又开了另一本时，旧结果不能覆盖新弹窗。 */
-let recapSeq = 0
-
-async function openRecap(item: BookListItem) {
-  recapBook.value = item
-  recapOpen.value = true
-  if (!item.progress?.chapterId) {
-    recapText.value = '还没有阅读进度，打开阅读器读几章再来。'
-    return
-  }
-  const seq = ++recapSeq
-  try {
-    const res = await window.api.ai.getSummaries(item.id)
-    if (seq !== recapSeq) return
-    recapText.value = res.ok ? (res.summaries.storySoFar?.text || '还没有前情提要。请先「生成本章摘要」，再点「刷新看到这里」。') : res.message
-  } catch {
-    if (seq !== recapSeq) return
-    recapText.value = '读取前情提要失败，请稍后重试'
-  }
-}
-
-function stopRecap() {
-  if (!recapJobId.value) return
-  recapStopping.value = true
-  void window.api.ai.cancel(recapJobId.value)
-}
-
-function openRecapBook() {
-  if (recapBook.value) emit('open-book', recapBook.value.id)
-}
-
-function openDuplicateBook(bookId: string) {
-  emit('open-book', bookId)
-}
-
-function openRecentItem(item: RecentView) {
-  if (item.kind === 'library') {
-    if (item.bookId) emit('open-book', item.bookId)
-    return
-  }
-  if (item.url) emit('open-web-book', item.url)
-}
-
-function continueReading() {
-  const first = recentViews.value[0]
-  if (first) openRecentItem(first)
-}
-
-async function refreshRecap() {
-  const item = recapBook.value
-  if (!item?.progress?.chapterId || aiSaveRecoveryActive.value) return
-  const res = await window.api.ai.storySoFar(item.id, item.progress.chapterId)
-  if (!res.ok) return message.error(res.message)
-  recapStopping.value = false
-  recapJobId.value = res.jobId
-  recapText.value = ''
-}
-
 onMounted(() => {
   unsubOverview = window.api.bookOverview.onChanged(() => { void refresh() })
   unsubShelf = window.api.shelf.onChanged(() => { void refreshWebShelf() })
   void refreshWebShelf()
   window.addEventListener('keydown', onLibraryKeydown)
   pageRef.value?.addEventListener('scroll', onGridScroll, { passive: true })
-  unsubAiChunk = window.api.ai.onChunk(({ jobId, delta }) => { if (jobId === recapJobId.value) recapText.value += delta })
-  unsubAiDone = window.api.ai.onDone((event) => {
-    if (event.jobId !== recapJobId.value) return
-    recapJobId.value = ''
-    if (recapStopping.value) {
-      recapStopping.value = false
-      if (recapBook.value) void openRecap(recapBook.value)
-      return
-    }
-    recapText.value = event.ok ? event.text : `错误：${event.message}`
-  })
+  unsubAiChunk = window.api.ai.onChunk(onRecapAiChunk)
+  unsubAiDone = window.api.ai.onDone(onRecapAiDone)
   refresh()
   unsubProgress = window.api.download.onProgress((p: DownloadProgress) => {
     if (p.status === 'running' || p.status === 'awaitingHuman') {
@@ -1420,7 +451,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  if (queryDebounceTimer) { clearTimeout(queryDebounceTimer); queryDebounceTimer = null }
+  disposeQueryDebounce()
   unsubOverview?.()
   unsubShelf?.()
   window.removeEventListener('keydown', onLibraryKeydown)

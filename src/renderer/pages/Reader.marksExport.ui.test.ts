@@ -133,7 +133,8 @@ describe('Reader 标注导出与金句卡片（模板接线）', () => {
 
   it('划词菜单登记「生成金句卡片」，并接到保存图片的 IPC', async () => {
     const source = await readerSurface()
-    expect(source).toContain("case 'card': void exportQuoteCard(); return")
+    // 选区面板搬到 readerSelectionPanel.ts 后经 Prettier 排版，case 改为多行；断言同一接线。
+    expect(source).toContain("case 'card':\n        void exportQuoteCard()\n        return")
     expect(source).toContain('window.api.dialog.saveImage(')
     expect(source).toContain('renderQuoteCardPng(')
     // 卡片配色跟随当前阅读主题，不是写死浅色

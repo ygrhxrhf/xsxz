@@ -1,9 +1,10 @@
-import { readFile } from 'node:fs/promises'
+import { readerSurface } from '../testSupport/readerSurface'
 import { describe, expect, it } from 'vitest'
 
 describe('Reader paragraph TTS wiring', () => {
   it('wires the explicit paragraph control to the requested index without a paragraph click binding', async () => {
-    const source = await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')
+    // 听书实现搬到了 readerTts.ts：断言看「实现里有没有这条」，读拼接后的源码面。
+    const source = await readerSurface()
     expect(source).toContain('function startTtsFromParagraph(index: number)')
     expect(source).toContain('ttsStart(index)')
     expect(source).toContain('@mouseup.stop @click.stop="startTtsFromParagraph(i)"')
@@ -11,7 +12,8 @@ describe('Reader paragraph TTS wiring', () => {
   })
 
   it('splits voices by speaker only on the online path, and never blocks playback when annotation fails', async () => {
-    const source = await readFile(new URL('./Reader.vue', import.meta.url), 'utf-8')
+    // 听书实现搬到了 readerTts.ts：断言看「实现里有没有这条」，读拼接后的源码面。
+    const source = await readerSurface()
     // 只在在线语音且配了角色音色时才请求标注
     expect(source).toContain("if (ttsSource.value !== 'online' || !Object.keys(ttsRoleVoices.value).length) return")
     expect(source).toContain('window.api.ai.ttsRoles(')

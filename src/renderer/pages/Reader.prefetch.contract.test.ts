@@ -154,7 +154,9 @@ describe('Reader adjacent prefetch contract', () => {
     expect(source).toContain('chapterPrefetch.invalidate(bookId, chapterId)')
     expect(source).toContain('chapterPrefetch.dispose()')
     const openStart = source.indexOf('async function openChapter')
-    const openEnd = source.indexOf('function scrollToRatio', openStart)
+    // scrollToRatio 已随滚动域搬到 readerScrollProgress.ts；openChapter 块切到其后的接线注释为止。
+    const openEnd = source.indexOf('\n// 滚动锚点与进度', openStart)
+    expect(openEnd).toBeGreaterThan(openStart)
     const openBlock = source.slice(openStart, openEnd)
     expect(openBlock).toContain('closeSelectionTools()')
     expect(openBlock).toContain('stopTts(continueListening)')

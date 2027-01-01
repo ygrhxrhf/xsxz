@@ -1,15 +1,9 @@
-import { readdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
+import { browseSurface } from '../testSupport/browseSurface'
 
-async function browseSource(): Promise<string> {
-  // 阅读覆层拆成 browse/ 下的组件与组合式后，契约断言要同时看到 Browse.vue 与 browse/ 下源码
-  const parts = [await readFile(new URL('./Browse.vue', import.meta.url), 'utf-8')]
-  const dir = new URL('./browse/', import.meta.url)
-  for (const file of (await readdir(dir)).filter((f) => f.endsWith('.vue') || f.endsWith('.ts')).sort()) {
-    parts.push(await readFile(new URL(`./browse/${file}`, import.meta.url), 'utf-8'))
-  }
-  return parts.join('\n')
-}
+// 阅读覆层与各域逻辑拆成 browse/ 下的组件与组合式后，契约断言看拼接的源码面
+const browseSource = browseSurface
 
 describe('Browse web reading mode contract', () => {
   it('hides the app toolbar and hosts reading mode as an immersive overlay', async () => {
@@ -71,7 +65,7 @@ describe('Browse web reading mode contract', () => {
     expect(changeChapter).not.toContain('exitReadingMode')
     expect(source).toContain('await window.api.browse.readingPage(url)')
     expect(source).toContain('window.api.browse.getReadingPos(url)')
-    expect(source).toContain('window.api.browse.saveReadingPos({')
+    expect(source).toContain('.saveReadingPos({')
     expect(source).toContain('readingSaveTimer = setTimeout(write, 800)')
     expect(source).toContain('prefetchNeighborChapter')
     expect(source).toContain('window.api.browse.prefetchChapter(next.url)')
@@ -142,7 +136,7 @@ describe('Browse web reading mode contract', () => {
 
   it('persists reading-mode marks by canonical chapter url', async () => {
     const source = await browseSource()
-    expect(source).toContain("import { selectionRangeOffsets } from './selectionOffsets'")
+    expect(source).toContain("import { selectionRangeOffsets } from '../selectionOffsets'")
     expect(source).toContain("import { decorateText, relocateRange } from '@shared/paragraphSearch'")
     expect(source).toContain('window.api.webAnnotations.add({')
     expect(source).toContain('window.api.webAnnotations.list(url)')
@@ -172,7 +166,10 @@ describe('Browse web reading mode contract', () => {
   it('reuses the reader toolbar look and pin order for the web selection bar', async () => {
     const source = await browseSource()
     // 图标与顺序跟阅读器同源：同一套 glyph、同一个钉住键、同一个顺序纯函数。
-    expect(source).toContain("import { SEL_ACTION_ICON, SELECTION_ACTIONS, WEB_SELECTION_ACTION_IDS, readPinned, webSelectionActionIds, type SelectionActionId } from './readerSelection'")
+    expect(source).toContain("import { SEL_ACTION_ICON } from './readerSelection'")
+    expect(source).toContain(
+      "import {\n  SELECTION_ACTIONS,\n  WEB_SELECTION_ACTION_IDS,\n  readPinned,\n  webSelectionActionIds,\n  type SelectionActionId,\n} from '../readerSelection'",
+    )
     expect(source).toContain('webSelectionActionIds(WEB_SELECTION_ACTION_IDS, readPinned())')
     // 硬编码的五个文字按钮换成 v-for 驱动的图标条，每项带 title 与 data-action。
     expect(source).toContain('v-for="action in webSelActions"')
@@ -256,7 +253,7 @@ describe('Browse web reading mode contract', () => {
     expect(source).not.toContain('窗口太窄，双栏已临时改为单栏')
     expect(source).toContain('measureColumnsFit()')
     // 翻页判定翻转、DOM 落地后再量：从滚动切双栏也能触发窄窗回退；回退布局落地后再还原锚点
-    expect(source).toContain('void nextTick(() => {\n    measureColumnsFit()')
+    expect(source).toContain('void nextTick(() => {\n      measureColumnsFit()')
     // 版心 / 字号变化会改双栏几何，变了就重测
     expect(source).toContain('watch([() => readerPrefs.value.contentWidth, () => readerPrefs.value.fontSize]')
   })

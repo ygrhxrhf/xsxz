@@ -1,19 +1,10 @@
-import { readFile } from 'node:fs/promises'
+import { readerSurface } from '../testSupport/readerSurface'
 import { describe, expect, it } from 'vitest'
 
-/** 助手面板的实现搬去了 readerAssistant.ts：这些契约断言看的是「实现里有没有这条」，
- *  所以把 Reader.vue 与该模块拼起来看（模板与接线仍在 Reader.vue 里断言）。 */
-async function readReaderSurface(): Promise<string> {
-  const [reader, assistant] = await Promise.all([
-    readFile(new URL('./Reader.vue', import.meta.url), 'utf-8'),
-    readFile(new URL('./readerAssistant.ts', import.meta.url), 'utf-8'),
-  ])
-  return reader + assistant
-}
 
 describe('Reader memory source navigation contract', () => {
   it('reads local plain text, relocates, and opens the matching paragraph', async () => {
-    const source = await readReaderSurface()
+    const source = await readerSurface()
     const start = source.indexOf('async function jumpToMemorySource')
     const end = source.indexOf('async function markMemoryItem', start)
     const block = source.slice(start, end)
@@ -31,7 +22,7 @@ describe('Reader memory source navigation contract', () => {
   })
 
   it('renders every source as a keyboard-accessible plain-text button', async () => {
-    const source = await readReaderSurface()
+    const source = await readerSurface()
     // 记忆看板里每个来源都要能跳回原文：人物、关系、伏笔、事件、时间线各一处
     expect(source.match(/<button v-for="source in item.sources"/g)).toHaveLength(5)
     expect(source.match(/@click="jumpToMemorySource\(source\)"/g)).toHaveLength(5)
