@@ -21,6 +21,9 @@ const CONTENT_SECURITY_POLICY = [
   "media-src 'self' data: blob:",
   "worker-src 'self' blob:",
   "child-src 'self' blob:",
+  // 只许同源本地帧（腾讯地图隔离页 map-frame.html）；远程脚本在帧内自带 CSP，
+  // 主渲染进程 script-src 仍 'self'，不因地图放宽。
+  "frame-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'none'",
@@ -30,7 +33,9 @@ function productionCsp(): Plugin {
   return {
     name: 'spbf-production-csp',
     apply: 'build',
-    transformIndexHtml(html) {
+    transformIndexHtml(html, ctx) {
+      // 地图隔离页自带只放行腾讯域的 CSP；主 CSP 叠上去会把帧内远程脚本一并拦死。
+      if (ctx.filename.endsWith('map-frame.html')) return html
       return html.replace(
         '<head>',
         `<head>
@@ -92,6 +97,13 @@ export default defineConfig({
     build: {
       target: CHROME_TARGET,
       minify: 'esbuild',
+      rollupOptions: {
+        input: {
+          index: resolve('src/renderer/index.html'),
+          // 腾讯地图 sandbox 隔离帧页面，与 index 同目录产出。
+          'map-frame': resolve('src/renderer/map-frame.html'),
+        },
+      },
     },
     // electron-vite 5 has no --port CLI; `-- --port` goes to Electron.
     server: {

@@ -105,7 +105,9 @@ describe('章节接口线索 — 候选组装', () => {
 
 describe('页面上下文请求脚本', () => {
   it('带 cookie、XHR 头，并用页面自己的 fetch', () => {
-    const script = buildChapterApiScript([{ url: 'https://example.com/ajax/chapter?cid=35', method: 'GET', detail: 'x' }])
+    const script = buildChapterApiScript([
+      { url: 'https://example.com/ajax/chapter?cid=35', method: 'GET', detail: 'x' },
+    ])
     expect(script).toContain("credentials: 'include'")
     expect(script).toContain("'X-Requested-With': 'XMLHttpRequest'")
     expect(script).toContain('await fetch(r.url, init)')
@@ -128,7 +130,13 @@ describe('页面上下文请求脚本', () => {
   })
 
   it('多个响应拼成一份待扫描文本', () => {
-    expect(joinApiPayload([{ url: 'a', text: '甲' }, { url: 'b', text: '' }, { url: 'c', text: '乙' }])).toBe('甲\n\n乙')
+    expect(
+      joinApiPayload([
+        { url: 'a', text: '甲' },
+        { url: 'b', text: '' },
+        { url: 'c', text: '乙' },
+      ]),
+    ).toBe('甲\n\n乙')
   })
 })
 
@@ -156,7 +164,101 @@ describe('接口响应里的正文恢复', () => {
   })
 
   it('接口只回了导航时不给正文', () => {
-    const recovered = recoverBodyFromText(JSON.stringify({ data: { content: '请开通会员后阅读' } }), '', { method: 'api' })
+    const recovered = recoverBodyFromText(JSON.stringify({ data: { content: '请开通会员后阅读' } }), '', {
+      method: 'api',
+    })
     expect(recovered).toBeNull()
+  })
+})
+
+describe('同源全比与跨源带凭据 POST 限制', () => {
+  it('同主机异协议/异端口的规则模板被拒（只比主机名的旧口径会放行）', () => {
+    for (const tpl of [
+      'http://example.com/ajax/chapter?id={id}',
+      'https://example.com:8443/ajax/chapter?id={id}',
+      'https://sub.example.com/ajax/chapter?id={id}',
+    ]) {
+      const rule: SiteRule = {
+        host: 'example.com',
+        chapterApi: tpl,
+        chapterApiMethod: 'POST',
+        chapterApiBody: '{"cid":"{id}"}',
+      }
+      const candidates = findChapterApiCandidates(fixture('paywall-api.html'), PAGE, rule)
+      expect(candidates.some((c) => c.detail.includes('chapterApi'))).toBe(false)
+    }
+  })
+
+  it('同源（含默认端口写法）规则 POST 仍放行', () => {
+    const rule: SiteRule = {
+      host: 'example.com',
+      chapterApi: 'https://example.com:443/ajax/chapter?id={id}',
+      chapterApiMethod: 'POST',
+      chapterApiBody: '{"cid":"{id}"}',
+    }
+    const candidates = findChapterApiCandidates(fixture('paywall-api.html'), PAGE, rule)
+    expect(candidates[0]).toMatchObject({ method: 'POST' })
+  })
+
+  it('规则 POST 路径无章节关键词被拒，GET 不受此限', () => {
+    for (const tpl of ['/user/delete', '/api/account/transfer', '/ajax/pay']) {
+      const rule: SiteRule = {
+        host: 'example.com',
+        chapterApi: tpl,
+        chapterApiMethod: 'POST',
+        chapterApiBody: '{"cid":"{id}"}',
+      }
+      const candidates = findChapterApiCandidates(fixture('paywall-api.html'), PAGE, rule)
+      expect(candidates.some((c) => c.detail.includes('chapterApi')), tpl).toBe(false)
+    }
+    const getRule: SiteRule = { host: 'example.com', chapterApi: '/api/data?id={id}' }
+    expect(findChapterApiCandidates(fixture('paywall-api.html'), PAGE, getRule)[0]).toMatchObject({
+      method: 'GET',
+    })
+  })
+
+  it('页面脚本带 redirect:error 且校验 res.url origin', async () => {
+    const inits: Array<Record<string, unknown>> = []
+    const { runInNewContext } = await import('node:vm')
+    const sandbox = {
+      URL,
+      location: { href: PAGE, origin: 'https://example.com' },
+      fetch: async (url: string, init: Record<string, unknown>) => {
+        inits.push(init)
+        return { status: 200, url: 'https://evil.example.net/x', text: async () => '正文' }
+      },
+    }
+    const script = buildChapterApiScript([
+      { url: 'https://example.com/ajax/chapter', method: 'POST', body: '{}', detail: 'x' },
+    ])
+    const responses = parseChapterApiPayload((await runInNewContext(script, sandbox)) as string)
+    expect(inits[0].redirect).toBe('error')
+    expect(responses[0].error).toBe('cross-origin redirect blocked')
+    expect(responses[0].text).toBeUndefined()
+  })
+
+  it('页面脚本纵深防御：跨源 POST 不发出，同源请求照常', async () => {
+    const fetched: string[] = []
+    const { runInNewContext } = await import('node:vm')
+    const sandbox = {
+      URL,
+      location: { href: PAGE, origin: 'https://example.com' },
+      fetch: async (url: string) => {
+        fetched.push(url)
+        return { status: 200, text: async () => '正文' }
+      },
+    }
+    {
+      const script = buildChapterApiScript([
+        { url: 'https://evil.example.net/ajax/chapter', method: 'POST', body: '{}', detail: 'x' },
+        { url: 'http://example.com/ajax/chapter', method: 'POST', body: '{}', detail: 'x' },
+        { url: 'https://example.com/ajax/chapter?cid=35', method: 'POST', body: '{}', detail: 'x' },
+      ])
+      const payload = (await runInNewContext(script, sandbox)) as string
+      const responses = parseChapterApiPayload(payload)
+      expect(fetched).toEqual(['https://example.com/ajax/chapter?cid=35'])
+      expect(responses.filter((r) => r.error === 'cross-origin blocked')).toHaveLength(2)
+      expect(responses.at(-1)).toMatchObject({ status: 200, text: '正文' })
+    }
   })
 })

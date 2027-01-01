@@ -1,4 +1,5 @@
 import type { AiTaskKind } from './ai'
+import { sessionFetch } from './sessionFetch'
 import type { Settings, TierSensePrefs } from '../shared/types'
 
 interface TierSenseDifficulty {
@@ -60,7 +61,7 @@ interface TierSenseClientConfig {
 }
 
 interface TierSenseClientHooks {
-  fetch?: typeof globalThis.fetch
+  fetch?: typeof fetch
   timeoutMs?: number
 }
 
@@ -68,7 +69,7 @@ function createTierSenseClient(
   config: TierSenseClientConfig,
   hooks?: TierSenseClientHooks,
 ): TierSenseClient {
-  const fetchImpl = hooks?.fetch ?? globalThis.fetch.bind(globalThis)
+  const fetchImpl = hooks?.fetch ?? sessionFetch
   const timeoutMs = hooks?.timeoutMs ?? TIER_SENSE_TIMEOUT_MS
   const disabledApis = new Set<string>()
 

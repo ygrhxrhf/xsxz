@@ -21,6 +21,8 @@ export interface ParsedNode {
   /** 服务端地址，别名节点用。 */
   server: string
   port: number
+  /** 订阅带 insecure=1：TLS 不验服务端证书，界面与日志必须明确提示。 */
+  insecure: boolean
   outbound: SingBoxOutbound
 }
 
@@ -239,11 +241,13 @@ export function parseNodeUri(line: string): ParsedNode | null {
       break
   }
   if (!outbound) return null
+  const tls = outbound.tls as { insecure?: unknown } | undefined
   return {
     name: name.slice(0, 80),
     protocol: protocol as ParsedNode['protocol'],
     server: uri.hostname,
     port,
+    insecure: tls?.insecure === true,
     outbound,
   }
 }

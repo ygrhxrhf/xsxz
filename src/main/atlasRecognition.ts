@@ -10,6 +10,7 @@
  *
  * 边界：地名坐标只来自城市库匹配，模型给的坐标一律不采信；识别失败不写缓存。
  */
+import { sessionFetch } from './sessionFetch'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AiConfig } from './ai'
@@ -365,7 +366,7 @@ export function atlasRequestBody(config: AiConfig, bookTitle: string, image: { m
  * 本机 magpie 网关是否可用：一次轻量的模型列表请求，不发正文、不花额度。
  * 网关没启动或超时就当不可用，调用方回退到聊天 AI 配置。
  */
-export async function localVisionAvailable(fetchImpl: typeof fetch = fetch): Promise<boolean> {
+export async function localVisionAvailable(fetchImpl: typeof fetch = sessionFetch): Promise<boolean> {
   try {
     const response = await fetchImpl(`${ATLAS_LOCAL_VISION.baseUrl}/models`, {
       signal: AbortSignal.timeout(3_000),
@@ -439,7 +440,7 @@ export async function recognizeOriginalMap(bookId: string, options: RecognizeOpt
     }
   }
 
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? sessionFetch
   // 本机/免鉴权的网关没有 Key：不发明空凭据头，避免把部分网关判成鉴权失败。
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (options.config.apiKey) headers.Authorization = `Bearer ${options.config.apiKey}`

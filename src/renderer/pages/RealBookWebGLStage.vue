@@ -29,7 +29,6 @@ import { DEFAULT_INK_SHOW_THROUGH } from './realBookPaperMaterial'
 import { BOOK_WIDTH, DEFAULT_ZOOM, type RealBookDesk, type RealBookEndpaper } from './realBookWebGLModel'
 import { curlReach } from './realBookLeafSim'
 import { clampPitch, DEFAULT_TILT_DEG, MAX_TILT_DEG, TILT_SENSITIVITY } from './realBookPitch'
-import { readerWheelIntent } from './realBookViewGestures'
 import { BookImageCache } from './realBookImageCache'
 
 
@@ -154,8 +153,6 @@ const emit = defineEmits<{
   /** 跨页选择请求翻页：只允许本章内翻页，不能触发续章。 */
   (event: 'cross-turn', direction: 1 | -1): void
   (event: 'unsupported'): void
-  /** 滚轮缩放倍率因子（父层 RealBookStage 的 wheel 处理实际应用缩放）。 */
-  (event: 'update:zoom', factor: number): void
 }>()
 
 const hostRef = ref<HTMLElement | null>(null)
@@ -1458,24 +1455,6 @@ function onPointerLeave(): void {
   if (!crossSel.value) cancelCrossHold()
 }
 
-/** Wheel handler using upstream readerWheelIntent: zoom on Ctrl/Meta (or macOS), pan (turn pages) otherwise. */
-function onWheel(e: WheelEvent): void {
-  const host = hostRef.value
-  if (!host) return
-  const viewport = { clientWidth: host.clientWidth, clientHeight: host.clientHeight }
-  const intent = readerWheelIntent(e, viewport)
-  if (intent.kind === 'zoom') {
-    emit('update:zoom', intent.factor)
-    e.preventDefault()
-    return
-  }
-  // pan: turn pages
-  if (Math.abs(intent.y) < 8) return
-  e.preventDefault()
-  if (intent.y > 0) nextPage()
-  else prevPage()
-}
-
 function onPointerUp(event: PointerEvent): void {
   scene?.noteInteraction()
   if (crossSel.value) {
@@ -1853,7 +1832,6 @@ onBeforeUnmount(() => {
     @pointerleave="onPointerLeave"
     @mouseup="onMouseUp"
     @contextmenu="onContextMenu"
-    @wheel="onWheel"
   >
     <div ref="hitRef" class="real-book-webgl-hit" :aria-hidden="props.rightBound ? undefined : true">
       <div v-show="showTextLayer" class="real-book-webgl-text-layer">

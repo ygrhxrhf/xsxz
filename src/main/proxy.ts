@@ -142,8 +142,11 @@ export function buildProxyBypassList(bypass: string): string {
     .split(/[\n,;]+/)
     .map((item) => item.trim())
     .filter(Boolean)
-  // Chromium 里 `<local>` 表示所有无点主机名（内网短名），是跳过代理的常用默认
-  return ['<local>', ...parts].join(',')
+  // Chromium 里 `<local>` 表示所有无点主机名（内网短名），是跳过代理的常用默认；
+  // 但它不覆盖 127.0.0.1（带点）——本机网关（本地视觉/模型服务）走 sessionFetch
+  // 时若被送进代理会直接打挂，回环地址一律直连。
+  const defaults = ['<local>', 'localhost', '127.0.0.1', '::1']
+  return [...defaults, ...parts.filter((part) => !defaults.includes(part))].join(',')
 }
 
 /** 给界面看的「当前生效出口」一句话。 */

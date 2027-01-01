@@ -1,5 +1,6 @@
 import type { FiltersEngine } from '@ghostery/adblocker'
 import { lazyRequire } from './lazyRequire'
+import { sessionFetch } from './sessionFetch'
 
 /**
  * 广告拦截引擎首次 require 实测 1.7s，而它只在浏览页真的开始拦请求时才需要：
@@ -101,7 +102,7 @@ export class BrowserAdRequestFilter {
   constructor(
     private readonly cacheDir: string,
     private readonly browser: () => BrowserIdentity | null,
-    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly fetchImpl: typeof fetch = sessionFetch,
   ) {}
 
   get ready(): boolean { return this.engine !== null }

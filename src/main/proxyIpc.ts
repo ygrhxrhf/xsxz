@@ -41,7 +41,7 @@ function describeSubscriptionBody(body: string): ProxySubscriptionState {
     total: parsed.nodes.length,
     skipped: parsed.skipped,
     byProtocol,
-    nodes: parsed.nodes.map((node) => ({ name: node.name, protocol: node.protocol })),
+    nodes: parsed.nodes.map((node) => ({ name: node.name, protocol: node.protocol, insecure: node.insecure })),
   }
 }
 

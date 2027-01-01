@@ -1,4 +1,5 @@
 import { protocol } from 'electron'
+import { appCorsHeaders } from './protocolCors'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -60,7 +61,7 @@ export function installAtlasProtocol(): void {
           headers: {
             'content-type': type,
             'cache-control': 'public, max-age=86400',
-            'access-control-allow-origin': '*',
+            ...appCorsHeaders(request),
           },
         })
       } catch {

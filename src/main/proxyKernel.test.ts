@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -7,6 +7,8 @@ import JSZip from 'jszip'
 import {
   KERNEL_PORT_MAX,
   KERNEL_PORT_MIN,
+  KERNEL_RELEASE_HASHES,
+  cleanupKernelConfig,
   installKernel,
   isPortListening,
   kernelBinaryPath,
@@ -14,7 +16,9 @@ import {
   kernelDownloadUrl,
   kernelInstalled,
   pickFreePort,
+  sha256Hex,
   startKernel,
+  verifyKernelBinary,
   waitForKernel,
 } from './proxyKernel'
 
@@ -55,9 +59,8 @@ describe('pickFreePort', () => {
     ).rejects.toThrow(/没有空闲端口/)
   })
 
-  it('默认区间在 20801–20899', () => {
-    expect(KERNEL_PORT_MIN).toBe(20801)
-    expect(KERNEL_PORT_MAX).toBe(20899)
+  it('默认区间够宽，随机端口不靠几十个端口防猜', () => {
+    expect(KERNEL_PORT_MAX - KERNEL_PORT_MIN).toBeGreaterThan(10000)
   })
 })
 
@@ -117,6 +120,7 @@ describe('startKernel', () => {
       { userDataDir: tempDir('a'), config: { a: 1 }, port: 20801 },
       {
         exists: () => true,
+        verifyBinary: async () => true,
         spawnFn: (() => child) as never,
         waitFor: async () => true,
       },
@@ -137,6 +141,7 @@ describe('startKernel', () => {
       { userDataDir: tempDir('b'), config: {}, port: 20801 },
       {
         exists: () => true,
+        verifyBinary: async () => true,
         spawnFn: (() => child) as never,
         waitFor: async () => false,
       },
@@ -152,6 +157,7 @@ describe('startKernel', () => {
       { userDataDir: tempDir('c'), config: {}, port: 20801 },
       {
         exists: () => true,
+        verifyBinary: async () => true,
         spawnFn: (() => child) as never,
         waitFor: async () => {
           child.emit('exit')
@@ -160,6 +166,91 @@ describe('startKernel', () => {
       },
     )
     expect(res.ok).toBe(false)
+  })
+})
+
+describe('端口抢占与意外退出', () => {
+  function fakeChild2() {
+    const handlers: Record<string, Array<() => void>> = {}
+    return {
+      pid: 4242,
+      stdout: { on: () => {} },
+      stderr: { on: () => {} },
+      kill: vi.fn(),
+      once: (event: string, fn: () => void) => {
+        ;(handlers[event] ??= []).push(fn)
+      },
+      emit: (event: string) => {
+        for (const fn of [...(handlers[event] ?? [])]) fn()
+      },
+    }
+  }
+
+  it('spawn 前端口已被占用：不 spawn、不写 config，报 portOccupied', async () => {
+    const dir = tempDir('occupied')
+    const spawnFn = vi.fn()
+    const res = await startKernel(
+      { userDataDir: dir, config: { password: 'secret' }, port: 20801 },
+      {
+        exists: () => true,
+        verifyBinary: async () => true,
+        spawnFn: spawnFn as never,
+        isPortFree: async () => false,
+      },
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.portOccupied).toBe(true)
+    expect(spawnFn).not.toHaveBeenCalled()
+    expect(existsSync(kernelConfigPath(dir))).toBe(false)
+  })
+
+  it('端口在监听但子进程 bind 失败退出（被抢占）：观察窗后判失败', async () => {
+    const child = fakeChild2()
+    const res = await startKernel(
+      { userDataDir: tempDir('squatted'), config: {}, port: 20801 },
+      {
+        exists: () => true,
+        verifyBinary: async () => true,
+        spawnFn: (() => child) as never,
+        isPortFree: async () => true,
+        waitFor: async () => {
+          setTimeout(() => child.emit('exit'), 5)
+          return true
+        },
+        settleMs: 50,
+      },
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.portOccupied).toBe(true)
+      expect(res.message).toContain('已被其它进程占用')
+    }
+  })
+
+  it('就绪后意外退出：onExit 通知且凭据 config 被清', async () => {
+    const dir = tempDir('unexpected-exit')
+    const child = fakeChild2()
+    const res = await startKernel(
+      { userDataDir: dir, config: { password: 'secret' }, port: 20801 },
+      {
+        exists: () => true,
+        verifyBinary: async () => true,
+        spawnFn: (() => child) as never,
+        isPortFree: async () => true,
+        waitFor: async () => true,
+        settleMs: 0,
+      },
+    )
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.handle.isAlive()).toBe(true)
+    expect(existsSync(kernelConfigPath(dir))).toBe(true)
+    const onExit = vi.fn()
+    res.handle.onExit(onExit)
+    child.emit('exit')
+    expect(onExit).toHaveBeenCalledTimes(1)
+    expect(res.handle.isAlive()).toBe(false)
+    await vi.waitFor(() => expect(existsSync(kernelConfigPath(dir))).toBe(false))
   })
 })
 
@@ -179,9 +270,21 @@ describe('installKernel', () => {
     return zip.generateAsync({ type: 'uint8array' })
   }
 
+  /** 假包的期望哈希（生产走固定版本哈希表，测试注入假包自己的哈希）。 */
+  async function fakeInstall(dir: string) {
+    const exe = randomBytes(1_100_000)
+    const zipBytes = await kernelZip(exe)
+    return installKernel({
+      userDataDir: dir,
+      download: async () => zipBytes,
+      expectedArchiveSha256: sha256Hex(zipBytes),
+      expectedBinarySha256: sha256Hex(exe),
+    })
+  }
+
   it('下载 → 解压 → 落到 userData/proxy-kernel/sing-box.exe', async () => {
     const dir = tempDir('install')
-    const res = await installKernel({ userDataDir: dir, download: async () => kernelZip() })
+    const res = await fakeInstall(dir)
     expect(res.ok).toBe(true)
     expect(res.binaryPath).toBe(kernelBinaryPath(dir))
     expect(res.version).toBeTruthy()
@@ -192,7 +295,7 @@ describe('installKernel', () => {
 
   it('已安装时不再重复下载', async () => {
     const dir = tempDir('installed')
-    await installKernel({ userDataDir: dir, download: async () => kernelZip() })
+    await fakeInstall(dir)
     let calls = 0
     const again = await installKernel({
       userDataDir: dir,
@@ -200,6 +303,8 @@ describe('installKernel', () => {
         calls++
         return kernelZip()
       },
+      expectedArchiveSha256: sha256Hex(new Uint8Array(1)),
+      expectedBinarySha256: sha256Hex(readFileSync(kernelBinaryPath(dir))),
     })
     expect(again.ok).toBe(true)
     expect(again.message).toContain('已就位')
@@ -211,7 +316,12 @@ describe('installKernel', () => {
     const zip = new JSZip()
     zip.file('README.txt', randomBytes(1_100_000))
     const bytes = await zip.generateAsync({ type: 'uint8array' })
-    const res = await installKernel({ userDataDir: dir, download: async () => bytes })
+    const res = await installKernel({
+      userDataDir: dir,
+      download: async () => bytes,
+      expectedArchiveSha256: sha256Hex(bytes),
+      expectedBinarySha256: sha256Hex(new Uint8Array(1)),
+    })
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.message).toContain('sing-box.exe')
     expect(kernelInstalled(dir)).toBe(false)
@@ -240,5 +350,129 @@ describe('installKernel', () => {
 describe('isPortListening', () => {
   it('没在监听的端口返回 false', async () => {
     expect(await isPortListening(1, 200)).toBe(false)
+  })
+})
+
+describe('内核完整性校验（固定版本哈希表）', () => {
+  it('哈希表钉住 1.14.4 三个平台的压缩包与二进制', () => {
+    const entry = KERNEL_RELEASE_HASHES['1.14.4']
+    expect(entry).toBeDefined()
+    for (const platform of ['win32', 'darwin', 'linux']) {
+      expect(entry.archive[platform]).toMatch(/^[0-9a-f]{64}$/)
+      expect(entry.binary[platform]).toMatch(/^[0-9a-f]{64}$/)
+    }
+  })
+
+  it('压缩包哈希不符拒绝安装，不落文件', async () => {
+    const dir = tempDir('badhash')
+    const zip = new JSZip()
+    zip.file('sing-box.exe', randomBytes(1_100_000))
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const res = await installKernel({ userDataDir: dir, download: async () => bytes })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.message).toContain('SHA256 校验失败')
+    expect(kernelInstalled(dir)).toBe(false)
+  })
+
+  it('表里没有的版本拒绝安装且不下载', async () => {
+    const dir = tempDir('unknownver')
+    let calls = 0
+    const res = await installKernel({
+      userDataDir: dir,
+      version: '9.9.9',
+      download: async () => {
+        calls++
+        return new Uint8Array(2_000_000)
+      },
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.message).toContain('没有钉住的 SHA256')
+    expect(calls).toBe(0)
+  })
+
+  it('已落盘二进制哈希不符时 verifyKernelBinary 为 false，startKernel 拒绝运行', async () => {
+    const dir = tempDir('tampered')
+    mkdirSync(join(dir, 'proxy-kernel'), { recursive: true })
+    writeFileSync(kernelBinaryPath(dir), randomBytes(1_100_000))
+    expect(await verifyKernelBinary(dir)).toBe(false)
+    const spawnFn = vi.fn()
+    const res = await startKernel(
+      { userDataDir: dir, config: {}, port: 20801 },
+      { spawnFn: spawnFn as never },
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.message).toContain('完整性校验失败')
+    expect(spawnFn).not.toHaveBeenCalled()
+  })
+})
+
+describe('节点凭据 config 清理', () => {
+  it('cleanupKernelConfig 清掉崩溃残留的 config 与下载残留，可重复调用', async () => {
+    const dir = tempDir('cleanup')
+    mkdirSync(join(dir, 'proxy-kernel'), { recursive: true })
+    writeFileSync(kernelConfigPath(dir), '{"password":"secret"}')
+    writeFileSync(`${kernelBinaryPath(dir)}.download`, 'partial')
+    await cleanupKernelConfig(dir)
+    expect(existsSync(kernelConfigPath(dir))).toBe(false)
+    expect(existsSync(`${kernelBinaryPath(dir)}.download`)).toBe(false)
+    await cleanupKernelConfig(dir)
+  })
+
+  it('内核启动失败后不留含凭据的 config', async () => {
+    const dir = tempDir('failclean')
+    const child = {
+      pid: 1,
+      stdout: { on: () => {} },
+      stderr: { on: () => {} },
+      kill: vi.fn(),
+      once: () => {},
+    }
+    const res = await startKernel(
+      { userDataDir: dir, config: { password: 'secret' }, port: 20801 },
+      { exists: () => true, verifyBinary: async () => true, spawnFn: (() => child) as never, waitFor: async () => false },
+    )
+    expect(res.ok).toBe(false)
+    expect(existsSync(kernelConfigPath(dir))).toBe(false)
+  })
+
+  it('stop 后 config 被删', async () => {
+    const dir = tempDir('stopclean')
+    const handlers: Record<string, Array<() => void>> = {}
+    const child = {
+      pid: 1,
+      stdout: { on: () => {} },
+      stderr: { on: () => {} },
+      kill: vi.fn(),
+      once: (event: string, fn: () => void) => {
+        ;(handlers[event] ??= []).push(fn)
+      },
+    }
+    const res = await startKernel(
+      { userDataDir: dir, config: { password: 'secret' }, port: 20801 },
+      { exists: () => true, verifyBinary: async () => true, spawnFn: (() => child) as never, waitFor: async () => true },
+    )
+    expect(res.ok).toBe(true)
+    expect(existsSync(kernelConfigPath(dir))).toBe(true)
+    if (!res.ok) return
+    for (const fn of handlers.exit ?? []) fn()
+    await res.handle.stop()
+    expect(existsSync(kernelConfigPath(dir))).toBe(false)
+  })
+})
+
+describe('pickFreePort 随机偏移', () => {
+  it('从随机偏移起扫，不总是从区间首端口开始', async () => {
+    const tried: number[] = []
+    const port = await pickFreePort({
+      min: 20801,
+      max: 20810,
+      random: () => 0.5,
+      isFree: async (p) => {
+        tried.push(p)
+        return p === 20807
+      },
+    })
+    expect(tried[0]).toBe(20806)
+    expect(port).toBe(20807)
   })
 })

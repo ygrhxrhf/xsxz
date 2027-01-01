@@ -234,3 +234,12 @@ describe('buildSingBoxConfig', () => {
     expect((config.outbounds as Array<Record<string, unknown>>)[0].type).toBe('vless')
   })
 })
+
+describe('insecure 标记', () => {
+  it('insecure=1 节点标 insecure=true，其余为 false', () => {
+    expect(parseNodeUri(TUIC)?.insecure).toBe(true)
+    expect(parseNodeUri(HYSTERIA2)?.insecure).toBe(false)
+    expect(parseNodeUri(VLESS_REALITY)?.insecure).toBe(false)
+    expect(parseNodeUri(ANYTLS)?.insecure).toBe(false)
+  })
+})

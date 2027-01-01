@@ -1,4 +1,5 @@
 import type { CraftPushResult } from '../shared/types'
+import { sessionFetch } from './sessionFetch'
 import { buildCraftNoteMarkdown, craftNoteTitle } from './craftMarkdown'
 import type { CraftMaterials } from './craftMaterials'
 import {
@@ -91,7 +92,7 @@ export function createCraftFetch(timeoutMs = 20_000): CraftIpcDeps['fetchJson'] 
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const response = await fetch(url, {
+      const response = await sessionFetch(url, {
         method: 'POST',
         headers: init.headers,
         body: init.body,

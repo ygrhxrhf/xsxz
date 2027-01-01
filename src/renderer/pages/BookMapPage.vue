@@ -13,12 +13,14 @@ import { BOOK_MAPS, identifyBookMap } from './atlas/catalog'
 import { textBookMap } from './atlas/mapPins'
 import type { BookMap } from './atlas/types'
 import {
-  loadTencentMap,
-  type TencentInfoWindow,
-  type TencentMapApi,
-  type TencentMapInstance,
-  type TencentMarker,
-} from './tencentMapLoader'
+  MAP_FRAME_SANDBOX,
+  MAP_FRAME_SRC,
+  isMapFrameEvent,
+  parseMapFrameMessage,
+  postToMapFrame,
+  type MapFrameOutbound,
+  type MapFramePlace,
+} from './tencentMapFrame'
 
 const props = withDefaults(defineProps<{
   bookId?: string
@@ -70,11 +72,27 @@ let recognizeToken = 0
 
 const stage = ref<MapStage>('loading')
 const errorText = ref('')
-const mapEl = ref<HTMLElement | null>(null)
-let mapApi: TencentMapApi | null = null
-let mapInstance: TencentMapInstance | null = null
-const markers: TencentMarker[] = []
-let infoWindow: TencentInfoWindow | null = null
+/**
+ * 腾讯底图跑在 sandbox iframe 隔离帧里（见 tencentMapFrame.ts / map-frame.html）：
+ * 主渲染进程不加载远程脚本，帧内无 window.api。父页面只发白名单命令、
+ * 收白名单事件；jump 只带 placeId，锚点按本地地名数据查。
+ */
+const frameEl = ref<HTMLIFrameElement | null>(null)
+/** 递增即重挂隔离帧（重试/换 Key 时整帧重建，不复用已加载的远程脚本）。 */
+const frameNonce = ref(0)
+const mapKey = ref('')
+const mapReady = ref(false)
+/** 本帧是否已发过 init（带 Key）：boot 重复到达（帧内脚本伪造/重发）不重发 Key。 */
+let frameInitSentFor = -1
+let frameWatchdog: ReturnType<typeof setTimeout> | null = null
+
+function sendToFrame(message: MapFrameOutbound): void {
+  postToMapFrame(frameEl.value?.contentWindow, message)
+}
+
+function centerFrame(latitude: number, longitude: number, zoom: number): void {
+  sendToFrame({ type: 'center', latitude, longitude, zoom })
+}
 
 // 「抽取已读地名」只做结构化输出；坐标只能来自腾讯地理编码，模型不产出。
 const places = ref<AiPlaceGeo[]>([])
@@ -208,11 +226,8 @@ async function submitManualPlace(): Promise<void> {
       && place.location.longitude === payload.longitude)
     if (created) {
       centeredPlaceId.value = created.id
-      const api = mapApi
-      const map = mapInstance
-      if (api && map && created.location) {
-        map.setCenter?.(new api.maps.LatLng(created.location.latitude, created.location.longitude))
-        map.setZoom?.(12)
+      if (created.location) {
+        centerFrame(created.location.latitude, created.location.longitude, 12)
       }
     }
   } catch (error) {
@@ -254,59 +269,84 @@ async function extractPlaces(confirmOverBudget = false): Promise<void> {
 async function init(): Promise<void> {
   stage.value = 'loading'
   errorText.value = ''
-  mapInstance = null
+  mapReady.value = false
   try {
     const key = await window.api.map.getKey()
     if (!key.trim()) {
+      mapKey.value = ''
       stage.value = 'no-key'
       return
     }
-    const api = await loadTencentMap(key)
-    await nextTick()
-    const container = mapEl.value
-    if (!container) {
-      stage.value = 'error'
-      errorText.value = '地图容器未就绪，请重试'
-      return
-    }
-    // 先把底图落在全国视野；地名解析出坐标后再 fitBounds 或居中到第一个点。
-    const center = new api.maps.LatLng(34.0, 108.0)
-    mapApi = api
-    mapInstance = new api.maps.Map(container, { center, zoom: 4, zoomControl: true })
-    stage.value = 'ready'
-    syncMarkers()
+    // Key 只经 postMessage 进隔离帧拼腾讯脚本地址，不进主渲染进程 DOM/日志。
+    mapKey.value = key
+    frameNonce.value += 1
+    frameInitSentFor = -1
+    if (frameWatchdog) clearTimeout(frameWatchdog)
+    frameWatchdog = setTimeout(() => {
+      if (stage.value === 'loading') {
+        stage.value = 'error'
+        errorText.value = '腾讯地图加载超时，请检查网络后重试'
+      }
+    }, 20_000)
   } catch (error) {
     stage.value = 'error'
     errorText.value = error instanceof Error ? error.message : '腾讯地图加载失败'
   }
 }
 
+/** 隔离帧回传事件：先验来源与形状，jump 的锚点只认本地地名数据。 */
+function onFrameMessage(event: MessageEvent): void {
+  if (!isMapFrameEvent(event, frameEl.value?.contentWindow)) return
+  const message = parseMapFrameMessage(event.data)
+  if (!message) return
+  if (message.type === 'boot') {
+    // 只响应本帧首次 boot：init 带地图 Key，帧内远程脚本伪造 boot
+    // 也拿不到第二次发送；重试走 init() 换新帧（frameNonce 递增）。
+    if (mapKey.value && frameInitSentFor !== frameNonce.value) {
+      frameInitSentFor = frameNonce.value
+      sendToFrame({ type: 'init', key: mapKey.value })
+    }
+  } else if (message.type === 'ready') {
+    if (frameWatchdog) clearTimeout(frameWatchdog)
+    frameWatchdog = null
+    mapReady.value = true
+    stage.value = 'ready'
+    syncMarkers()
+  } else if (message.type === 'error') {
+    if (frameWatchdog) clearTimeout(frameWatchdog)
+    frameWatchdog = null
+    mapReady.value = false
+    stage.value = 'error'
+    errorText.value = message.message
+  } else if (message.type === 'markers-unsupported') {
+    geoMessage.value = '当前地图脚本不支持标记，已保留地名列表'
+  } else if (message.type === 'jump') {
+    const place = places.value.find((item) => item.id === message.placeId)
+    if (place && hasAnchor(place)) {
+      emit('select-place', { paragraphIndex: place.paragraphIndex, paragraphOffset: place.paragraphOffset })
+    }
+  }
+}
+
 /** 全局：有坐标时收拢所有标记；没有坐标时回到全国视野。 */
 function fitAll(): void {
-  const api = mapApi
-  const map = mapInstance
-  if (!api || !map) {
+  if (!mapReady.value) {
     geoMessage.value = '地图尚未就绪，暂时无法调整视野'
     return
   }
   const located = places.value.filter((place) => place.location)
   if (!located.length) {
     centeredPlaceId.value = ''
-    map.setCenter?.(new api.maps.LatLng(34.0, 108.0))
-    map.setZoom?.(4)
+    centerFrame(34.0, 108.0, 4)
     return
   }
-  if (api.maps.LatLngBounds && map.fitBounds) {
-    try {
-      const bounds = new api.maps.LatLngBounds()
-      for (const place of located) bounds.extend(new api.maps.LatLng(place.location!.latitude, place.location!.longitude))
-      map.fitBounds(bounds)
-      return
-    } catch { /* 退回第一个点 */ }
-  }
-  const first = located[0]!.location!
-  map.setCenter?.(new api.maps.LatLng(first.latitude, first.longitude))
-  map.setZoom?.(10)
+  sendToFrame({
+    type: 'fit',
+    points: located.map((place) => ({
+      latitude: place.location!.latitude,
+      longitude: place.location!.longitude,
+    })),
+  })
 }
 
 /** 区域：放大到当前选中的地点；没有选中就取第一个有坐标的地点。 */
@@ -318,14 +358,11 @@ function focusRegion(): void {
     return
   }
   centeredPlaceId.value = target.id
-  const api = mapApi
-  const map = mapInstance
-  if (!api || !map) {
+  if (!mapReady.value) {
     geoMessage.value = '地图尚未就绪，暂时无法调整视野'
     return
   }
-  map.setCenter?.(new api.maps.LatLng(target.location.latitude, target.location.longitude))
-  map.setZoom?.(10)
+  centerFrame(target.location.latitude, target.location.longitude, 10)
 }
 
 /** 点地名：把地图居中到该点（列表高亮），不离开地图；跳原文由单独的「原文」按钮负责。 */
@@ -335,90 +372,35 @@ function centerOnPlace(place: AiPlaceGeo): void {
     return
   }
   centeredPlaceId.value = place.id
-  const api = mapApi
-  const map = mapInstance
-  if (!api || !map) {
+  if (!mapReady.value) {
     geoMessage.value = '地图尚未就绪，暂时无法居中'
     return
   }
-  map.setCenter?.(new api.maps.LatLng(place.location.latitude, place.location.longitude))
-  map.setZoom?.(12)
+  centerFrame(place.location.latitude, place.location.longitude, 12)
 }
 
 /**
- * 点标记先弹信息窗（名称、章节、段落、引文），再让读者决定是否跳原文。
- * 信息窗由腾讯地图接管 DOM，样式只能用内联，scoped 样式进不去。
+ * 已解析坐标的条目发给隔离帧落标记；点标记在帧内弹信息窗（名称、章节、段落、
+ * 引文），「跳到原文」只回传 placeId，锚点由 onFrameMessage 按本地数据查。
+ * 帧未就绪时帧内会排队，ready 后父页面也会重发，两边都不丢标记。
  */
-function openPlaceInfo(place: AiPlaceGeo, api: TencentMapApi, map: TencentMapInstance, position: unknown): void {
-  const content = document.createElement('div')
-  content.style.cssText = 'max-width:260px;padding:8px 10px;font-size:12px;line-height:1.6;color:#2f2a24;'
-  const title = document.createElement('strong')
-  title.textContent = place.name
-  title.style.cssText = 'display:block;font-size:13px;margin-bottom:4px;'
-  const meta = document.createElement('div')
-  // 手工标注不隶属某章：没有正文锚点就别报「第 N 段」——那会把人引向一个跳不动的位置。
-  meta.textContent = isManualPlace(place)
-    ? (hasAnchor(place) ? `手工标注 · 第 ${place.paragraphIndex + 1} 段` : '手工标注')
-    : `${place.chapterTitle} · 第 ${place.paragraphIndex + 1} 段`
-  meta.style.cssText = 'color:#6b6257;margin-bottom:4px;'
-  const excerpt = document.createElement('p')
-  excerpt.textContent = place.excerpt
-  excerpt.style.cssText = 'margin:0 0 6px;'
-  const jump = document.createElement('button')
-  jump.type = 'button'
-  jump.textContent = '跳到原文'
-  jump.style.cssText = 'border:1px solid #4b93dd;border-radius:4px;padding:2px 8px;background:#fff;color:#2f6fae;cursor:pointer;font-size:12px;'
-  jump.onclick = () => emit('select-place', { paragraphIndex: place.paragraphIndex, paragraphOffset: place.paragraphOffset })
-  content.append(title, meta, excerpt)
-  // 没有正文锚点的地名（手工标注且没填段号）跳不回原文，别给一个跳不动的按钮。
-  if (hasAnchor(place)) content.append(jump)
-
-  if (!api.maps.InfoWindow) {
-    emit('select-place', { paragraphIndex: place.paragraphIndex, paragraphOffset: place.paragraphOffset })
-    return
-  }
-  infoWindow?.close?.()
-  infoWindow = new api.maps.InfoWindow({ content, position, map })
-  infoWindow.open?.(map, position)
-}
-
-/** 已解析坐标的条目落成标记；点标记弹出原文信息窗。 */
 function syncMarkers(): void {
-  const api = mapApi
-  const map = mapInstance
-  if (!api || !map) return
-  infoWindow?.close?.()
-  infoWindow = null
-  for (const marker of markers) marker.setMap?.(null)
-  markers.length = 0
-  const located = places.value.filter((place) => place.location)
-  if (!located.length) return
-  const Marker = api.maps.Marker
-  if (!Marker) {
-    geoMessage.value = '当前地图脚本不支持标记，已保留地名列表'
-    return
-  }
-  for (const place of located) {
-    try {
-      const position = new api.maps.LatLng(place.location!.latitude, place.location!.longitude)
-      const marker = new Marker({
-        position,
-        map,
-        title: place.name,
-      })
-      api.maps.event?.addListener?.(marker, 'click', () => openPlaceInfo(place, api, map, position))
-      markers.push(marker)
-    } catch { /* 单个标记失败不挡住其它地点 */ }
-  }
-  if (api.maps.LatLngBounds && map.fitBounds) {
-    try {
-      const bounds = new api.maps.LatLngBounds()
-      for (const place of located) bounds.extend(new api.maps.LatLng(place.location!.latitude, place.location!.longitude))
-      map.fitBounds(bounds)
-      return
-    } catch { /* 退回居中到第一个点 */ }
-  }
-  map.setCenter?.(new api.maps.LatLng(located[0]!.location!.latitude, located[0]!.location!.longitude))
+  if (!mapKey.value) return
+  const framePlaces: MapFramePlace[] = places.value
+    .filter((place) => place.location)
+    .map((place) => ({
+      id: place.id,
+      name: place.name,
+      // 手工标注不隶属某章：没有正文锚点就别报「第 N 段」。
+      meta: isManualPlace(place)
+        ? (hasAnchor(place) ? `手工标注 · 第 ${place.paragraphIndex + 1} 段` : '手工标注')
+        : `${place.chapterTitle} · 第 ${place.paragraphIndex + 1} 段`,
+      excerpt: place.excerpt,
+      hasAnchor: hasAnchor(place),
+      latitude: place.location!.latitude,
+      longitude: place.location!.longitude,
+    }))
+  sendToFrame({ type: 'markers', places: framePlaces, fit: framePlaces.length > 0 })
 }
 
 async function confirmMapPlace(place: AiPlaceGeo, accepted: boolean): Promise<void> {
@@ -483,12 +465,7 @@ async function chooseCandidate(place: AiPlaceGeo, candidate: AiPlaceCandidate): 
     candidateMessage.value = `已选用「${candidate.title}」`
     centeredPlaceId.value = place.id
     syncMarkers()
-    const api = mapApi
-    const map = mapInstance
-    if (api && map) {
-      map.setCenter?.(new api.maps.LatLng(candidate.latitude, candidate.longitude))
-      map.setZoom?.(15)
-    }
+    centerFrame(candidate.latitude, candidate.longitude, 15)
   } catch (error) {
     candidateMessage.value = error instanceof Error ? error.message : '候选写入失败'
   } finally {
@@ -684,17 +661,17 @@ async function geocode(retryNotFound = false): Promise<void> {
 }
 
 onMounted(() => {
+  window.addEventListener('message', onFrameMessage)
   void init()
   void loadPlaces()
   void loadMapImage()
 })
 onBeforeUnmount(() => {
-  infoWindow?.close?.()
-  infoWindow = null
-  for (const marker of markers) marker.setMap?.(null)
-  markers.length = 0
-  mapApi = null
-  mapInstance = null
+  window.removeEventListener('message', onFrameMessage)
+  if (frameWatchdog) clearTimeout(frameWatchdog)
+  frameWatchdog = null
+  mapReady.value = false
+  mapKey.value = ''
 })
 </script>
 
@@ -959,7 +936,18 @@ onBeforeUnmount(() => {
         <button v-if="stage === 'error'" type="button" class="book-map-button" @click="init">重试</button>
       </div>
 
-      <div ref="mapEl" class="book-map-canvas" aria-label="腾讯地图底图"></div>
+      <div class="book-map-canvas">
+        <!-- 远程腾讯脚本只进这个 sandbox 隔离帧：无 allow-same-origin，帧内无 window.api。 -->
+        <iframe
+          v-if="mapKey"
+          :key="frameNonce"
+          ref="frameEl"
+          class="book-map-frame"
+          :src="MAP_FRAME_SRC"
+          :sandbox="MAP_FRAME_SANDBOX"
+          title="腾讯地图底图"
+        />
+      </div>
 
       <div v-if="stage === 'no-key'" class="book-map-overlay" role="status">
         <p>未配置腾讯地图 Key，无法加载底图。</p>
@@ -1304,6 +1292,14 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: color-mix(in srgb, var(--surface-2) 92%, transparent);
+}
+
+.book-map-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 380px;
+  border: 0;
 }
 
 .book-map-overlay {

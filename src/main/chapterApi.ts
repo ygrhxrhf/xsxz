@@ -141,9 +141,17 @@ export function fillTemplate(template: string, ids: string[], pageUrl: string): 
   }
 }
 
+/**
+ * 同源全比：协议 + 主机 + 端口（URL.origin 已归一默认端口）。
+ * 只比主机名会放行 https 页 → http 同主机降级、以及同主机异端口的
+ * 其它服务——带 cookie 的请求（尤其规则 POST）不该去那些地方。
+ */
 function sameOrigin(url: string, pageUrl: string): boolean {
   try {
-    return new URL(url).hostname === new URL(pageUrl).hostname
+    const target = new URL(url)
+    const page = new URL(pageUrl)
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
+    return target.origin === page.origin
   } catch {
     return false
   }
@@ -170,7 +178,14 @@ export function findChapterApiCandidates(
   const fromRule = ruleCandidate(rule)
   if (fromRule) {
     const url = fillTemplate(fromRule.url, ids, pageUrl)
-    if (url && sameOrigin(url, pageUrl)) {
+    // 带凭据（credentials:'include'）的请求只许同源，POST 尤其：跨源规则
+    // 模板（异协议/异端口/异主机）一律拒绝，不拿用户 cookie 去打别处。
+    // POST 是带凭据的写请求：路径必须像章节/正文接口（关键词白名单），
+    // 规则市场来的模板不能借下载把 POST 打到 /user/delete 之类同源写端点。
+    const postPathOk =
+      fromRule.method !== 'POST' ||
+      (url !== null && /(chapter|content|read|novel|book|text|article|story)/i.test(new URL(url).pathname))
+    if (url && sameOrigin(url, pageUrl) && postPathOk) {
       const body = fromRule.body ? (substitutePlaceholders(fromRule.body, ids, pageUrl) ?? fromRule.body) : undefined
       add({ ...fromRule, url, body })
     }
@@ -211,10 +226,27 @@ export function buildChapterApiScript(candidates: ChapterApiCandidate[]): string
   var out = [];
   for (var i = 0; i < reqs.length; i++) {
     var r = reqs[i];
+    // 纵深防御：候选在主进程已按同源过滤，页面里再核一次实际 origin，
+    // 跨源带凭据请求（尤其 POST）直接跳过，不发出。
     try {
-      var init = { method: r.method || 'GET', credentials: 'include', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } };
+      if (new URL(r.url, location.href).origin !== location.origin) {
+        out.push({ url: r.url, error: 'cross-origin blocked' });
+        continue;
+      }
+    } catch (e) {
+      out.push({ url: r.url, error: String(e) });
+      continue;
+    }
+    try {
+      // redirect:'error'：带凭据请求不跟任何跳转——同源接口 307 转到跨源
+      // 会把 cookie 与 POST body 一起转发过去；章节接口本就不该靠重定向。
+      var init = { method: r.method || 'GET', credentials: 'include', cache: 'no-store', redirect: 'error', headers: { 'X-Requested-With': 'XMLHttpRequest' } };
       if (r.body) { init.body = r.body; init.headers['Content-Type'] = 'application/json'; }
       var res = await fetch(r.url, init);
+      if (res.url && new URL(res.url).origin !== location.origin) {
+        out.push({ url: r.url, error: 'cross-origin redirect blocked' });
+        continue;
+      }
       var text = await res.text();
       out.push({ url: r.url, status: res.status, text: String(text).slice(0, ${MAX_API_TEXT}) });
     } catch (e) {

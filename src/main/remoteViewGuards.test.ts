@@ -74,6 +74,26 @@ describe('远程视图守卫', () => {
     expect(() => assertAllowedRemoteUrl('https://example.com')).not.toThrow()
   })
 
+  it('子框架只许与 index.html 同目录的 map-frame.html，UNC/异目录/srcdoc 拦下', () => {
+    const { wc, handlers } = fakeWc('file:///app/out/renderer/index.html')
+    guardMainWindow(wc as never)
+    const nav = handlers.get('will-frame-navigate') as (
+      e: { preventDefault: () => void; url: string; isMainFrame: boolean },
+    ) => void
+    const check = (url: string) => {
+      const event = { preventDefault: vi.fn(), url, isMainFrame: false }
+      nav(event)
+      return event.preventDefault.mock.calls.length
+    }
+    expect(check('file:///app/out/renderer/map-frame.html')).toBe(0)
+    expect(check('about:blank')).toBe(0)
+    expect(check('file://evil-host/share/map-frame.html')).toBe(1)
+    expect(check('file:///app/out/other/map-frame.html')).toBe(1)
+    expect(check('file:///tmp/map-frame.html')).toBe(1)
+    expect(check('about:srcdoc')).toBe(1)
+    expect(check('https://evil.example/map-frame.html')).toBe(1)
+  })
+
   it('守卫对缺方法的测试桩容错，不打挂调用方', () => {
     expect(() => guardHiddenRemoteView({} as never)).not.toThrow()
     expect(() => guardMainWindow({} as never)).not.toThrow()
@@ -90,6 +110,29 @@ describe('远程视图守卫', () => {
     const passwd = { preventDefault: vi.fn() }
     navigate(passwd, 'file:///etc/passwd')
     expect(passwd.preventDefault).toHaveBeenCalled()
+  })
+
+  it('主窗口子框架只许本地地图隔离页，远程子框架导航被拦', () => {
+    const { wc, handlers } = fakeWc('file:///app/out/renderer/index.html')
+    guardMainWindow(wc as never)
+    const frameNavigate = handlers.get('will-frame-navigate') as (details: {
+      preventDefault: () => void
+      url: string
+      isMainFrame: boolean
+    }) => void
+    expect(frameNavigate).toBeTypeOf('function')
+    const local = { preventDefault: vi.fn(), url: 'file:///app/out/renderer/map-frame.html', isMainFrame: false }
+    frameNavigate(local)
+    expect(local.preventDefault).not.toHaveBeenCalled()
+    for (const bad of ['https://map.qq.com/api/js', 'https://evil.example/', 'file:///etc/passwd', 'data:text/html,x']) {
+      const event = { preventDefault: vi.fn(), url: bad, isMainFrame: false }
+      frameNavigate(event)
+      expect(event.preventDefault).toHaveBeenCalled()
+    }
+    // 主框架导航归 will-navigate 管，这里不重复拦。
+    const main = { preventDefault: vi.fn(), url: 'https://evil.example/', isMainFrame: true }
+    frameNavigate(main)
+    expect(main.preventDefault).not.toHaveBeenCalled()
   })
 
   it('下载按来源区分：浏览 View 附件放行，隐藏视图取消', () => {

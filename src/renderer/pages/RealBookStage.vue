@@ -1440,6 +1440,9 @@ function clampZoom(value: number): number {
   return Math.min(maxZoom.value, Math.max(minZoom.value, Math.round(value * 1000) / 1000))
 }
 
+// 滚轮只在父层处理一次：WebGL 子舞台不再绑 wheel（此前 macOS 无修饰滚轮
+// 子舞台翻一页、冒泡到父层再翻一页，一次滚轮双翻）。子舞台在 viewport 内，
+// 事件冒泡到这里统一缩放/翻页，CSS 回退与 WebGL 同一路径。
 function onWheel(e: WheelEvent): void {
   const host = hostRef.value
   if (!host) return
