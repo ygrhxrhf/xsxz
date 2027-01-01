@@ -16,6 +16,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
+      # Unit tests never launch the Electron binary; skipping its ~150 MB
+      # download keeps the install step fast and reliable.
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
@@ -28,8 +30,7 @@ jobs:
       - run: npm test
 
   # 静态检查：oxlint 只看能拦真 bug 的规则（correctness 为 error，风格类降成 warning）；
-  # 棘轮基线防 warning 悄悄变多。format:changed 只查本 PR 改动的 prettier 文件（全仓未格式化，不拦存量）。
-# 本地 lint 需 --ignore-scripts（装依赖不下载 electron 二进制），CI 上同样跳过。
+    # 棘轮基线防 warning 悄悄变多；lint 用 --ignore-scripts 跳过 electron 二进制下载。
   lint:
     runs-on: windows-latest
     timeout-minutes: 10
@@ -76,7 +77,6 @@ jobs:
           path: .multi-agent/e2e-artifacts/
           if-no-files-found: ignore
           retention-days: 7
-
 
   # Windows 打包冒烟：electron-builder --dir 真打一遍，校验可执行文件与许可文件在包里。
   # 不签名、不做安装器，只防「CI 全绿但包打不出来/缺文件」。
