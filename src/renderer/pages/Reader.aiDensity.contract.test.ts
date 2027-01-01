@@ -105,7 +105,7 @@ describe('AI 侧栏的信息层级', () => {
     expect(source).toContain('const aiDrawerThemeOverrides = {')
     expect(source).toContain("bodyColor: '#181612'")
     expect(source).toContain("cardColor: '#1e1a15'")
-    expect(source).toContain(':theme="realBookDrawerTheme"')
+    expect(source).toContain(':theme="realBookDrawerComponentTheme"')
     expect(source).toContain(':theme-overrides="aiDrawerThemeOverrides"')
     expect(source).toContain('<n-config-provider abstract :theme="realBookDrawerTheme" :theme-overrides="aiDrawerThemeOverrides">')
     expect(source).toContain('<n-modal v-model:show="aiSettingsOpen"')

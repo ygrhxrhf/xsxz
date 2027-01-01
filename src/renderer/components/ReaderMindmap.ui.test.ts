@@ -15,13 +15,13 @@ afterEach(() => { document.body.innerHTML = '' })
  */
 async function mountMindmap() {
   const root = buildMindmapTree('第一章', ['第一句。第二句！', '第三句？'])
-  const selected: MindmapAnchor[] = []
+  const selected: Array<MindmapAnchor | null> = []
   const host = document.createElement('div')
   document.body.appendChild(host)
   const app = createApp({
     render: () => h(ReaderMindmap, {
       root,
-      'onSelect': (anchor: MindmapAnchor) => selected.push(anchor),
+      'onSelect': (anchor: MindmapAnchor | null) => selected.push(anchor),
     }),
   })
   app.mount(host)

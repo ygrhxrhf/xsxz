@@ -365,7 +365,7 @@ const ocrStatusText = computed(() => {
 const libraryPathDirty = computed(() => libraryPath.value.trim() !== (settings.value?.libraryPath || '').trim())
 const testing = ref(false)
 const msg = ref('')
-const msgType = ref<'success' | 'error' | 'info'>('info')
+const msgType = ref<'success' | 'error' | 'info' | 'warning'>('info')
 const trustModalVisible = ref(false)
 const pendingTrustOrigin = ref('')
 let resolveTrust: ((accepted: boolean) => void) | null = null
@@ -405,7 +405,7 @@ const ruleChapterApiBody = ref('')
 const ruleOcrUnlock = ref(false)
 const ruleSaving = ref(false)
 const ruleMsg = ref('')
-const ruleMsgType = ref<'success' | 'error' | 'info'>('info')
+const ruleMsgType = ref<'success' | 'error' | 'info' | 'warning'>('info')
 
 function previewField(label: string, value?: string): string {
   const v = (value ?? '').trim()
@@ -996,8 +996,8 @@ async function saveRule() {
     }
     fillRuleForm(res.rule)
     await loadRules()
-    ruleMsg.value = `规则已保存：${res.rule.host}`
-    ruleMsgType.value = 'success'
+    ruleMsg.value = res.warning ? `规则已保存：${res.rule.host}。${res.warning}` : `规则已保存：${res.rule.host}`
+    ruleMsgType.value = res.warning ? 'warning' : 'success'
   } catch (e: unknown) {
     ruleMsg.value = String(e)
     ruleMsgType.value = 'error'

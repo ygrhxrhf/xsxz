@@ -9,3 +9,4 @@ cancri-covers/
 package-lock.json
 *.log
 docs/img/
+THIRD-PARTY-NOTICES.md

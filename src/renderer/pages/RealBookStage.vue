@@ -30,6 +30,7 @@ import {
   type RealBookLine,
   type RealBookNoteBlock,
   type RealBookPage,
+  type RealBookTextItem,
 } from './realBookPager'
 import {
   decorateTextWithNotes,
@@ -243,6 +244,7 @@ const props = withDefaults(defineProps<{
   bookProgressStep: 0,
   revealNoteId: '',
   revealNoteToken: 0,
+  highlightOpacity: 35,
 })
 
 const emit = defineEmits<{
@@ -1262,7 +1264,8 @@ function stopFlipAnimation(): void {
 function forwardPastLastPage(): void {
   // 新批还在异步分页时旧页表末页会重复发事件；放行会连跳两批、跳过整段正文。
   if (pendingRestore || referenceRebuildPending) return
-  emit(props.batchTail ? 'batch-forward' : 'next-chapter')
+  if (props.batchTail) emit('batch-forward')
+  else emit('next-chapter')
 }
 
 /** 页表翻到首页：分批窗口里往回换一批；第一批到头就什么都不做。 */
@@ -1691,8 +1694,9 @@ function piecesOf(page: RealBookPage | undefined): PagePiece[] {
   const out: PagePiece[] = []
   for (const item of page.items) {
     if (item.kind === 'image') {
-      items.push({
+      out.push({
         kind: 'image',
+        key: `img-${item.paragraph}-${item.anchorOffset}`,
         file: item.file,
         width: item.width,
         height: item.height,
@@ -1887,7 +1891,7 @@ function texturePageOf(index: number, header = props.chapterTitle): RealBookText
     const chapterSource = verticalPage ? { chapterId, sourceParagraph: original, inputIndex: item.paragraph, noteAnchors } : {}
     const base = page.paragraphStarts?.get(item.paragraph)
     if (base !== undefined) {
-      for (const highlight of highlights) sourceMarks.push({ start: base + highlight.start, end: base + highlight.end, color: highlight.color })
+      for (const highlight of highlights) sourceMarks.push({ start: base + highlight.start, end: base + highlight.end, color: highlight.color ?? 'yellow' })
     }
     items.push({
       kind: 'text',
@@ -2243,7 +2247,8 @@ const blockBandPx = computed(() => REALBOOK_BAR_CLEARANCE_PX + 20)
 
 const readRatio = computed(() => pageRatio(currentPage.value, Math.max(1, pageCount.value)))
 const stackProgress = computed(() => {
-  const base = Number.isFinite(props.bookProgressRatio) ? props.bookProgressRatio : readRatio.value
+  const ratio = props.bookProgressRatio
+  const base = ratio !== undefined && Number.isFinite(ratio) ? ratio : readRatio.value
   if (!flipping.value) return Math.max(0, Math.min(1, base))
   const signedStep = (props.bookProgressStep ?? 0) * flipping.value.direction
   return Math.max(0, Math.min(1, base + signedStep * flipT.value))
@@ -2523,8 +2528,9 @@ function readEnd(): { paragraphIndex: number; characterOffset: number } | null {
     ?? pages.value[currentPage.value - 1]
   if (!page) return null
   const prior = verticalBook.value && !phone.value && currentPage.value > 0 ? pages.value[currentPage.value - 1] : undefined
-  const last = [...(prior === page ? [] : prior?.items ?? []), ...page.items].reverse().find((item) =>
-    item.kind === 'text' && (!verticalBook.value || !continuousWindow.value || chapterIdOf(item.paragraph) === props.currentChapterId))
+  const last = [...(prior === page ? [] : prior?.items ?? []), ...page.items].reverse()
+    .find((item): item is RealBookTextItem =>
+      item.kind === 'text' && (!verticalBook.value || !continuousWindow.value || chapterIdOf(item.paragraph) === props.currentChapterId))
   if (!last) return null
   if (continuousWindow.value) {
     // 连排：last.paragraph 是合并下标 → 回落到所属章的局部段落，进度据此写到正确章。

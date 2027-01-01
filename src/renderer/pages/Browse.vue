@@ -286,7 +286,6 @@ type StartRecent = {
   url?: string
 }
 
-const libraryPath = ref('')
 const recentBooks = ref<StartRecent[]>([])
 const startInput = ref<HTMLInputElement | null>(null)
 
@@ -295,16 +294,14 @@ async function loadStartRecent() {
   let books: BookListItem[] = []
   let shelfBooks: WebShelfBook[] = []
   try {
-    // 三个来源各自兜底：启动瞬间书库还在建索引时，任意一个抛错都会把整排「继续阅读」清空，
+    // 两个来源各自兜底：启动瞬间书库还在建索引时，任意一个抛错都会把整排「继续阅读」清空，
     // 看上去像“书架还是空的”。分开 catch 至少还能显示拿到的那部分。
-    const [library, shelf, settings] = await Promise.all([
+    const [library, shelf] = await Promise.all([
       window.api.library.list().catch(() => ({ books: [] as BookListItem[] })),
       window.api.shelf.list().catch(() => ({ ok: false as const })),
-      window.api.settings.get().catch(() => null),
     ])
     books = library.books ?? []
     if (shelf.ok) shelfBooks = shelf.books
-    if (settings?.libraryPath) libraryPath.value = settings.libraryPath
   } catch {
     return
   }
@@ -314,7 +311,7 @@ async function loadStartRecent() {
       key: `library-${book.id}`,
       title: book.title,
       meta: `${book.chapterCount} 章 · ${book.progress ? '继续上次进度' : '尚未开始'}`,
-      cover: libraryCoverSrc(libraryPath.value, book.id, book.coverPath),
+      cover: libraryCoverSrc(book.id, book.coverPath),
       kind: 'library' as const,
       bookId: book.id,
     },
@@ -738,14 +735,14 @@ function columnParagraphIndex(): number {
   const secondColumnFrom = viewport.left + viewport.width / 2
   let best: { band: number; top: number; index: number } | null = null
   const paragraphs = [...article.querySelectorAll('p')] as HTMLElement[]
-  paragraphs.forEach((node, index) => {
+  for (const [index, node] of paragraphs.entries()) {
     const rect = node.getBoundingClientRect()
-    if (rect.bottom <= viewport.top + 1 || rect.top >= viewport.bottom - 1) return
-    if (rect.right <= viewport.left + 1 || rect.left >= viewport.right - 1) return
+    if (rect.bottom <= viewport.top + 1 || rect.top >= viewport.bottom - 1) continue
+    if (rect.right <= viewport.left + 1 || rect.left >= viewport.right - 1) continue
     const band = readingColumns.value === 2 && rect.left >= secondColumnFrom ? 1 : 0
     const top = Math.max(0, rect.top - viewport.top)
     if (!best || band < best.band || (band === best.band && top < best.top)) best = { band, top, index }
-  })
+  }
   const index = best?.index ?? -1
   readingCenterParagraph.value = index
   return index

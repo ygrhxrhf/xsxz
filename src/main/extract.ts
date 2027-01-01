@@ -12,6 +12,7 @@ import { canonicalizeUrl, isPathLikeHash } from '../shared/urlHash'
 import { injectImageTokens } from '../shared/chapterImageSource'
 import { bodyText, cleanBodyText, effectiveLength, linkDensity, looksGarbled, visibleText } from './bodyText'
 import { unlockAllowed, unlockPaywalledBody } from './paywallUnlock'
+import { isSafeUserRegex } from './regexSafety'
 import type { CatalogDetect } from './browseReading'
 
 // ---------------------------------------------------------------------------
@@ -62,7 +63,13 @@ function shouldSkipCatalogHref(rawHref: string, resolvedHref?: string): boolean 
 
 function sameDomain(a: string, b: string): boolean {
   try {
-    return new URL(a).hostname === new URL(b).hostname
+    const target = new URL(a)
+    const page = new URL(b)
+    if (target.hostname !== page.hostname) return false
+    // 协议也要比：只认 http/https，且 https 页不跟降级到 http 的链接。
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
+    if (page.protocol === 'https:' && target.protocol !== 'https:') return false
+    return true
   } catch {
     return false
   }
@@ -746,7 +753,7 @@ function parseBodyCleanPatterns(value: string | undefined): RegExp[] {
   for (const line of value.split('\n')) {
     const text = line.trim()
     if (!text || text.length > BODY_CLEAN_LINE_LIMIT) continue
-    try { patterns.push(new RegExp(text, 'i')) } catch { /* 非法正则只忽略这一行 */ }
+    if (isSafeUserRegex(text)) patterns.push(new RegExp(text, 'i')) /* 非法/危险正则只忽略这一行 */
     if (patterns.length >= BODY_CLEAN_MAX_LINES) break
   }
   return patterns
@@ -758,7 +765,8 @@ function cleanAdParagraphs(raw: string, rule?: SiteRule): string {
   const isNoise = (text: string): boolean => {
     if (!text) return false
     if (text.length <= 160 && [...AD_PARAGRAPHS, ...NAV_PARAGRAPHS].some((pattern) => pattern.test(text))) return true
-    return extra.length > 0 && extra.some((pattern) => pattern.test(text))
+    // 纵深防御：用户正则只测短段落（噪音行通常很短），超长段不喂给不可信正则
+    return text.length <= 2000 && extra.length > 0 && extra.some((pattern) => pattern.test(text))
   }
 
   const paragraphs = raw.split(/\n{2,}/)

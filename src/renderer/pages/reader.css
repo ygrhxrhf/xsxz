@@ -3226,7 +3226,7 @@
 }
 .classic-note-anchor::before { content: '注'; }
 .classic-note-anchor:focus-visible { outline: 2px solid var(--active-chapter); outline-offset: 2px; }
-/* 窗口化占位间隙：不参与段落定位（无 .para/data-p），纯占高，跳过强制布局风暴 */
+/* 窗口化占位间隙：不参与段落定位（无 .para/data-p），沿阅读轴纯占位，跳过强制布局风暴 */
 .large-chapter .reader-gap { contain: strict; }
 .large-chapter .reader-gap.top { margin-top: var(--paragraph-spacing, .45em); }
 .large-chapter .reader-gap.bottom { margin-bottom: var(--paragraph-spacing, .45em); }
@@ -3807,3 +3807,8 @@
   max-width: 100%;
 }
 .reader-pane.reader-vertical .classic-chapter-footer .chapter-end-card { inline-size: auto; max-inline-size: none; }
+/* 竖排超长章窗口化：占位沿块方向（向左）撑宽，尺寸由内联 width 给；间隙是段间距的物理左向版。
+   窗口内段落关掉 content-visibility：它的固有尺寸估算按横排段高写，竖排里会把段宽估错、
+   迁窗补偿跟着漂；窗口本身已把 DOM 封顶在 240 段，不需要它再省一层。 */
+.reader-pane.reader-vertical .reader-gap.top { margin: 0 0 0 var(--paragraph-spacing, .45em); }
+.reader-pane.reader-vertical.large-chapter .para { content-visibility: visible; contain-intrinsic-size: none; }

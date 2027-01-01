@@ -13,7 +13,7 @@ import { extname, join } from 'node:path'
 const EXTENSIONS = /\.(ts|vue|mjs|cjs|js|json|md|yml|yaml|css|html)$/
 const IGNORED =
   /^(node_modules|out|release|third_party|fixtures|resources|build|cancri-covers|\.multi-agent|\.tmp-agent)\//
-const SKIP = new Set(['package-lock.json'])
+const SKIP = new Set(['package-lock.json', 'THIRD-PARTY-NOTICES.md']) // 生成文件，格式由生成脚本决定
 const PRETTIER = 'node_modules/prettier/bin/prettier.cjs'
 
 function git(args) {

@@ -81,6 +81,7 @@ import { DEFAULT_PITCH_DEG, DEFAULT_TILT_DEG } from './realBookPitch'
 import {
   adjacentVisualPage,
   estimateParagraphHeight,
+  lastIndexStartingBefore,
   paragraphIndexForRatio,
   placeholderHeight,
   scrollTopForParagraphPage,
@@ -93,7 +94,7 @@ import {
 } from './readerPager'
 import type { ReaderParagraphSpan } from './readerPager'
 import { clampTtsRate, splitIntoParagraphs, useTts } from './useTts'
-import { ttsBodyHash, validTtsPosition } from './ttsPosition'
+import { createTtsBodyHashCache, validTtsPosition } from './ttsPosition'
 import { decorateText } from '@shared/paragraphSearch'
 import { isSiteTailParagraph } from './readerTail'
 import {
@@ -239,6 +240,10 @@ const bookChapterChars = ref<Record<string, number>>({})
 const currentChapterChars = computed(() => Math.max(0, bookChapterChars.value[currentChapter.value?.id ?? ''] ?? 0))
 const bookTotalChars = computed(() => Object.values(bookChapterChars.value).reduce((sum, chars) => sum + chars, 0))
 const currentChapter = ref<ChapterMeta | null>(null)
+/** 当前章 id：开书流程里 currentChapter 先置 null，await 后直接读会被类型收窄误判，走函数取最新值。 */
+function currentChapterId(): string | undefined {
+  return currentChapter.value?.id
+}
 const chapterPrefetch = createChapterPrefetch()
 const chapterBody = ref('')
 const chapterError = ref('')
@@ -340,7 +345,14 @@ function toggleClassicNightTheme() {
   }
 }
 function toggleClassicReadingMode() {
-  readingMode.value = readingMode.value === 'scroll' ? 'screen' : 'scroll'
+  setReadingMode(readingMode.value === 'scroll' ? 'screen' : 'scroll')
+}
+
+/** 切渲染层（经典/真实书籍）前先 flush：改值后 watch 里再抓，上下文键已换、旧脏标记会被丢。 */
+function setBookView(value: ReaderBookView) {
+  if (value === bookView.value) return
+  void readerProgress.writeNow()
+  bookView.value = value
 }
 /** 经典模式双栏排布开关（微信读书式双栏阅读，与单栏共用正文 DOM 与锚点）。 */
 const classicDoubleColumn = ref<boolean>((() => {
@@ -516,6 +528,7 @@ const realBookActiveTool = computed(() => {
  * 目录里除了当前章几乎整片看不清。所以抽屉恒用暗色主题。
  */
 const realBookDrawerTheme = computed(() => darkTheme)
+const realBookDrawerComponentTheme = computed(() => darkTheme.Drawer)
 const realBookDrawerThemeOverrides = {
   common: {
     bodyColor: 'rgba(24, 28, 25, 0.96)',
@@ -591,13 +604,15 @@ const ttsVoiceURI = ref('')
 const ttsVoices = ref<SpeechSynthesisVoice[]>([])
 const ttsSavedPosition = ref<TtsPosition | null>(null)
 let ttsPositionWrite: Promise<unknown> = Promise.resolve()
+/** 本章正文指纹只算一次：capture 进度 / 存听书位置都走这份缓存，不重复哈希整章。 */
+const chapterBodyHash = createTtsBodyHashCache()
 function refreshTtsVoices() { ttsVoices.value = window.speechSynthesis?.getVoices?.() ?? [] }
 function saveTtsParagraph(index: number) {
   if (!book.value || !currentChapter.value || index < 0) return
   const bookId = book.value.id
   const previous = ttsSavedPosition.value
   const position: TtsPosition = { chapterId: currentChapter.value.id, paragraphIndex: index,
-    bodyHash: ttsBodyHash(chapterBody.value), updatedAt: new Date().toISOString() }
+    bodyHash: chapterBodyHash(chapterBody.value), updatedAt: new Date().toISOString() }
   ttsSavedPosition.value = position
   ttsPositionWrite = ttsPositionWrite.then(() => window.api.tts?.setPosition?.(bookId, position)).catch(() => {
     // 落盘失败就把乐观更新退回去，否则面板会一直显示一个其实没保存的续播位置。
@@ -627,16 +642,20 @@ const visibleParaIndexes = computed(() => {
 const renderedCount = ref(120)
 /** 窗口化渲染的下界（含）。小章节恒为 0，行为与窗口化之前完全一致。 */
 const renderWindowStart = ref(0)
-/** 大章节判定：超过这个段数就不再一次性全量排版，改用窗口 + 首尾占位。 */
+/**
+ * 大章节判定：超过这个段数就不再一次性全量排版，改用窗口 + 首尾占位。
+ * 横排竖排共用同一套窗口：竖排只是把阅读轴换成横轴（占位撑宽、迁窗补偿
+ * scrollLeft），段落下标 / 锚点 / 批注 / 搜索坐标都不变。
+ */
 const LARGE_CHAPTER_PARAS = 2000
-const isLargeChapter = computed(() => !verticalText.value && paras.value.length > LARGE_CHAPTER_PARAS)
+const isLargeChapter = computed(() => paras.value.length > LARGE_CHAPTER_PARAS)
 /** 一次渲染的窗口段数：约 30 屏，够正常阅读期间不抖动，又不会一次塞进上千节点。 */
 const WINDOW_SIZE = 240
 /** 视口中心离窗口边缘不足这么多段就先迁移窗口：余量约 3 屏，光标爬行追不上。 */
 const WINDOW_MARGIN = 30
-/** 已渲染段的平均段高（px）；0 表示还没测到，占位先用字号估算。 */
+/** 已渲染段沿阅读轴的平均段长（px，横排是段高、竖排是段宽）；0 表示还没测到，占位先用字号估算。 */
 const avgParaHeight = ref(0)
-/** 没测到实测段高时的估算：字号 × 行高 × 2.5 行（中文正文常见 2~3 行）。 */
+/** 没测到实测段长时的估算：字号 × 行高 × 2.5 行/列（中文正文常见 2~3 行，竖排同理约 2~3 列）。 */
 const fallbackParaHeight = computed(() => {
   const size = Number(fontSize.value) || 18
   const height = Number(lineHeight.value) || 1.8
@@ -678,6 +697,17 @@ const bottomGapHeight = computed(() => {
   return placeholderHeight(shown, effectiveParaHeight.value)
 })
 
+/**
+ * 占位尺寸挂在阅读轴上：横排撑高，竖排（块方向向左）撑宽。
+ * 竖排里给占位设 height 只会拉长列高、占不住横向滚动长度，窗口外段落
+ * 就会被压到视口边上，滚动比例与迁窗估算全错。
+ */
+function gapStyle(size: number): { height?: string; width?: string } {
+  return verticalText.value ? { width: `${size}px` } : { height: `${size}px` }
+}
+const topGapStyle = computed(() => gapStyle(topGapHeight.value))
+const bottomGapStyle = computed(() => gapStyle(bottomGapHeight.value))
+
 function scheduleParagraphChunks(generation: number) {
   if (renderTimer) clearTimeout(renderTimer)
   // 大章节走窗口化：整章节点永不落地，后台爬升只会白烧一次全量重排。
@@ -699,11 +729,11 @@ watch(chapterBody, () => {
   scheduleParagraphChunks(renderGeneration)
 }, { flush: 'sync' })
 
-/** 从已渲染段量出平均段高，给首尾占位一个贴合当前字号的估计。 */
+/** 从已渲染段量出沿阅读轴的平均段长，给首尾占位一个贴合当前字号的估计。 */
 function refreshAvgParaHeight() {
   const el = contentRef.value
   if (!isLargeChapter.value || !el) return
-  const key = `${renderWindowStart.value}:${renderedCount.value}`
+  const key = `${renderWindowStart.value}:${renderedCount.value}:${verticalText.value ? 'v' : 'h'}`
   if (key === measuredWindowKey) return
   const spans = collectParagraphSpans(el)
   measuredWindowKey = key
@@ -712,19 +742,33 @@ function refreshAvgParaHeight() {
   if (avg > 0 && Math.abs(avg - avgParaHeight.value) >= 0.5) avgParaHeight.value = avg
 }
 
-/** 视口中心落在哪一段、段内偏移多少；中心落在占位间隙里返回 null。 */
+/**
+ * 视口中心落在哪一段、段内偏移多少（沿阅读轴量，横竖排同一套坐标）；
+ * 中心落在占位间隙里返回 null。段落区间沿阅读轴单调，二分找第一段
+ * 末端越过中心的段，不线性扫窗口内全部段落。
+ */
 function paragraphSpotAtViewportCenter(el: HTMLElement): { index: number; offset: number } | null {
-  const centerY = el.getBoundingClientRect().top + el.clientHeight / 2
+  const axis = contentAxis(el)
+  if (!axis || axis.viewport <= 0) return null
+  const center = axis.position + axis.viewport / 2
+  const paneRect = el.getBoundingClientRect()
   const nodes = el.querySelectorAll<HTMLElement>('.para[data-p]')
-  for (const node of nodes) {
-    const rect = node.getBoundingClientRect()
-    if (rect.top <= centerY && rect.bottom >= centerY) {
-      const index = Number(node.dataset.p)
-      if (!Number.isSafeInteger(index) || index < 0) return null
-      return { index, offset: centerY - rect.top }
-    }
+  const spanAt = (i: number) =>
+    readerSpanOfRect(nodes[i]!.getBoundingClientRect(), paneRect, verticalText.value, axis.position)
+  let low = 0
+  let high = nodes.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (spanAt(middle).bottom > center) high = middle
+    else low = middle + 1
   }
-  return null
+  const node = nodes[low]
+  if (!node) return null
+  const span = spanAt(low)
+  if (span.top > center) return null
+  const index = Number(node.dataset.p)
+  if (!Number.isSafeInteger(index) || index < 0) return null
+  return { index, offset: center - span.top }
 }
 
 /**
@@ -740,6 +784,9 @@ function recenterWindowTo(target: number) {
   if (!pane || !isLargeChapter.value || total <= 0) return
   const bounds = windowBoundsFor(target, total, WINDOW_SIZE)
   if (bounds.start === renderWindowStart.value && bounds.end === renderedCount.value) return
+  // 先用当前窗口实测刷新 avg（含段间距），占位尺寸贴合后再量中心段，
+  // 免得拿过期 avg 的占位几何算补偿、迁完又漂。
+  refreshAvgParaHeight()
   // 迁窗前先记下「视口中心段」与「目标段」：前者钉回中心，后者用于 spot=null 时兜底补偿。
   const spot = paragraphSpotAtViewportCenter(pane)
   const anchorIndex = spot ? spot.index : target
@@ -748,20 +795,24 @@ function recenterWindowTo(target: number) {
   void nextTick(() => {
     const el = contentRef.value
     if (!el) return
-    const centerY = el.getBoundingClientRect().top + el.clientHeight / 2
+    // 新窗口先刷新 avg 让占位落到实测尺寸，再量锚点做补偿。
+    refreshAvgParaHeight()
+    const axis = contentAxis(el)
+    if (!axis) return
     const anchor = el.querySelector<HTMLElement>(`.para[data-p="${anchorIndex}"]`)
     if (!anchor) return
-    const anchorTop = anchor.getBoundingClientRect().top
+    const span = readerSpanOfRect(anchor.getBoundingClientRect(), el.getBoundingClientRect(), verticalText.value, axis.position)
     // 视口中心原来在那段内的段内偏移；中心落进占位间隙时把它视为段中点（对齐到真实段）。
-    const anchorOffset = spot ? spot.offset : anchor.offsetHeight / 2
-    const shift = anchorTop + anchorOffset - centerY
+    const anchorOffset = spot ? spot.offset : (span.bottom - span.top) / 2
+    // 沿阅读轴补偿（横排写 scrollTop、竖排写负 scrollLeft）：把锚点段内
+    // 那一点钉回视口中心，占位估算误差就不会让正文漂移。
+    const shift = span.top + anchorOffset - (axis.position + axis.viewport / 2)
     // 迁窗本身就是一次大位移（target 到 bounds 中心的差通常 <= WINDOW_SIZE/2 段），
     // 但极端情况下（比例估算偏差大）补偿量可能到几千 px：超过 1800px（约一整窗）说明
     // 估算与真实几何严重脱节，再补偿只会触发「迁窗→scroll→再迁窗」的风暴，直接放弃。
     if (!Number.isFinite(shift) || Math.abs(shift) >= 1800) return
-    el.scrollTop += shift
+    scrollContentTo(axis.position + shift)
     syncVisualPage()
-    refreshAvgParaHeight()
   })
 }
 
@@ -774,10 +825,21 @@ function followRenderWindow() {
   if (total <= 0) return
   if (renderedCount.value - renderWindowStart.value >= total) return
   const spot = paragraphSpotAtViewportCenter(el)
+  const axis = contentAxis(el)
+  if (!spot && axis) {
+    // 中心落在已渲染区间内的段间空隙（批注卡/段间距）不是跳到了未渲染区：
+    // 比例估算会把窗口误迁走，这里直接等下一次滚动中心落回段内。
+    const spans = collectParagraphSpans(el)
+    const centerPos = axis.position + axis.viewport / 2
+    if (spans.length && centerPos >= spans[0]!.top && centerPos <= spans[spans.length - 1]!.bottom) return
+  }
   // 落进占位间隙（拖滚动条跳到未渲染区）：按滚动比例估算目标段，一次跳到位。
   const center = spot
     ? spot.index
-    : paragraphIndexForRatio(chapterScrollRatio(el.scrollTop, el.scrollHeight, el.clientHeight), total)
+    : paragraphIndexForRatio(
+        axis ? chapterScrollRatio(axis.position, axis.extent, axis.viewport) : 0,
+        total,
+      )
   if (spot && center >= renderWindowStart.value + WINDOW_MARGIN && center < renderedCount.value - WINDOW_MARGIN) return
   recenterWindowTo(center)
 }
@@ -1537,7 +1599,7 @@ watch(showSelMenu, (open) => { if (open) void loadAiModelOptions() })
 // 只算「已渲染」的那一段窗口：分批渲染下可见段最多 renderedCount 段，
 // 对整章（可能上万段）预先生成装饰片段会在打开章节时白算大半个章节。
 // 可见下标本身升序，用二分边界切片；下标保持原文坐标。
-const renderedParas = computed(() => {
+const renderedParas = computed<Array<{ index: number; segs: NoteTextPart[] }>>(() => {
   const count = Math.min(renderedCount.value, paras.value.length)
   const start = renderWindowStart.value
   const q = searchQuery.value.trim()
@@ -2033,6 +2095,9 @@ function realBookRatio(): number {
 const positionRatio = computed(() => (pagedView.value ? realBookRatio() : scrollRatioView.value))
 
 watch([bookView, pagedView], ([, paged], [, wasPaged]) => {
+  // 换渲染层前先把旧层待捕获进度 flush 出去：新层锚点还没落位时 capture
+  // 只会抓到章首。watch 在 DOM 切换前跑，旧容器几何仍可量。
+  void readerProgress.writeNow()
   if (paged) {
     // 在旧正文卸载前记住段落位置；平面分页与真实书籍之间沿用舞台锚点。
     realBookRestoreAnchor.value = wasPaged ? realBookAnchor.value : classicViewportAnchor()
@@ -2047,7 +2112,6 @@ watch([bookView, pagedView], ([, paged], [, wasPaged]) => {
   void nextTick(() => {
     if (!contentRef.value) return
     if (anchor && currentChapter.value && scrollToParagraphAnchor({
-      chapterId: currentChapter.value.id,
       scrollRatio: ratio,
       paragraphIndex: anchor.paragraph,
       paragraphOffset: anchor.offset,
@@ -2400,15 +2464,18 @@ async function revealSearchMatch(m: SearchMatch) {
   const container = contentRef.value
   if (!container) return
   const paraEl = container.querySelector<HTMLElement>(`[data-p="${m.paraIndex}"]`)
-  paraEl?.scrollIntoView({ block: 'center' })
-  if (!paraEl || paraEl.offsetHeight <= container.clientHeight) return
+  paraEl?.scrollIntoView({ block: 'center', inline: 'center' })
+  // 段落沿阅读轴比视口长时才需要段内精确定位（竖排量段宽，不量段高）。
+  const paraExtent = verticalText.value ? paraEl?.offsetWidth : paraEl?.offsetHeight
+  const paneExtent = verticalText.value ? container.clientWidth : container.clientHeight
+  if (!paraEl || (paraExtent ?? 0) <= paneExtent) return
   const navIndex = hitNav.value ? chapterMatchList.value.indexOf(m) : -1
   if (navIndex < 0) return
   const localOrdinal =
     chapterMatchList.value.slice(0, navIndex + 1).filter((x) => x.paraIndex === m.paraIndex).length - 1
   const marks = paraEl.querySelectorAll<HTMLElement>('.search-hit')
   const target = marks[Math.min(localOrdinal, marks.length - 1)]
-  target?.scrollIntoView({ block: 'center' })
+  target?.scrollIntoView({ block: 'center', inline: 'center' })
 }
 
 async function jumpToNavHit(hitIndex: number, dir: 1 | -1) {
@@ -2665,8 +2732,14 @@ function stopReaderVisibilityWatch() {
  * 切出页面时暂停滚屏，避免后台继续占用 CPU；切回仍保留阅读状态。
  */
 watch(readerActive, (active) => {
-  if (active) return
+  if (active) {
+    // 失活时没抓成的待捕获进度，回来后重新排期补抓。
+    if (readerProgress.pending()) readerProgress.schedule()
+    return
+  }
   stopAutoScroll()
+  // 切出本页前 flush 待捕获进度（容器随即隐藏，几何就抓不准了）。
+  void readerProgress.writeNow()
 })
 
 function revealTools(temporary = false) {
@@ -3349,8 +3422,12 @@ function onReaderKeydown(e: KeyboardEvent) {
   }
 }
 
-// Debounced scroll save：只经读者进度状态机排期和落盘
-const readerProgress = createReaderProgressWriter(captureProgressWrite)
+// Debounced scroll save：只经读者进度状态机排期和落盘。schedule 只登记脏标记，
+// capture 延迟到滚动停稳；上下文键让漏 flush 的旧脏标记在切章后被丢弃而非串章。
+const readerProgress = createReaderProgressWriter(captureProgressWrite, {
+  contextKey: () =>
+    `${book.value?.id ?? ''}|${currentChapter.value?.id ?? ''}|${renderGeneration}|${pagedView.value ? 'paged' : 'classic'}|${verticalText.value ? 'vertical' : 'horizontal'}`,
+})
 let unsubDownload: (() => void) | null = null
 let unsubTtsMediaKeys: (() => void) | null = null
 
@@ -3810,7 +3887,8 @@ async function loadBook(bookId: string) {
         const unread = firstUnreadId ? chapters.value.find((c) => c.id === firstUnreadId) : undefined
         if (unread && unread.id !== ch.id) {
           await openChapter(unread, 0)
-          if (currentChapter.value?.id === unread.id) {
+          const openedChapterId = currentChapterId()
+          if (openedChapterId === unread.id) {
             message.info(`《${res.book.title}》有 ${res.book.unreadUpdateChapterIds!.length} 章新内容，已跳到首章未读：${unread.title}`)
           }
           return
@@ -3820,7 +3898,8 @@ async function loadBook(bookId: string) {
         await openChapter(ch, resumeRatio, res.book.progress)
         // openChapter 内部会自增 navEpoch，不能用外层 epoch 判断（那样永远早退）；
         // 改判「是否仍落在续读这一章」：被别的导航顶掉时 currentChapter 已不是 ch，就不提示。
-        if (currentChapter.value?.id !== ch.id) return
+        const openedChapterId = currentChapterId()
+        if (openedChapterId !== ch.id) return
         // 续读不再是静默跳转：只有确实跳到了上次的非起点位置才提示，刚开书从头读不打扰。
         if (resumeIndex > 0 || resumeRatio > 0.02) {
           message.info(`已回到上次读到：第 ${resumeIndex + 1} 章 · ${ch.title}`)
@@ -3833,7 +3912,8 @@ async function loadBook(bookId: string) {
     const unreadForNew = firstUnreadForNew ? chapters.value.find((c) => c.id === firstUnreadForNew) : undefined
     if (unreadForNew) {
       await openChapter(unreadForNew, 0)
-      if (currentChapter.value?.id === unreadForNew.id) {
+      const openedChapterId = currentChapterId()
+      if (openedChapterId === unreadForNew.id) {
         message.info(`《${res.book.title}》有 ${res.book.unreadUpdateChapterIds!.length} 章新内容，已跳到首章未读：${unreadForNew.title}`)
       }
       return
@@ -3861,13 +3941,12 @@ async function openChapter(ch: ChapterMeta, scrollRatio = 0, progress?: ReadingP
   stopTts(continueListening)
   // 「本章显示原文」只活在当前章内存里：任何一次 openChapter（换章、续章、重开书）都回到净化状态。
   showRawThisChapter.value = false
-  const progressSave = currentChapter.value && currentChapter.value.id !== ch.id
-    ? readerProgress.writeNow().then((outcome) => {
-      if (outcome !== 'failed') return true
-      message.warning('阅读进度保存失败，已跳过本章自动整理')
-      return false
-    })
-    : Promise.resolve(true)
+  // 切章（含同章重载）前 flush 待捕获进度：capture 延迟后，正文一换旧位置就抓不回来了。
+  const progressSave = readerProgress.writeNow().then((outcome) => {
+    if (outcome !== 'failed') return true
+    message.warning(finishedChapter ? '阅读进度保存失败，已跳过本章自动整理' : '阅读进度保存失败')
+    return false
+  })
   chapterLoading.value = true
   try {
     const cached = chapterPrefetch.get(book.value.id, ch.id)
@@ -4015,7 +4094,7 @@ function verticalCharOffsetAtHead(paragraph: HTMLElement, headRight: number, hea
 }
 
 /** 竖排下的进度锚点：视口右上角那一个字。 */
-function verticalParagraphAnchor(pane: HTMLElement): Pick<ReadingProgress, 'paragraphIndex' | 'paragraphOffset'> | null {
+function verticalParagraphAnchor(pane: HTMLElement): { paragraphIndex: number; paragraphOffset: number } | null {
   const paragraphs = pane.querySelectorAll<HTMLElement>('[data-p]')
   if (!paragraphs.length) return null
   const paneRect = pane.getBoundingClientRect()
@@ -4067,7 +4146,7 @@ function verticalReadEnd(pane: HTMLElement): { paragraphIndex: number; character
   return { paragraphIndex: index, characterOffset: Math.min(lo, paras.value[index]!.length) }
 }
 
-function paragraphAnchor(): Pick<ReadingProgress, 'paragraphIndex' | 'paragraphOffset'> | null {
+function paragraphAnchor(): { paragraphIndex: number; paragraphOffset: number } | null {
   const pane = contentRef.value
   if (!pane) return null
   if (verticalText.value) return verticalParagraphAnchor(pane)
@@ -4114,11 +4193,13 @@ function visibleReadEnd(): { paragraphIndex: number; characterOffset: number } |
     if (finalIndex >= 0) return { paragraphIndex: finalIndex, characterOffset: paras.value[finalIndex]!.length }
   }
   const bottom = pane.getBoundingClientRect().bottom - 4
-  let visible: HTMLElement | null = null
-  for (const paragraph of paragraphs) {
-    if (paragraph.getBoundingClientRect().top < bottom) visible = paragraph
-    else break
-  }
+  // 段顶单调不减（双栏同行相等）：二分找视口底之前最后一段，不线性扫全部已渲染段。
+  const visibleIndex = lastIndexStartingBefore(
+    paragraphs.length,
+    (index) => paragraphs[index]!.getBoundingClientRect().top,
+    bottom,
+  )
+  const visible = visibleIndex >= 0 ? paragraphs[visibleIndex]! : null
   if (!visible) return null
   const index = Number(visible.dataset.p)
   if (!Number.isSafeInteger(index) || index < 0 || index >= paras.value.length) return null
@@ -4175,7 +4256,7 @@ function scrollToParagraphOffset(index: number, offset: number, fallbackRatio: n
   })
 }
 
-function scrollToParagraphAnchor(progress: ReadingProgress): boolean {
+function scrollToParagraphAnchor(progress: Pick<ReadingProgress, 'paragraphIndex' | 'paragraphOffset' | 'scrollRatio' | 'bodyHash'>): boolean {
   const pane = contentRef.value
   const index = progress.paragraphIndex
   const offset = progress.paragraphOffset
@@ -4227,8 +4308,17 @@ function scrollToRatio(ratio: number) {
       if (!pane) return
       const node = pane.querySelector<HTMLElement>(`.para[data-p="${target}"]`)
       if (node) {
-        // 精确落点：目标段贴近视口顶部（留一点上留白），滚动条在两端自然钳制。
-        pane.scrollTop = Math.max(0, node.offsetTop - 8)
+        // 精确落点：目标段贴近阅读头（横排视口顶 / 竖排视口右，留一点留白），
+        // 滚动量在两端自然钳制。竖排 offsetTop 是纵向坐标，必须走阅读轴区间。
+        if (verticalText.value) {
+          const axis = contentAxis(pane)
+          const span = axis
+            ? readerSpanOfRect(node.getBoundingClientRect(), pane.getBoundingClientRect(), true, axis.position)
+            : null
+          if (span) scrollContentTo(Math.max(0, span.top - 8))
+        } else {
+          pane.scrollTop = Math.max(0, node.offsetTop - 8)
+        }
         syncVisualPage()
         refreshAvgParaHeight()
         return
@@ -4305,6 +4395,8 @@ function captureProgressWrite(): CapturedProgressWrite | null {
   const target = book.value
   const chapter = currentChapter.value
   if (!target || !chapter) return null
+  // 章节还在 loading 时 DOM/页表是上一章或空壳，抓到的位置不属于当前章。
+  if (chapterLoading.value) return null
   // 两种渲染层给位置的方式不同，但落盘只有这一条路径。
   const snapshot = pagedView.value
     ? realBookProgressSnapshot()
@@ -4332,6 +4424,9 @@ function classicProgressSnapshot(): ProgressSnapshot | null {
   const el = contentRef.value
   const chapter = currentChapter.value
   if (!el || !chapter) return null
+  // 正文容器已隐藏（切页 display:none）时几何全零，抓到的只会是假的章首：
+  // 返回 null 让状态机保留脏标记，回到本页再补抓，绝不覆盖已有进度。
+  if ((verticalText.value ? el.clientWidth : el.clientHeight) <= 0) return null
   const scrollRatio = currentChapterRatio(el)
   const anchor = paragraphAnchor()
   const readEnd = visibleReadEnd()
@@ -4341,7 +4436,7 @@ function classicProgressSnapshot(): ProgressSnapshot | null {
       scrollRatio,
       ...(anchor && scrollRatio < 0.999 ? anchor : {}),
       // 正文指纹：恢复端靠它判断这一章正文有没有被清理 / 重新下载过（与 TTS 位置同源）。
-      bodyHash: ttsBodyHash(chapterBody.value),
+      bodyHash: chapterBodyHash(chapterBody.value),
       updatedAt: new Date().toISOString(),
     },
     readEnd,
@@ -4366,7 +4461,7 @@ function realBookProgressSnapshot(): ProgressSnapshot | null {
       chapterId: chapter.id,
       scrollRatio,
       ...(anchor && (stage?.isVertical || scrollRatio < 0.999) ? { paragraphIndex: anchor.paragraph, paragraphOffset: anchor.offset } : {}),
-      bodyHash: ttsBodyHash(chapterBody.value),
+      bodyHash: chapterBodyHash(chapterBody.value),
       updatedAt: new Date().toISOString(),
     },
     readEnd,
@@ -4428,6 +4523,8 @@ function setTextOrientation(value: ReaderTextOrientation): void {
   // 换方向会把阅读轴从纵向换成横向：scrollTop / scrollLeft 互不相干，直接留着旧值
   // 会让人「一切竖排就跳回章首」。所以在旧方向里先记下原文锚点，排好新版面再落回去。
   const anchor = !pagedView.value && chapterReady.value ? paragraphAnchor() : null
+  // 换方向前 flush 待捕获进度，免得防抖 capture 落到新方向未落位的几何上。
+  void readerProgress.writeNow()
   textOrientation.value = value
   if (value === 'vertical' && isClassic.value && readingMode.value === 'screen') {
     readingMode.value = 'scroll'
@@ -4439,6 +4536,7 @@ function setTextOrientation(value: ReaderTextOrientation): void {
 /** 屏幕翻页是横排书页：竖排偏好会留着，但这一页只能按横排显示，先说明白。 */
 function setReadingMode(value: ReaderReadingMode): void {
   if (value === readingMode.value) return
+  void readerProgress.writeNow()
   readingMode.value = value
   if (value === 'screen' && isClassic.value && textOrientation.value === 'vertical') {
     message.info('竖排只在连续滚动里排版；屏幕翻页按横排显示。')
@@ -4837,6 +4935,12 @@ function flushPendingReaderWrites() {
   void readerProgress.writeNow()
 }
 
+/** 窗口转入后台（最小化 / 切走）时 flush 待捕获进度，别等防抖在后台被节流拖住。 */
+function onReaderVisibilityChange() {
+  if (document.visibilityState === 'hidden') void readerProgress.writeNow()
+  else if (readerProgress.pending()) readerProgress.schedule()
+}
+
 function restoreDefaultReaderPrefs() {
   fontSize.value = DEFAULT_READER_PREFS.fontSize
   lineHeight.value = DEFAULT_READER_PREFS.lineHeight
@@ -4960,7 +5064,7 @@ async function runCleanBody(confirmOverBudget: boolean) {
       showCleanBudgetConfirm.value = true
       return
     }
-    if (res.stopped) {
+    if ('stopped' in res && res.stopped) {
       message.info('已停止生成')
       return
     }
@@ -5804,6 +5908,7 @@ onMounted(async () => {
   window.addEventListener('keydown', onOverlayEscapeCapture, true)
   window.addEventListener('resize', onReaderResize)
   window.addEventListener('beforeunload', flushPendingReaderWrites)
+  document.addEventListener('visibilitychange', onReaderVisibilityChange)
   document.addEventListener('fullscreenchange', syncFullscreenState)
   unsubAiChunk = window.api.ai.onChunk(({ jobId, delta }) => {
     if (jobId === recapJobId.value) recapText.value += delta
@@ -5876,7 +5981,7 @@ onMounted(async () => {
     }
     if (event.jobId === chapterNoteJobId.value) {
       chapterNoteJobId.value = ''
-      const stopped = chapterNoteStopping.value || event.stopped === true
+      const stopped = chapterNoteStopping.value || (event.ok && event.stopped === true)
       chapterNoteStopping.value = false
       if (!event.ok) {
         chapterNoteStopped.value = false
@@ -5998,6 +6103,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onOverlayEscapeCapture, true)
   window.removeEventListener('resize', onReaderResize)
   window.removeEventListener('beforeunload', flushPendingReaderWrites)
+  document.removeEventListener('visibilitychange', onReaderVisibilityChange)
   document.removeEventListener('fullscreenchange', syncFullscreenState)
   chapterPrefetch.dispose()
   stopReaderVisibilityWatch()
@@ -6174,7 +6280,7 @@ onUnmounted(() => {
               </n-button>
             </n-space>
             <!-- 窗口化：窗口已离开章首时，被跳过的开头段用占位撑住标题与正文之间的距离 -->
-            <div v-if="topGapHeight > 0" class="reader-gap top" :style="{ height: `${topGapHeight}px` }" aria-hidden="true"></div>
+            <div v-if="topGapHeight > 0" class="reader-gap top" :style="topGapStyle" aria-hidden="true"></div>
             <template v-for="{ index: i, segs } in visibleParas" :key="i">
               <p
                 :data-p="i"
@@ -6201,7 +6307,7 @@ onUnmounted(() => {
               </aside>
             </template>
             <!-- 窗口化：跳到后段时，跳过的段用等高的占位撑住，滚动条始终按整章长度显示 -->
-            <div v-if="bottomGapHeight > 0" class="reader-gap" :style="{ height: `${bottomGapHeight}px` }" aria-hidden="true"></div>
+            <div v-if="bottomGapHeight > 0" class="reader-gap" :style="bottomGapStyle" aria-hidden="true"></div>
             <div v-if="chapterReady && renderedCount >= paras.length && (previousChapter || followingChapter)" class="classic-chapter-footer">
               <button v-if="isClassic && previousChapter" type="button" class="classic-chapter-prev" :title="`上一章：${previousChapter.title}`" @click="prevChapter">
                 上一章：{{ previousChapter.title }}
@@ -6452,7 +6558,7 @@ onUnmounted(() => {
               <div class="rb-section-title">阅读方式</div>
               <div class="control-label">阅读界面</div>
               <div class="option-grid" role="group" aria-label="阅读界面">
-                <button v-for="item in [{ v: 'classic', l: '经典阅读' }, { v: 'realbook', l: '真实书籍' }]" :key="item.v" type="button" :class="{ active: bookView === item.v }" :aria-pressed="bookView === item.v" @click="bookView = item.v as ReaderBookView; closeBottomPanel()">{{ item.l }}</button>
+                <button v-for="item in [{ v: 'classic', l: '经典阅读' }, { v: 'realbook', l: '真实书籍' }]" :key="item.v" type="button" :class="{ active: bookView === item.v }" :aria-pressed="bookView === item.v" @click="setBookView(item.v as ReaderBookView); closeBottomPanel()">{{ item.l }}</button>
               </div>
               <template v-if="realBookRenderer === 'webgl'">
                 <div class="control-label">整本连排</div>
@@ -6559,7 +6665,7 @@ onUnmounted(() => {
                   type="button"
                   :class="{ active: bookView === item.v }"
                   :aria-pressed="bookView === item.v"
-                  @click="bookView = item.v as ReaderBookView"
+                  @click="setBookView(item.v as ReaderBookView)"
                 >{{ item.l }}</button>
               </div>
               <template v-if="isClassic && readingMode === 'screen'">
@@ -6726,7 +6832,7 @@ onUnmounted(() => {
         v-model:show="showDrawer"
         placement="left"
         :width="drawerTab === 'mindmap' ? 560 : 320"
-        :theme="realBookDrawerTheme"
+        :theme="realBookDrawerComponentTheme"
         :theme-overrides="realBookDrawerThemeOverrides"
         :trap-focus="drawerTab !== 'mindmap'"
       >
@@ -6870,7 +6976,7 @@ onUnmounted(() => {
         :default-width="aiDrawerWidth"
         :min-width="360"
         :max-width="720"
-        :theme="realBookDrawerTheme"
+        :theme="realBookDrawerComponentTheme"
         :theme-overrides="aiDrawerThemeOverrides"
         @update:width="setAiDrawerWidth"
       >
@@ -7916,7 +8022,7 @@ onUnmounted(() => {
         v-model:show="showMarks"
         placement="left"
         :width="340"
-        :theme="realBookDrawerTheme"
+        :theme="realBookDrawerComponentTheme"
         :theme-overrides="realBookDrawerThemeOverrides"
       >
         <n-config-provider abstract :theme="realBookDrawerTheme" :theme-overrides="realBookDrawerThemeOverrides">

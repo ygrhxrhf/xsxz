@@ -8,6 +8,7 @@ import { findContinuationUrls } from './paywallUnlock'
 import { findSiteRuleForUrl } from './siteRules'
 import { DOWNLOAD_SESSION_PARTITION, HIDDEN_VIEW_BOUNDS, isDownloadBusy } from './download'
 import { canonicalizeUrl } from '../shared/urlHash'
+import { assertAllowedRemoteUrl, guardHiddenRemoteView } from './remoteViewGuards'
 
 /**
  * 网页阅读会话：用隐藏视图取章节 HTML，供阅读模式续章、目录跳章与书架续读使用。
@@ -98,6 +99,7 @@ function readingView(): WebContentsView {
         nodeIntegration: false,
       },
     })
+    guardHiddenRemoteView(view.webContents)
   }
   // 不挂到窗口上：隐藏视图只负责取 HTML，不参与焦点与命中测试。
   view.setVisible(false)
@@ -113,6 +115,7 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
 }
 
 function settleNavigation(wc: Electron.WebContents, url: string): Promise<void> {
+  assertAllowedRemoteUrl(url)
   return new Promise<void>((resolve, reject) => {
     let settled = false
     const finish = (error?: Error): void => {

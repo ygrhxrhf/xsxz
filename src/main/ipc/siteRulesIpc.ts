@@ -12,6 +12,7 @@
 
 import type { SiteRule } from '../../shared/types'
 import { listSiteRules, normalizeHost, removeSiteRule, upsertSiteRule } from '../siteRules'
+import { rejectedCleanPatternLines } from '../regexSafety'
 import { previewCurrentSiteRule } from '../download'
 import type { IpcRegistrar } from './libraryIpc'
 
@@ -44,7 +45,14 @@ export function registerSiteRulesIpc(register: IpcRegistrar, deps: SiteRulesIpcD
       onRuleChanged?.(saved)
       refreshBrowseAdCss()
       if (browseOnHttpPage()) inspectBrowsePage()
-      return { ok: true, rule: saved }
+      const rejected = rejectedCleanPatternLines(rule.bodyCleanPatterns)
+      return {
+        ok: true,
+        rule: saved,
+        ...(rejected.length
+          ? { warning: `有 ${rejected.length} 行正文噪音正则因可能导致卡死被忽略：${rejected.join('；')}` }
+          : {}),
+      }
     } catch (e: unknown) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }

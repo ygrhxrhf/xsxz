@@ -8,6 +8,7 @@ import { collectCatalogWithPages } from './catalogPages'
 import { attachChapterImages } from './chapterImages'
 import { stripImageTokens } from '../shared/chapterImageSource'
 import { NOVEL_SESSION_PARTITION } from '../shared/session'
+import { assertAllowedRemoteUrl, guardHiddenRemoteView } from './remoteViewGuards'
 import { findSiteRuleForUrl, normalizeHost } from './siteRules'
 import {
   bookExists,
@@ -440,6 +441,7 @@ export function getHiddenView(): WebContentsView {
         nodeIntegration: false,
       },
     })
+    guardHiddenRemoteView(hiddenView.webContents)
     observeHttpStatus(hiddenView.webContents.session)
   }
   // Detached on purpose: attaching to the window makes CDP list this as t1
@@ -748,6 +750,7 @@ export async function waitUntilHydrated(
 }
 
 async function waitForNavigationSettle(wc: Electron.WebContents, url: string): Promise<void> {
+  assertAllowedRemoteUrl(url)
   // 先清掉该地址的旧状态码观察：上一次的 429/503 残留会让本次已恢复的请求被误退避/误判失败。
   clearMainFrameStatus(url)
   await new Promise<void>((resolve, reject) => {
