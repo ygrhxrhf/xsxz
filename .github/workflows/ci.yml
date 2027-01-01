@@ -10,14 +10,14 @@ on:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-  
+
 jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      # Unit tests never launch the Electron binary; skipping its ~150 MB
-      # download keeps the install step fast and reliable.
+      # Tests run under vitest in Node; the Electron binary is not needed and
+      # downloading it would add ~100 MB per run.
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
       - run: npm test
 
   # 静态检查：oxlint 只看能拦真 bug 的规则（correctness 为 error，风格类降成 warning）；
-    # 棘轮基线防 warning 悄悄变多；lint 用 --ignore-scripts 跳过 electron 二进制下载。
+  # 格式只查「这次改动有没有把文件弄脏」，存量 480 个不整齐的文件不在这一关重排。
   lint:
     runs-on: windows-latest
     timeout-minutes: 10
